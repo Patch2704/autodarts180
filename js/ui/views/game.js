@@ -6,7 +6,7 @@ import { db } from '../../data/db.js';
 import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
-import { makeDart } from '../../core/board.js';
+import { makeDart, parseLabel } from '../../core/board.js';
 import { Bot, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
 import { sfx, say } from '../../audio/sound.js';
@@ -254,9 +254,26 @@ export async function render(root, params) {
   function editDart(li, vi, di) {
     const raw = match.legs[li].visits[vi].darts[di];
     const info = raw.original ? h('p', { class: 'small muted' }, `Ursprünglich erkannt: ${raw.original.label}${raw.original.conf != null ? ` (Konfidenz ${Math.round(raw.original.conf * 100)} %)` : ''}`) : null;
+    // steckt der Pfeil noch (Kamera-Pfeil dieses Spiels)? Dann kann ihn die Erkennung neu aufnehmen, z. B. nachdem der
+    // Pfeil davor gezogen wurde – statt das Feld von Hand einzugeben
+    const camNum = raw.camId && raw.camId.startsWith(`${camSession}:`) ? Number(raw.camId.slice(camSession.length + 1)) : null;
+    const recap = inputMode === 'camera' && camNum != null && detector.dartMem.some((m) => m.id === camNum) ? h('button', {
+      class: 'btn primary', onclick: () => {
+        const ev = lastImg && detector.recapture(lastImg, camNum);
+        if (!ev) { toast('Der Pfeil ist nicht mehr zu sehen – bitte das Feld wählen.', 'err'); return; }
+        const nd = makeDart(ev.hit.seg, ev.hit.mult);
+        if (ev.conf < (settings.get('confThreshold') ?? 0.6)) { toast(`Neu erkannt: ${nd.label} (${Math.round(ev.conf * 100)} %) – zu unsicher, bitte das Feld wählen`); return; }
+        close();
+        if (nd.label === raw.label) { toast(`Neu erkannt: ${nd.label} bestätigt`, 'ok'); return; }
+        replaceDart(match, li, vi, di, { ...nd, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: raw.camId, revealed: true });
+        camInfo.set(camNum, { conf: ev.conf, reasons: [] });
+        save(); draw(); scheduleBot();
+        toast(`Neu erkannt: ${raw.label} → ${nd.label}`, 'ok');
+      },
+    }, icon('refresh'), 'Neu erkennen (Pfeil steckt noch)') : null;
     const close = modal({
       title: `Dart korrigieren: ${raw.label}`,
-      body: h('div', { class: 'stack' }, info,
+      body: h('div', { class: 'stack' }, info, recap,
         inputPad((d) => {
           close();
           if (raw.source === 'camera') storeSample(raw, d);
@@ -575,7 +592,7 @@ export async function render(root, params) {
       // Unsicher: nicht nachfragen, solange die Pfeile stecken. Der Pfeil bleibt offen und wird nachgewertet, sobald
       // die Pfeile, die ihn verdecken, gezogen sind (sichere Pfeile danach warten nur wegen der Reihenfolge)
       const later = !sure && settings.get('revealLater') !== false;
-      pending.push({ dart, ev, round: detector.round, sure, open: later });
+      pending.push({ dart, ev, round: detector.round, sure, open: later, first: { label: dart.label, conf: ev.conf, reasons: ev.reasons || [] }, alts: sure ? [] : detector.alternatives(ev) });
       if (later) detector.setOpen(ev.id, true);
       else if (!sure) sfx('miss');
       // drei Pfeile geworfen (gezählt + offen): Die Aufnahme ist vorbei, es geht ans Ziehen
@@ -591,10 +608,10 @@ export async function render(root, params) {
   }
 
   /** Ein offener Pfeil ist freigelegt und neu ausgewertet */
-  function onReveal(ev) {
+  function onReveal(ev, forced = false) {
     const pd = pending.find((q) => q.ev.id === ev.id);
     if (!pd) { correctCounted(ev); return; }
-    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6);
+    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6, { label: pd.dart.label, conf: pd.ev.conf, reasons: pd.first?.reasons || pd.ev.reasons });
     // steht schon fest und wartet nur auf die Reihenfolge: wie ein gezählter Pfeil behandeln
     if (pd.sure) {
       if (!shouldCorrect({ label: pd.dart.label, conf: pd.ev.conf, reasons: pd.ev.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
@@ -605,15 +622,16 @@ export async function render(root, params) {
       return;
     }
     // ein unsicherer neuer Vorschlag ersetzt den bisherigen nur, wenn er sicherer ist
-    if (!resolves && !revealSuggests({ conf: pd.ev.conf }, ev)) return;
+    if (!resolves && !forced && !revealSuggests({ conf: pd.ev.conf }, ev)) return;
     pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true, camId: camKey(ev.id) };
     pd.ev = { ...ev, reasons: ['nachgewertet', ...(ev.reasons || [])] };
+    pd.alts = detector.alternatives(ev);
     if (resolves) {
       pd.sure = true; pd.open = false; detector.setOpen(ev.id, false);
       toast(`Nachgewertet: ${d.label}`, 'ok');
       flushPending();
     } else {
-      toast(`Nachgewertet, aber noch unsicher: ${d.label}`);
+      if (!forced) toast(`Nachgewertet, aber noch unsicher: ${d.label}`);
       draw();
     }
   }
@@ -881,26 +899,40 @@ export async function render(root, params) {
     clear(pendingEl);
     if (!pending.length) return;
     const pd = pending.find((q) => !q.sure) || pending[0];
+    // Auswahl statt Tastenfeld: der Vorschlag und die wahrscheinlichsten Nachbarfelder als Knöpfe
+    const choices = [pd.dart.label, ...(pd.alts || []).map((a) => a.label).filter((l) => l !== pd.dart.label)].slice(0, 3);
+    const pick = (cls) => choices.map((l, i) => h('button', { class: `btn sm ${i === 0 ? cls : ''}`, onclick: () => resolvePending('pick', pd, l) }, l));
     if (pd.open) {
-      // kein Rückfrage-Fenster: nur ein Hinweis; bestätigen kann man trotzdem schon
+      // kein Rückfrage-Fenster: nur ein Hinweis; wer will, wählt schon jetzt
       pendingEl.append(h('div', { class: 'notice' },
-        h('div', {}, `Pfeil offen (Vorschlag ${pd.dart.label}, ${Math.round(pd.ev.conf * 100)} %): Zieh zuerst die Pfeile, die ihn verdecken – dann wird er nachgewertet.`),
-        h('div', { class: 'row', style: { marginTop: '6px' } },
-          h('button', { class: 'btn sm', onclick: () => resolvePending('confirm', pd) }, icon('check'), `${pd.dart.label} stimmt`),
-          h('button', { class: 'btn sm', onclick: () => resolvePending('correct', pd) }, icon('edit'), 'Korrigieren'))));
+        h('div', {}, `Pfeil offen (Vorschlag ${pd.dart.label}, ${Math.round(pd.ev.conf * 100)} %): Zieh zuerst die Pfeile, die ihn verdecken – dann wird er automatisch neu erkannt und gezählt.`),
+        h('div', { class: 'row', style: { marginTop: '6px', flexWrap: 'wrap' } },
+          ...pick(''),
+          h('button', { class: 'btn sm', onclick: () => recapturePending(pd) }, icon('refresh'), 'Neu erkennen'),
+          h('button', { class: 'btn sm ghost', onclick: () => resolvePending('correct', pd) }, icon('edit'), 'Anderes Feld'))));
       return;
     }
     const reasons = pd.ev.reasons?.length ? pd.ev.reasons.join(', ') : 'geringe Sicherheit';
     pendingEl.append(h('div', { class: 'pending-box' },
-      h('div', { style: { fontWeight: 750 } }, `Unsichere Erkennung: ${pd.dart.label} (${pd.dart.score} Punkte)`),
+      h('div', { style: { fontWeight: 750 } }, `Welches Feld? Vorschlag ${pd.dart.label} (${pd.dart.score} Punkte)`),
       h('div', { class: 'small muted' }, `Konfidenz ${Math.round(pd.ev.conf * 100)} % – ${reasons}${pending.length > 1 ? ` · ${pending.length - 1} weitere wartend` : ''}`),
-      h('div', { class: 'row', style: { marginTop: '8px' } },
-        h('button', { class: 'btn primary sm', onclick: () => resolvePending('confirm') }, icon('check'), 'Bestätigen'),
-        h('button', { class: 'btn sm', onclick: () => resolvePending('correct') }, icon('edit'), 'Korrigieren'),
+      h('div', { class: 'row', style: { marginTop: '8px', flexWrap: 'wrap' } },
+        ...pick('primary'),
+        h('button', { class: 'btn sm', onclick: () => resolvePending('correct') }, icon('edit'), 'Anderes Feld'),
         h('button', { class: 'btn sm ghost', onclick: () => resolvePending('discard') }, icon('x'), 'Kein Pfeil'))));
   }
 
-  function resolvePending(action, which = null) {
+  /** „Neu erkennen“: den offenen Pfeil jetzt neu auswerten (z. B. nachdem der Pfeil davor gezogen wurde) */
+  function recapturePending(pd) {
+    const ev = lastImg && detector.recapture(lastImg, pd.ev.id);
+    if (!ev) { toast('Der Pfeil ist nicht mehr zu sehen – bitte das Feld wählen.', 'err'); return; }
+    if (ev.tip) ev.tip = uncropPoint(ev.tip, crop);
+    const before = pd.dart.label;
+    onReveal(ev, true);
+    if (pending.includes(pd) && !pd.sure) toast(`Neu erkannt: ${pd.dart.label} (${Math.round(pd.ev.conf * 100)} %) – noch unsicher${pd.dart.label !== before ? `, vorher ${before}` : ''}`);
+  }
+
+  function resolvePending(action, which = null, label = null) {
     const pd = which || pending.find((q) => !q.sure) || pending[0];
     if (!pd || !pending.includes(pd)) return;
     if (pd.ev.id != null) detector.setOpen(pd.ev.id, false);
@@ -920,6 +952,12 @@ export async function render(root, params) {
     // bestätigte Pfeile zeigen der Erkennung, in welche Richtung die Pfeile im Bild stecken
     if (action === 'confirm') detector.learnDirection({ ...pd.ev, conf: 1 });
     if (action === 'discard') detector.forget(pd.ev);
+    if (action === 'pick') {
+      if (label === pd.dart.label) { detector.learnDirection({ ...pd.ev, conf: 1 }); finish({ ...pd.dart, confirmed: true }); }
+      else { const d = parseLabel(label); storeSample(pd.dart, d); finish({ ...d, source: 'camera', camId: pd.dart.camId, corrected: true, original: { label: pd.dart.label, x: pd.dart.x, y: pd.dart.y, conf: pd.dart.conf, source: 'camera' } }); }
+      drawPending();
+      return;
+    }
     if (action === 'confirm') finish({ ...pd.dart, confirmed: true });
     else if (action === 'discard') { flushPending(); }
     else {

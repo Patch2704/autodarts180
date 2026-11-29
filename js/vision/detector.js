@@ -881,6 +881,67 @@ export class DartDetector {
     return events.length ? events : null;
   }
 
+  /**
+   * „Neu erkennen“ auf Wunsch: einen noch steckenden Pfeil (Kennung id) jetzt gegen das Bild der leeren Scheibe neu
+   * auswerten – z. B. nachdem der Pfeil davor gezogen wurde. Ändert nichts am gespeicherten Stand. Liefert die neue
+   * Erkennung (wie ein „reveal“-Ereignis) oder null, wenn der Pfeil nicht (mehr) zu finden ist.
+   */
+  recapture(img, id) {
+    if (!this.emptyRef || !img || img.width !== this.w || img.height !== this.h) return null;
+    const m = this.dartMem.find((q) => q.id === id);
+    if (!m) return null;
+    const raw = img.data.slice(), data = softImage(raw, this.w, this.h), E = this.alignTo(data, this.emptyRef);
+    if (!E.ok) return null;
+    const M = this.matchSharpness(data, E.img);
+    if (this.buildMask(M.a, M.b, null) / this.roi.length > this.opts.maxDartFraction) return null;
+    const saved = { occ: this.occ && this.occ.slice(), segs: this.segs, dartPx: this.dartPx, dartMem: this.dartMem, regions: this.regions, n: this.dartsOnBoard, lastPixels: this.lastPixels, pair: this.pair, Tcur: this.Tcur, refFine: this.refFine };
+    this.occ = this.occ && new Uint8Array(this.occ.length); this.segs = []; this.dartPx = []; this.dartMem = []; this.dartsOnBoard = 0;
+    this.setFrameTransform(data, E);
+    this.pair = { cur: data, ref: this.emptyRef, T: E.T, raw: M.changed ? { cur: M.a, ref: M.b } : null };
+    let out = null;
+    try {
+      this.revealing = true;
+      const dets = this.analyse(Math.max(1, saved.dartMem.length));
+      this.revealing = false;
+      const overlap = (det, q) => { const s = new Set(det.pixelList); let k = 0; for (const p of q.px) if (s.has(p)) k++; return k / q.px.length; };
+      let best = null, bo = 0.15;
+      for (const det of dets) { const o = overlap(det, m); if (o > bo) { bo = o; best = det; } }
+      if (best) {
+        this.takeFine(); this.refFine = this.emptyFine; this.refineFine(best);
+        const others = new Uint8Array(this.w * this.h);
+        for (const d2 of dets) if (d2 !== best) for (const p of d2.pixelList) others[p] = 1;
+        let touch = false;
+        for (const p of best.pixelList) { for (let o = -3; o <= 3 && !touch; o++) for (let q = -3; q <= 3 && !touch; q++) if (others[p + o * this.w + q]) touch = true; if (touch) break; }
+        if (touch) { best.conf = Math.min(best.conf, 0.55); best.reasons.push('steht noch an einem anderen Pfeil'); }
+        if (this.hiddenBehind(best.tipPx, best.axis.dir.x, best.axis.dir.y, best.axis.length, best.hit.label, others)) { best.conf = Math.min(best.conf, 0.5); best.reasons.push('Spitze evtl. hinter einem anderen Pfeil, dort anderes Feld'); }
+        const { pixelList, ...rest } = best;
+        out = { type: 'reveal', ...rest, id, overlap: bo, recaptured: true };
+      }
+    } finally {
+      this.revealing = false;
+      Object.assign(this, { occ: saved.occ, segs: saved.segs, dartPx: saved.dartPx, dartMem: saved.dartMem, regions: saved.regions, dartsOnBoard: saved.n, lastPixels: saved.lastPixels, pair: saved.pair, Tcur: saved.Tcur, refFine: saved.refFine });
+    }
+    return out;
+  }
+
+  /**
+   * Wahrscheinliche Felder um eine erkannte Spitze (für die Rückfrage: Auswahl statt Tastenfeld). Längs der Achse eher
+   * weiter vorne (die Spitze ist oft länger als gesehen), quer ±1,5 mm. Liefert [{ label, p }], wahrscheinlichstes zuerst.
+   */
+  alternatives(ev, n = 3) {
+    if (!ev || !ev.tipPx || !ev.axis || !ev.axis.dir) return [];
+    const s = this.pxPerMm, fx = ev.axis.dir.x, fy = ev.axis.dir.y, w = new Map();
+    let tot = 0;
+    for (let a = -3; a <= 8; a += 1) for (let p = -3; p <= 3; p += 1) {
+      const wt = Math.exp(-(a * a) / (2 * (a >= 0 ? 16 : 2.25))) * Math.exp(-(p * p) / (2 * 2.25));
+      const q = this.boardAt({ x: ev.tipPx.x + (fx * a - fy * p) * s, y: ev.tipPx.y + (fy * a + fx * p) * s });
+      if (!Number.isFinite(q.x)) continue;
+      const L = scoreAt(q.x, q.y).label;
+      w.set(L, (w.get(L) || 0) + wt); tot += wt;
+    }
+    return [...w.entries()].map(([label, v]) => ({ label, p: v / tot })).filter((e) => e.p >= 0.04).sort((x, y) => y.p - x.p).slice(0, n);
+  }
+
   /** Bild der leeren Scheibe (Original) zum Merken über einen Neustart der Kamera hinweg */
   emptySnapshot() {
     if (!this.emptyRef || this.dartsOnBoard > 0) return null;
@@ -2192,11 +2253,18 @@ export class DartDetector {
  * ganz klar war (sonst wurde er eher beim Ziehen bewegt). prev: { label, conf, reasons }, ev: „reveal“-Ereignis.
  */
 /**
- * Offener (unsicherer) Pfeil, jetzt frei nachgewertet: gilt erst ab 75 % als sicher (die offenen sind die schwierigen;
- * beim Nachwerten waren sie in der Simulation sonst zu oft falsch). Sonst ersetzt der neue Vorschlag den alten nur,
- * wenn er sicherer ist.
+ * Offener (unsicherer) Pfeil, jetzt nachgewertet. prev: erste Wertung { label, conf, reasons }.
+ * - Steht er noch an einem anderen Pfeil oder kann seine Spitze noch verdeckt sein: nicht werten (erst beim nächsten Ziehen).
+ * - War er offen, weil er verdeckt war, und steht jetzt frei: wie eine normale Erkennung (ab der Schwelle, 60 %).
+ * - War er aus einem anderen Grund offen (Draht, kontrastarme Spitze): Die freie Sicht ist dann nur eine zweite Messung
+ *   derselben Schwierigkeit – sie zählt ab der Schwelle, wenn sie die erste bestätigt, sonst erst ab 75 %.
  */
-export function revealResolves(ev, thr = 0.6) { return !!ev && ev.conf >= Math.max(0.75, thr); }
+const OCCLUDED = /anderen Pfeil|verdeckt|Pfeilgruppe|teilweise sichtbar|kurzes Stück/;
+export function revealResolves(ev, thr = 0.6, prev = null) {
+  if (!ev || (ev.reasons || []).some((t) => /steht noch an einem anderen Pfeil|hinter einem anderen Pfeil/.test(t))) return false;
+  if (prev && ((prev.reasons || []).some((t) => OCCLUDED.test(t)) || prev.label === ev.hit?.label)) return ev.conf >= thr;
+  return ev.conf >= Math.max(0.75, thr);
+}
 export function revealSuggests(prev, ev) { return !!ev && (prev?.conf ?? 0) < ev.conf; }
 
 export function shouldCorrect(prev, ev, thr = 0.6) {

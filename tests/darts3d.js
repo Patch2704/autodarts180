@@ -394,7 +394,7 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
         if (e.type === 'takeout') tookOut = true;
         else if (e.type === 'reveal' && idOf.has(e.id)) {
           const i = idOf.get(e.id), f = fin[i], truth = truths[i].truth.label;
-          if (f.open) { const ok = revealResolves(e); if (ok || revealSuggests(f, e)) { f.label = e.hit.label; f.conf = e.conf; } if (ok) { f.open = false; res.fin.revealed++; det.setOpen(e.id, false); } }
+          if (f.open) { const ok = revealResolves(e, 0.6, f); if (ok || revealSuggests(f, e)) { f.label = e.hit.label; f.conf = e.conf; } if (ok) { f.open = false; res.fin.revealed++; det.setOpen(e.id, false); } }
           else if (shouldCorrect(f, e)) {
             const was = f.label === truth; f.label = e.hit.label; f.conf = e.conf; f.reasons = [];
             const now = f.label === truth;

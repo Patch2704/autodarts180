@@ -69,6 +69,8 @@
   const rng = mulberry32(Number(q.get('seed') ?? 7));
   const truth = [], asked = [], truthPos = [];
   const btn = (t) => [...doc.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(t));
+  // Rückfrage: erster Auswahl-Knopf (der Vorschlag) in der Rückfrage (seit v30), früher „Bestätigen“
+  const confirmBtn = () => doc.querySelector('.pending-box .btn.primary') || btn('Bestätigen');
   const mode = q.get('mode') || '';
   const padClick = () => { const b = [...doc.querySelectorAll('button')].find((x) => x.textContent.trim() === '1'); if (b) b.click(); else log('Tastenfeld nicht gefunden'); };
   let exported = null;
@@ -83,7 +85,7 @@
       doSlip(); setScene(darts);
       await sleep(2500);
       // mode=late: Rückfragen erst nach dem Herausziehen bestätigen; mode=manual: alles verwerfen und von Hand eintragen
-      if (mode !== 'late') for (let c; (c = btn(mode === 'manual' ? 'Kein Pfeil' : 'Bestätigen'));) { asked.push(truth.length); c.click(); await sleep(300); }
+      if (mode !== 'late') for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
     }
     if (v === 0) {
       const b = btn('Erkennung speichern');
@@ -100,7 +102,7 @@
     hand = true; await sleep(1500); doSlip(); setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
     markLog.push(`${m0}→${marks()}`); shownLog.push(`[${s0}] → [${shown()}]`); blocks.push(`${tk ? Math.round(tk[1] - tFree) : '–'}/${Math.round(worst)}`);
     if (mode) {
-      for (let c; (c = btn('Bestätigen'));) { asked.push('spät'); c.click(); await sleep(300); }
+      for (let c; (c = confirmBtn());) { asked.push('spät'); c.click(); await sleep(300); }
       // fehlende Pfeile der Aufnahme von Hand eintragen (Scheibe ist schon leer)
       for (let g = 0; g < 3; g++) { const cur = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); const lastV = cur[cur.length - 1]; if (cur.length === v + 1 && lastV.darts.length === 3) break; padClick(); await sleep(400); }
       await sleep(2500);
