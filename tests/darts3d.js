@@ -3,7 +3,11 @@
 // Misst, wie genau die Pfeilerkennung die Einstichstelle auf der Scheibe trifft.
 import * as cal from '../js/vision/calibration.js';
 import { renderScene } from './scene.js';
-import { DartDetector, cropView, dartCrop } from '../js/vision/detector.js';
+import * as detMod from '../js/vision/detector.js';
+const { DartDetector, cropView, dartCrop } = detMod;
+// (ältere Stände ohne Korrektur gezählter Pfeile: zum Vergleich mit derselben Simulation)
+const shouldCorrect = detMod.shouldCorrect || (() => false);
+const revealResolves = detMod.revealResolves || ((ev) => ev.conf >= 0.6), revealSuggests = detMod.revealSuggests || (() => true);
 import { scoreAt, R } from '../js/core/board.js';
 import { mulberry32, gaussian } from '../js/core/rng.js';
 
@@ -257,7 +261,8 @@ function randomTarget(rng) {
  * Simuliert Aufnahmen à 3 Pfeile mit dem echten Detektor (inkl. Ausschnitt wie im Spiel).
  * Liefert Statistik: richtig erkannte Felder, Fehler in mm, verpasste Pfeile.
  */
-export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, visits = 6, seed = 1, shadow = null, light = 0.9, noise = 4, style = {}, detectorOpts = {}, roll = 0, log = null }) {
+export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, visits = 6, seed = 1, shadow = null, light = 0.9, noise = 4, style = {}, detectorOpts = {}, roll = 0, log = null, pullAll = false }) {
+  // pullAll: alle Pfeile auf einmal ziehen (Ablauf der älteren Tests, gleiche Bildfolge wie bis v29)
   const rng = mulberry32(seed * 7919 + Math.round(deg * 13 + tilt * 3));
   const cam = sideCamera(deg, w, h, { fill, tilt, roll });
   // echte Optik bildet Kanten weich ab (ohne Glättung wären verschobene Bilder unrealistisch verschieden)
@@ -307,6 +312,9 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
   for (let k = 0; k < 6; k++) det.process(frame([]));
   if (softStart) { softStart = 0; for (let k = 0; k < 24; k++) for (const ev of det.process(frame([]))) if (ev.type === 'dart') startPhantom++; }
   const res = { n: 0, correct: 0, auto: 0, askOk: 0, askWrong: 0, phantom: 0, missed: 0, lowConf: 0, errs: [], errsConf: [], wrongConfident: 0, wrong: [], along: [], perp: [] };
+  // Ergebnis nach dem Ziehen (wie im Spiel: unsichere Pfeile offen, Nachwertung beim Ziehen, Korrektur gezählter Pfeile)
+  res.fin = { auto: 0, askOk: 0, askWrong: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
+  if (style.pullLog) res.pullLog = [];
   res.phantom += startPhantom;
   for (let v = 0; v < visits; v++) {
     const darts = [];
@@ -314,7 +322,8 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     const center = style.cluster ? randomTarget(rng) : null;
     const truths = [], found = [];
     for (let k = 0; k < 3; k++) {
-      let t = randomTarget(rng);
+      // style.aim: auf einen Punkt gezielt (z. B. Bull), Streuung style.spread mm
+      let t = style.aim ? { x: style.aim[0] + gaussian(rng) * (style.spread || 10), y: style.aim[1] + gaussian(rng) * (style.spread || 10) } : randomTarget(rng);
       if (center) { t = { x: center.x + gaussian(rng) * style.cluster, y: center.y + gaussian(rng) * style.cluster }; if (Math.hypot(t.x, t.y) > 168) t = center; }
       // Anstoßen: ein naher neuer Pfeil verschiebt die Neigung eines steckenden Pfeils leicht
       if (style.bump) for (const o of darts) {
@@ -350,10 +359,12 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     truths.forEach((q, i) => found.forEach((ev, j) => pairs.push({ i, j, d: Math.hypot(ev.board.x - q.t.x, ev.board.y - q.t.y) })));
     pairs.sort((a, b) => a.d - b.d);
     const ui = new Set(), uj = new Set();
+    const evOf = truths.map(() => null);
     for (const { i, j, d: e } of pairs) {
       if (ui.has(i) || uj.has(j)) continue;
       ui.add(i); uj.add(j);
       const { t, truth, k, dart } = truths[i], ev = found[j];
+      evOf[i] = ev;
       res.errs.push(e);
       {
         const toC = (q) => ({ x: ((q.x / w - crop.x) / crop.w) * first.width, y: ((q.y / h - crop.y) / crop.h) * first.height });
@@ -371,15 +382,52 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     }
     truths.forEach((q, i) => { if (!ui.has(i)) { res.missed++; res.wrong.push(`${q.truth.label}: nicht erkannt`); } });
     res.phantom += found.length - uj.size;
-    // Pfeile ziehen
+    // Pfeile ziehen wie im Spiel: einzeln, der zuletzt geworfene zuerst. Unsichere Pfeile sind offen; nach jedem Ziehen
+    // werden die verbliebenen frei nachgewertet (offene gewertet, gezählte ggf. korrigiert, ganz verdeckte nachträglich)
+    const fin = evOf.map((ev) => (ev ? { label: ev.hit.label, conf: ev.conf, open: ev.conf < 0.6, reasons: ev.reasons } : null));
+    const idOf = new Map();
+    evOf.forEach((ev, i) => { if (!ev) return; idOf.set(ev.id, i); if (fin[i].open) det.setOpen(ev.id, true); });
+    let tookOut = false, pullPhantom = 0;
+    const onEvents = (evs) => {
+      for (const e of evs) {
+        if (res.pullLog) res.pullLog.push({ v, type: e.type, id: e.id, label: e.hit?.label, conf: e.conf, truth: idOf.has(e.id) ? truths[idOf.get(e.id)].truth.label : null, open: idOf.has(e.id) ? fin[idOf.get(e.id)].open : null, reasons: e.reasons, left: left.length, overlap: e.overlap, moved: e.moved });
+        if (e.type === 'takeout') tookOut = true;
+        else if (e.type === 'reveal' && idOf.has(e.id)) {
+          const i = idOf.get(e.id), f = fin[i], truth = truths[i].truth.label;
+          if (f.open) { const ok = revealResolves(e); if (ok || revealSuggests(f, e)) { f.label = e.hit.label; f.conf = e.conf; } if (ok) { f.open = false; res.fin.revealed++; det.setOpen(e.id, false); } }
+          else if (shouldCorrect(f, e)) {
+            const was = f.label === truth; f.label = e.hit.label; f.conf = e.conf; f.reasons = [];
+            const now = f.label === truth;
+            if (!was && now) res.fin.fixed++; else if (was && !now) res.fin.broken++; else res.fin.changed++;
+          }
+        } else if (e.type === 'dart') {
+          // erst nach dem Ziehen frei: einem bisher nicht gefundenen Pfeil zuordnen, sonst Phantom
+          let best = -1, bd = 15;
+          truths.forEach((q, i) => { if (fin[i]) return; const d = Math.hypot(e.board.x - q.t.x, e.board.y - q.t.y); if (d < bd) { bd = d; best = i; } });
+          if (best >= 0) { fin[best] = { label: e.hit.label, conf: e.conf, open: e.conf < 0.6, reasons: e.reasons }; idOf.set(e.id, best); res.fin.late++; } else pullPhantom++;
+        }
+      }
+    };
     slip();
     det.awaitTakeout();
-    const hand = frame([]); const hd = hand.data; for (let i = 0; i < hd.length; i += 4 * 5) hd[i] = 0;
-    // die Entnahme darf schon erkannt werden, während noch Bewegung im Bild ist
-    let tk = det.process(hand);
-    for (let f = 0; f < 8; f++) tk = tk.concat(det.process(frame([])));
-    res.phantom += tk.filter((e) => e.type === 'dart').length;
-    if (!tk.some((e) => e.type === 'takeout')) res.noTakeout = (res.noTakeout || 0) + 1;
+    let left = darts.slice();
+    for (let idx = darts.length - 1; idx >= 0; idx--) {
+      if (pullAll) { left = []; idx = 0; } else left = left.filter((d) => d !== darts[idx]);
+      const hand = frame(left); const hd = hand.data; for (let i = 0; i < hd.length; i += 4 * 5) hd[i] = 0;
+      // die Entnahme darf schon erkannt werden, während noch Bewegung im Bild ist
+      onEvents(det.process(hand));
+      for (let f = 0; f < 8; f++) onEvents(det.process(frame(left)));
+    }
+    res.phantom += pullPhantom;
+    if (!tookOut) res.noTakeout = (res.noTakeout || 0) + 1;
+    // Endergebnis wie im Spiel: Es zählen die Werte der Aufnahme, nicht welcher Pfeil welcher war (bei schlecht erkannten
+    // Pfeilen kann die Zuordnung beim Wurf vertauscht sein)
+    const left2 = truths.map((q) => q.truth.label), entries = fin.filter(Boolean);
+    const take = (label) => { const k = left2.indexOf(label); if (k < 0) return false; left2.splice(k, 1); return true; };
+    for (const f of entries.filter((x) => !x.open)) { if (take(f.label)) res.fin.auto++; else res.fin.wrong++; }
+    for (const f of entries.filter((x) => x.open)) { if (take(f.label)) res.fin.askOk++; else res.fin.askWrong++; }
+    res.fin.missed += truths.length - entries.length;
+    res.fin.phantom += found.length - uj.size + pullPhantom;
   }
   const s = res.errs.slice().sort((a, b) => a - b);
   res.mean = s.length ? s.reduce((a, b) => a + b, 0) / s.length : NaN;
@@ -402,7 +450,9 @@ export const REAL = { real: true, preset: 'user', up: 20, jitter: 0.15, slip: 1.
 export const REAL_SCENARIOS = [['echt: verteilt', REAL], ['echt: ohne Wackeln', { ...REAL, jitter: 0, slip: 0 }], ['echt: enge Gruppe', { ...REAL, cluster: 8, bump: true }], ['echt: starkes Wackeln', { ...REAL, jitter: 0.4, slip: 2 }], ['echt: unruhiges Bild', { ...REAL, texture: 18, noise: 7, disturb: { warp: 0.35, sharp: 0.5 } }], ['echt: Autofokus beim Start', { ...REAL, texture: 18, noise: 5, softStart: 5 }],
   // ohne LED-Ring: warmes Raumlicht, schwache lange Schatten, die wärmer gefärbt sind (gemessen an echten Bildern v28)
   ['echt: Raumlicht mit Schatten', { ...REAL, warmLight: true, light: 0.85, shadow: [0.5, 0.8, 1], shadowStrength: 0.16, shadowTint: [0.85, 1, 1.4] }],
-  ['echt: dunkel mit Schatten', { ...REAL, warmLight: true, light: 0.55, noise: 6, shadow: [-0.4, 0.9, 1], shadowStrength: 0.2, shadowTint: [0.85, 1, 1.4] }]];
+  ['echt: dunkel mit Schatten', { ...REAL, warmLight: true, light: 0.55, noise: 6, shadow: [-0.4, 0.9, 1], shadowStrength: 0.2, shadowTint: [0.85, 1, 1.4] }],
+  // um das Bull: schmale Felder (25, Bull, innere Singles), oft Pfeile nebeneinander
+  ['echt: Bull-Bereich', { ...REAL, aim: [0, 0], spread: 12 }]];
 export const REAL_CAMERAS = [[-23, -8], [-20, 0], [25, -5], [-30, 5], [23, 8]];
 export const CAMERAS = [[30, 0], [-30, 0], [45, 0], [-45, 0], [55, 0], [-55, 0], [45, 15], [-45, -15]];
 
@@ -410,11 +460,13 @@ export async function benchmark(seed, onRow = () => {}, { scenarios = SCENARIOS,
   const rows = [];
   for (const [label, style] of scenarios) {
     const r = { label, seed, n: 0, auto: 0, askOk: 0, askWrong: 0, wrongConfident: 0, missed: 0, phantom: 0, noTakeout: 0, errs: [], bad: [] };
+    r.fin = { auto: 0, askOk: 0, askWrong: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
     for (const [deg, tilt] of cameras) {
       await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
       const s = simulate({ deg, tilt, visits, seed, style, ...(size || {}), log: ({ t, ev, e, k }) => { if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) r.bad.push(`${deg}/${tilt} P${k + 1} ${scoreAt(t.x, t.y).label}→${ev.hit.label} e=${e.toFixed(1)} c${Math.round(ev.conf * 100)} [${ev.reasons}]`); } });
       for (const key of ['n', 'auto', 'askOk', 'askWrong', 'wrongConfident', 'missed', 'phantom']) r[key] += s[key];
       r.noTakeout += s.noTakeout || 0; r.errs.push(...s.errsConf);
+      for (const key of Object.keys(r.fin)) r.fin[key] += s.fin[key];
     }
     r.mean = r.errs.reduce((a, b) => a + b, 0) / r.errs.length; delete r.errs;
     rows.push(r); onRow(r);

@@ -459,6 +459,7 @@ export class DartDetector {
   reset() {
     this.ref = null; this.emptyRef = null; this.prev = null; this.refFine = null; this.emptyFine = null; this.lastFineBefore = null;
     this.stable = 0; this.hadMotion = false;
+    this.roundDarts = 0;
     this.dartsOnBoard = 0; this.awaitingTakeout = false;
     this.checkNow = false; this.bigMotion = false; this.calm = 0; this.goneFrames = 0; this.needClear = 0; this.round = this.round || 0; // round zählt die Entnahmen (läuft weiter)
     this.regions = []; this.largeChangeCount = 0; this.clearOcc();
@@ -478,6 +479,7 @@ export class DartDetector {
       for (const l of [this.segs, this.dartPx, this.dartMem, this.regions]) l.splice(k, 1);
     }
     this.dartsOnBoard = Math.max(0, this.dartsOnBoard - 1);
+    this.roundDarts = Math.max(0, (this.roundDarts || 0) - 1);
     // Das Leerbild bleibt: Es kann ein echter Pfeil sein, den der Nutzer lieber von Hand einträgt
     if (!this.dartsOnBoard) this.clearOcc();
   }
@@ -508,6 +510,7 @@ export class DartDetector {
     this.ref = c; this.refRaw = raw; this.prev = raw; this.refFine = this.curFine;
     this.round = (this.round || 0) + 1; this.bigMotion = false;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.stable = 0; this.clearOcc(); this.needClear = 0;
+    this.roundDarts = 0;
     this.lastRefBefore = null;
     this.status = 'bereit';
   }
@@ -582,6 +585,7 @@ export class DartDetector {
           const soft = softImage(data.slice(), this.w, this.h), E = this.alignTo(soft, this.emptyRef);
           if (E.ok && this.matchShare(soft, E.img) > 0.7 && this.allGone(soft, E, 0.85)) {
             this.ref = this.emptyRef; this.refFine = this.emptyFine; this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
+            this.roundDarts = 0;
             this.lastRefBefore = null; this.status = 'bereit'; this.round++; this.bigMotion = false;
             this.calm = 0; this.goneFrames = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null;
             this.needClear = 2; // die Hand kann noch im Bild sein: neue Pfeile erst nach Bestätigung durch ein zweites Bild
@@ -753,6 +757,7 @@ export class DartDetector {
     if (!empty && !gone && !manual) return null;
     const done = empty || manual;
     if (done) { this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine; } else { this.ref = this.emptyRef; this.refFine = this.emptyFine; }
+    this.roundDarts = 0;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
     this.lastRefBefore = null;
     this.status = 'bereit';
@@ -792,11 +797,19 @@ export class DartDetector {
   checkReveal(data, raw, E) {
     if (!E.ok || !this.dartMem.length) return null;
     const sh = this.goneShares(data, E);
-    const isGone = (i) => sh[i] != null && sh[i] > 0.75;
-    const gone = sh.filter((s, i) => isGone(i)).length;
-    const open = this.dartMem.filter((m, i) => m.open && !(sh[i] != null && sh[i] > 0.5));
-    if (!gone || !open.length) return null;
+    // (in einer engen Gruppe verrutschen die anderen Pfeile beim Ziehen etwas: gezogene Pfeile 0,6–0,9, verbliebene bis 0,4)
+    const isGone = (i) => sh[i] != null && sh[i] > 0.6;
+    const goneMem = this.dartMem.filter((m, i) => isGone(i));
     const keep = this.dartMem.filter((m, i) => !isGone(i));
+    // nur wenn ein Teil gezogen ist und noch etwas steckt (alles weg: das ist die Entnahme)
+    if (!goneMem.length || !keep.length) return null;
+    // ist seit dem letzten Stand etwas Neues dazugekommen (ein geworfener Pfeil), geht es den normalen Weg: gezählt werden
+    // nur Veränderungen, die nicht wieder wie die leere Scheibe aussehen
+    // (beim Warten auf das Ziehen kommt nichts Neues dazu: dort ist ein frei gewordenes Stück eines verdeckten Pfeils gemeint)
+    if (!this.awaitingTakeout && this.ref && this.ref !== this.emptyRef) {
+      const A = this.alignTo(data, this.ref), M2 = this.matchSharpness(data, A.img);
+      if (this.buildMask(M2.a, M2.b, E.img) > 0.5 * this.opts.minDartFraction * this.roi.length && !this.looksEmpty()) return null;
+    }
     // ruhiges, freies Bild (keine Hand mehr davor): nur die verbliebenen Pfeile weichen von der leeren Scheibe ab
     const M = this.matchSharpness(data, E.img);
     const count = this.buildMask(M.a, M.b, null);
@@ -805,31 +818,60 @@ export class DartDetector {
     this.occ = this.occ && new Uint8Array(this.occ.length); this.segs = []; this.dartPx = []; this.dartMem = []; this.dartsOnBoard = 0;
     this.setFrameTransform(data, E);
     this.pair = { cur: data, ref: this.emptyRef, T: E.T, raw: M.changed ? { cur: M.a, ref: M.b } : null };
-    const dets = this.analyse(Math.max(1, keep.length));
+    // bisher nicht erkannte Pfeile dieser Runde (ganz verdeckt) können jetzt frei sein
+    const missing = Math.max(0, 3 - (this.roundDarts || 0));
+    this.revealing = true;
+    let dets;
+    try { dets = this.analyse(Math.max(1, keep.length + missing)); } finally { this.revealing = false; }
     const restore = () => { this.occ = saved.occ; this.segs = saved.segs; this.dartPx = saved.dartPx; this.dartMem = saved.dartMem; this.regions = saved.regions; this.dartsOnBoard = saved.n; this.lastPixels = saved.lastPixels; };
     // Zuordnung: welcher neu gefundene Pfeil liegt auf den Stellen welches bekannten Pfeils?
     const overlap = (det, m) => { const s = new Set(det.pixelList); let n = 0; for (const p of m.px) if (s.has(p)) n++; return n / m.px.length; };
     const pairs = [];
     for (const det of dets) for (const m of keep) { const o = overlap(det, m); if (o > 0.15) pairs.push({ det, m, o }); }
     pairs.sort((a, b) => b.o - a.o);
-    const used = new Set(), owner = new Map();
-    for (const p of pairs) if (!used.has(p.det) && ![...owner.values()].includes(p.m)) { used.add(p.det); owner.set(p.det, p.m); }
-    if (!open.some((m) => [...owner.values()].includes(m))) { restore(); return null; }
+    const used = new Set(), owner = new Map(), ov = new Map();
+    for (const p of pairs) if (!used.has(p.det) && ![...owner.values()].includes(p.m)) { used.add(p.det); owner.set(p.det, p.m); ov.set(p.det, p.o); }
+    // nicht zugeordnet: ein bisher ganz verdeckter Pfeil – nur wenn er klar wie ein Pfeil aussieht und nicht an der Stelle
+    // eines gerade gezogenen Pfeils liegt
+    const fresh = missing ? dets.filter((det) => !owner.has(det) && det.conf >= 0.3 && det.axis.elong >= 2.5 && !goneMem.some((m) => overlap(det, m) > 0.1)).slice(0, missing) : [];
+    // beim Ziehen angestoßen und verrutscht: liegt noch teilweise auf seiner alten Stelle → bleibt derselbe Pfeil
+    for (const det of dets) {
+      if (owner.has(det) || fresh.includes(det)) continue;
+      let best = null, bo = 0.1;
+      for (const m of goneMem) { const o = overlap(det, m); if (o > bo && ![...owner.values()].includes(m)) { bo = o; best = m; } }
+      if (best) { owner.set(det, best); ov.set(det, bo); best.moved = true; }
+    }
+    if (!owner.size && !fresh.length) { restore(); return null; }
     // feines Bild: gegen das feine Bild der leeren Scheibe nachmessen
     this.takeFine();
     const rf = this.refFine; this.refFine = this.emptyFine;
-    for (const det of dets) if (owner.has(det) && owner.get(det).open) this.refineFine(det);
+    for (const det of dets) if (owner.has(det) || fresh.includes(det)) this.refineFine(det);
     this.refFine = rf;
+    // frei ist ein Pfeil erst, wenn er keinen anderen verbliebenen mehr berührt (sonst können sie sich noch verdecken
+    // oder beim Auswerten vermischen): dann höchstens als Vorschlag, gewertet wird beim nächsten Ziehen
+    for (const det of dets) {
+      if (!owner.has(det) && !fresh.includes(det)) continue;
+      const others = new Uint8Array(this.w * this.h);
+      for (const d2 of dets) if (d2 !== det) for (const p of d2.pixelList) others[p] = 1;
+      for (const m of keep) if (owner.get(det) !== m && ![...owner.values()].includes(m)) for (const p of m.px) others[p] = 1;
+      let touch = false;
+      for (const p of det.pixelList) { for (let o = -3; o <= 3 && !touch; o++) for (let q = -3; q <= 3 && !touch; q++) if (others[p + o * this.w + q]) touch = true; if (touch) break; }
+      if (touch) { det.conf = Math.min(det.conf, 0.55); det.reasons.push('steht noch an einem anderen Pfeil'); }
+      if (this.hiddenBehind(det.tipPx, det.axis.dir.x, det.axis.dir.y, det.axis.length, det.hit.label, others)) { det.conf = Math.min(det.conf, 0.5); det.reasons.push('Spitze evtl. hinter einem anderen Pfeil, dort anderes Feld'); }
+    }
     // neuer Stand: nur noch die verbliebenen Pfeile, so wie sie jetzt (frei) zu sehen sind
     const events = [];
     this.regions = [];
     for (const det of dets) {
-      const m = owner.get(det);
-      if (!m) continue; // nicht zuzuordnen: nicht als neuen Pfeil melden
+      const m = owner.get(det), isNew = fresh.includes(det);
+      if (!m && !isNew) continue;
+      const id = m ? m.id : (this.dartId = (this.dartId || 0) + 1);
       this.regions.push(det.bbox); this.segs.push({ tip: det.tipPx, far: det.far }); this.dartPx.push(det.pixelList);
-      this.dartMem.push(Object.assign(this.remember(det.pixelList, Math.max(det.conf, m.conf), E.T), { id: m.id, open: m.open }));
+      this.dartMem.push(Object.assign(this.remember(det.pixelList, m ? Math.max(det.conf, m.conf) : det.conf, E.T), { id, open: m ? m.open : false }));
       this.markOcc(det.pixelList);
-      if (m.open) { const { pixelList, ...rest } = det; events.push({ type: 'reveal', ...rest, id: m.id }); }
+      const { pixelList, ...rest } = det;
+      if (m) events.push({ type: 'reveal', ...rest, id, wasOpen: !!m.open, overlap: ov.get(det), moved: !!m.moved });
+      else { this.roundDarts = (this.roundDarts || 0) + 1; rest.reasons = ['erst nach dem Ziehen eines anderen Pfeils frei', ...rest.reasons]; events.push({ type: 'dart', ...rest, id, late: true }); }
     }
     // nicht wiedergefundene, aber noch steckende Pfeile behalten ihre alte Erinnerung (für die Entnahme)
     for (const m of keep) if (![...owner.values()].includes(m)) { this.dartMem.push(m); const k = saved.dartMem.indexOf(m); if (k >= 0) { this.dartPx.push(saved.dartPx[k]); this.segs.push(saved.segs[k]); this.markOcc(saved.dartPx[k]); } }
@@ -878,7 +920,9 @@ export class DartDetector {
       if (!took.done) { this.lastEval = null; this.stable = 0; this.checkNow = true; }
       return [took.event];
     }
-    if (this.dartMem.some((m) => m.open)) { const rv = this.checkReveal(data, raw, E); if (rv) return rv; }
+    // teilweise gezogen: die verbliebenen Pfeile frei nachwerten (verdeckte Spitzen, ganz verdeckte Pfeile)
+    // (nur wenn jemand an der Scheibe war: Beim Werfen stößt ein neuer Pfeil manchmal einen alten an)
+    if (this.dartMem.length >= 2 && this.bigMotion) { const rv = this.checkReveal(data, raw, E); if (rv) { this.bigMotion = false; return rv; } }
     if (this.awaitingTakeout) { this.status = 'warte auf Entfernen'; return [{ type: 'waiting-takeout' }]; }
 
     // Ein nicht erkannter Pfeil (von Hand eingetragen) ist wieder weg: Das ist kein neuer Pfeil
@@ -943,6 +987,7 @@ export class DartDetector {
     for (const det of dets) {
       if (this.dartsOnBoard >= 3) { det.conf = Math.min(det.conf, 0.4); det.reasons.push('mehr als drei Pfeile'); }
       this.dartsOnBoard++;
+      this.roundDarts = (this.roundDarts || 0) + 1;
       this.regions.push(det.bbox);
       this.segs.push({ tip: det.tipPx, far: det.far });
       this.dartPx.push(det.pixelList);
@@ -971,19 +1016,24 @@ export class DartDetector {
     // Nur eine klar sichtbare Spitze vor einem klar sichtbaren Barrel zählt; große Sprünge nur bei sehr klarem Signal
     const expMm = a.tm ? a.tm.mu / this.pxPerMm : ((this.tipRho && this.tipRho.v) || 0.08) * Math.hypot(det.tipPx.x - det.far.x, det.tipPx.y - det.far.y) / this.pxPerMm;
     r.expMm = expMm;
-    // (eine längere Spitze als erwartet zählt nur, wenn sie die grobe Spitze bestätigt statt sie zu verschieben)
-    if (r.m > 1.5 * expMm + 2 && mm > 1.5) return;
     if (r.strength < 8 || r.m < 2.5 || r.Wb < 4 || r.Wb > 10.5 || mm > (r.strength > 15 ? 9 : 5)) return;
     const b = r.board;
     if (!Number.isFinite(b.x)) return;
     const hit = scoreAt(b.x, b.y);
-    const p = this.fieldProbability(r.tip, b, hit, a.dir.x, a.dir.y, 1, { sure: true, sigma: (r.strength > 15 ? 0.6 : 1) * this.pxPerMm, tail: 0, tailWeight: 0, toBoard: (q) => this.boardAt(q) });
+    // Eine längere Spitze als erwartet, die die grobe Spitze verschiebt, wird nicht übernommen (v24: S5 statt T20). Zeigt
+    // sie bei klarem Signal dasselbe Feld, stützt sie aber die Sicherheit – die Spitze bleibt dann, wo sie war (v29: Miss)
+    const confirmOnly = r.m > 1.5 * expMm + 2 && mm > 1.5;
+    if (confirmOnly && !(r.strength > 25 && hit.label === det.hit.label)) return;
+    const fp = (t, bb, h) => this.fieldProbability(t, bb, h, a.dir.x, a.dir.y, 1, { sure: true, sigma: (r.strength > 15 ? 0.6 : 1) * this.pxPerMm, tail: 0, tailWeight: 0, toBoard: (q) => this.boardAt(q) });
+    const p = confirmOnly ? { p: Math.min(fp(r.tip, b, hit).p, fp(det.tipPx, det.board, det.hit).p) } : fp(r.tip, b, hit);
     const f0 = Math.max(1e-3, a.pField) ** 1.6, ringF = (h, s) => (h.r > 170 && !(s && h.r > 173.5) ? 0.55 : 1);
     det.conf = Math.max(0, Math.min(1, (det.conf / f0 / (a.lift || 1) ** (r.strength > 15 && r.m > 3.5 ? 1 : 0.5) / ringF(det.hit, a.tm && a.tm.clear)) * p.p ** 1.6 * ringF(hit, r.strength > 15)));
     det.reasons = det.reasons.filter((t) => !/Draht|Spitze kaum|kontrastarmes|knapp außerhalb|außerhalb der Wertung|Form wenig|nicht unterscheidbar|nur teilweise|nur ein kurzes/.test(t));
     if (p.p < 0.93) det.reasons.push(p.p < 0.75 ? 'direkt am Draht' : 'nahe am Draht');
     if (hit.r > 170 && !(r.strength > 15 && hit.r > 173.5)) det.reasons.push(hit.r < 190 ? 'knapp außerhalb des Doppels' : 'außerhalb der Wertungsfläche');
     if (det.reasons.some((t) => /mehrere neue|zwei Pfeile/.test(t))) det.conf = Math.min(det.conf, 0.55);
+    if (det.reasons.some((t) => /hinter einem anderen Pfeil/.test(t))) det.conf = Math.min(det.conf, 0.5);
+    if (confirmOnly) { a.fineConfirm = true; return; }
     det.tipPx = { x: r.tip.x, y: r.tip.y };
     det.tip = { x: (r.tip.x + 0.5) / this.w, y: (r.tip.y + 0.5) / this.h };
     det.board = { x: b.x, y: b.y };
@@ -1319,7 +1369,8 @@ export class DartDetector {
       const fresh = g.pixels.length + rest.reduce((n, c) => n + (this.occ && c.px.filter((p) => this.occ[p]).length > 0.08 * c.px.length ? 0 : c.px.length), 0);
       const det = this.groupToDart(g.pixels, g.bb, extra, g === first ? fresh : 0);
       if (!det) continue;
-      if (dets.length) {
+      // (bei der Nachwertung stecken mehrere bekannte Pfeile: dort ist das kein Grund zur Vorsicht)
+      if (dets.length && !this.revealing) {
         if (Math.hypot(det.board.x, det.board.y) > 190 || det.axis.elong < 3 || det.conf < 0.2 || det.axis.length < 0.35 * this.maxDartLen((g.bb.minX + g.bb.maxX) / 2, (g.bb.minY + g.bb.maxY) / 2)) continue;
         det.conf = Math.min(det.conf, 0.55); det.reasons.push('mehrere neue Pfeile auf einmal');
       }
@@ -1469,6 +1520,21 @@ export class DartDetector {
       }
     }
     return { pixels, bb, merged };
+  }
+
+  /**
+   * Kann die Spitze hinter einem anderen Pfeil (Pixel in occ) weitergehen, und läge sie dann in einem anderen Feld?
+   * Geprüft bis hinter den verdeckenden Pfeil plus eine Spitzenlänge (12 mm). fx, fy: Richtung über die Spitze hinaus.
+   */
+  hiddenBehind(tip, fx, fy, L, label, occ) {
+    if (!occ) return false;
+    const near = (x, y) => { for (let o = -2; o <= 2; o++) { const xx = Math.round(x - fy * o), yy = Math.round(y + fx * o); if (xx >= 0 && yy >= 0 && xx < this.w && yy < this.h && occ[yy * this.w + xx]) return true; } return false; };
+    if (!near(tip.x, tip.y) && !near(tip.x + fx * 3, tip.y + fy * 3)) return false;
+    let last = 0;
+    for (let s = 0; s <= 0.4 * L; s += 1) { if (near(tip.x + fx * s, tip.y + fy * s)) last = s; else if (last && s - last > 3) break; }
+    const reach = last + 12 * this.pxPerMm;
+    for (let s = 1; s <= reach; s += 1) { const q = this.boardAt({ x: tip.x + fx * s, y: tip.y + fy * s }); if (Number.isFinite(q.x) && scoreAt(q.x, q.y).label !== label) return true; }
+    return false;
   }
 
   /** Besteht die Strecke zwischen einem Teil und der Gruppe (außerhalb beider) überwiegend aus erkanntem Schatten? */
@@ -2091,6 +2157,13 @@ export class DartDetector {
       if (touches && L < 1.3 * exp.len) { conf *= tm ? soft(0.4) : 0.4; reasons.push('Spitze evtl. von anderem Pfeil verdeckt'); }
       else if (touches) { conf *= tm ? soft(0.65) : 0.65; reasons.push('Spitze grenzt an anderen Pfeil (evtl. verdeckt)'); }
     }
+    // Endet der sichtbare Teil an einem anderen Pfeil, kann die Spitze dahinter weitergehen (echte Aufnahme v29: S20
+    // als S1 mit 70 %). Ändert sich das Feld irgendwo zwischen hier und „hinter dem anderen Pfeil plus eine
+    // Spitzenlänge“, wird nicht sicher gezählt – nach dem Ziehen des vorderen Pfeils wird nachgewertet.
+    if (this.occ && (occTouch || this.isOcc(tip))) {
+      const atMinEnd = usedAlt ? !tipAtMin : tipAtMin;
+      if (this.hiddenBehind(tip, atMinEnd ? -ux : ux, atMinEnd ? -uy : uy, L, hit.label, this.occ)) { conf = Math.min(conf, 0.5); reasons.push('Spitze evtl. hinter einem anderen Pfeil, dort anderes Feld'); }
+    }
 
     // Abpraller: Ein Pfeil prallt ab und stößt dabei einen steckenden Pfeil an. Die Veränderung liegt dann fast ganz auf
     // diesem Pfeil, und an seiner alten Stelle ist wieder das Bild von vorher zu sehen → als Fehlwurf vorschlagen (nachfragen)
@@ -2106,11 +2179,31 @@ export class DartDetector {
       conf: Math.max(0, Math.min(1, conf)),
       reasons,
       bbox,
-      axis: { elong, widthRatio, length: L, expLen: exp ? exp.len : 0, occTouch, visRatio, bridged, estimated, endContrast, tilt: dartTilt, tiltOther: tOther, tm: usedAlt ? null : tm, skew: (tipAtMin ? 1 : -1) * massSkew, dir: { x: ux * tdir, y: uy * tdir }, fineOk: geoStrong && !bounce && !usedAlt && !axisFromModel && Math.hypot(b.x, b.y) < 200, pWide, soft, fresh, revealed, revealedN: rv.n / n, lift, pField: pField.p },
+      axis: { elong, widthRatio, length: L, expLen: exp ? exp.len : 0, occTouch, visRatio, bridged, estimated, endContrast, tilt: dartTilt, tiltOther: tOther, tm: usedAlt ? null : tm, skew: (tipAtMin ? 1 : -1) * massSkew, dir: { x: ux * tdir, y: uy * tdir }, fineOk: geoStrong && !bounce && !usedAlt && !axisFromModel && Math.hypot(b.x, b.y) < 228, pWide, soft, fresh, revealed, revealedN: rv.n / n, lift, pField: pField.p },
       pixels: pixels.length,
       pixelList: pixels,
     };
   }
+}
+
+/**
+ * Nachwertung eines schon gezählten Pfeils (freie Sicht, nachdem andere Pfeile gezogen sind): ersetzen, wenn die freie
+ * Sicht sicher ist und ein anderes Feld zeigt, der Pfeil dabei nicht verrutscht ist und die erste Wertung nicht selbst
+ * ganz klar war (sonst wurde er eher beim Ziehen bewegt). prev: { label, conf, reasons }, ev: „reveal“-Ereignis.
+ */
+/**
+ * Offener (unsicherer) Pfeil, jetzt frei nachgewertet: gilt erst ab 75 % als sicher (die offenen sind die schwierigen;
+ * beim Nachwerten waren sie in der Simulation sonst zu oft falsch). Sonst ersetzt der neue Vorschlag den alten nur,
+ * wenn er sicherer ist.
+ */
+export function revealResolves(ev, thr = 0.6) { return !!ev && ev.conf >= Math.max(0.75, thr); }
+export function revealSuggests(prev, ev) { return !!ev && (prev?.conf ?? 0) < ev.conf; }
+
+export function shouldCorrect(prev, ev, thr = 0.6) {
+  if (!prev || !ev || ev.moved || !ev.hit || ev.hit.label === prev.label) return false;
+  if (ev.conf < Math.max(0.85, thr) || (ev.overlap ?? 1) < 0.4) return false;
+  // nur, wenn die erste Wertung selbst zweifelhaft war (Spitze an/hinter einem Pfeil, Gruppe, nur teilweise sichtbar)
+  return (prev.conf ?? 1) < 0.8 || (prev.reasons || []).some((t) => /anderen Pfeil|verdeckt|Pfeilgruppe|teilweise sichtbar|kurzes Stück/.test(t));
 }
 
 /** Vollbild-Mitte und -Größe in Pixeln eines Ausschnitts (für setCalibration(..., view)) */

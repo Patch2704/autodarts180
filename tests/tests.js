@@ -546,7 +546,7 @@ const stressLog = [];
 // ---------- Pfeilerkennung mit realistischen 3D-Pfeilen (seitliche Kamera, Schatten) ----------
 {
   const d3 = await import('./darts3d.js');
-  const runs = [[45, 0, null], [-55, 10, [0.2, 0.7, 1]], [30, -15, null], [-45, 0, null, 'mixed'], [55, 0, null, 'black'], [-30, 0, null, null, 40], [45, 10, null, 'mixed', 40], [-45, 0, null, null, 0, 8], [45, 0, null, 'mixed', 30, 8]].map(([deg, tilt, shadow, preset, maxTilt, cluster]) => ({ deg, tilt, shadow, preset, maxTilt, cluster, r: d3.simulate({ deg, tilt, shadow, visits: 2, seed: 3, style: { ...(preset ? { preset } : {}), ...(maxTilt ? { maxTilt } : {}), ...(cluster ? { cluster, bump: true, sameSet: true } : {}) } }) }));
+  const runs = [[45, 0, null], [-55, 10, [0.2, 0.7, 1]], [30, -15, null], [-45, 0, null, 'mixed'], [55, 0, null, 'black'], [-30, 0, null, null, 40], [45, 10, null, 'mixed', 40], [-45, 0, null, null, 0, 8], [45, 0, null, 'mixed', 30, 8]].map(([deg, tilt, shadow, preset, maxTilt, cluster]) => ({ deg, tilt, shadow, preset, maxTilt, cluster, r: d3.simulate({ deg, tilt, shadow, visits: 2, seed: 3, pullAll: true, style: { ...(preset ? { preset } : {}), ...(maxTilt ? { maxTilt } : {}), ...(cluster ? { cluster, bump: true, sameSet: true } : {}) } }) }));
   stressLog.push('— Pfeile 3D (seitlich) —', ...runs.map(({ deg, tilt, shadow, preset, maxTilt, cluster, r }) => `${deg}° Höhe ${tilt}°${shadow ? ' Schatten' : ''}${preset ? ' Pfeile ' + preset : ''}${maxTilt ? ' Neigung bis ' + maxTilt + '°' : ''}${cluster ? ' enge Gruppe' : ''}: ${r.correct}/${r.n} richtig, ${r.lowConf} mit Rückfrage, Ø ${r.meanConf.toFixed(1)} mm (sichere Treffer)${r.wrong.length ? ' – ' + r.wrong.join('; ') : ''}`));
   test('Pfeilerkennung 3D: Kamera seitlich (auch höher/tiefer, Schatten, schwarze/silberne, schräg steckende und eng gruppierte Pfeile) – kein falscher Treffer ohne Rückfrage, Ø < 1,5 mm', () => {
     const n = runs.reduce((s, x) => s + x.r.n, 0), c = runs.reduce((s, x) => s + x.r.correct, 0);
@@ -561,7 +561,7 @@ const stressLog = [];
 // ---------- Bedingungen wie auf echten Aufnahmen: Wackeln, Verrutschen, neutral weiße Felder, fast frontal ----------
 {
   const d3 = await import('./darts3d.js');
-  const runs = [[-23, -8], [25, -5]].map(([deg, tilt]) => ({ deg, tilt, r: d3.simulate({ deg, tilt, visits: 2, seed: 303, style: d3.REAL }) }));
+  const runs = [[-23, -8], [25, -5]].map(([deg, tilt]) => ({ deg, tilt, r: d3.simulate({ deg, tilt, visits: 2, seed: 303, pullAll: true, style: d3.REAL }) }));
   stressLog.push('— Pfeile wie auf echten Aufnahmen —', ...runs.map(({ deg, tilt, r }) => `${deg}° Höhe ${tilt}°: ohne Rückfrage richtig ${r.auto}/${r.n}, Rückfrage ${r.lowConf}, verpasst ${r.missed}, Phantom ${r.phantom}, Entnahme fehlt ${r.noTakeout || 0}`));
   test('Pfeilerkennung bei Wackeln und Verrutschen: nichts verpasst, jede Entnahme erkannt, keine groben Fehler ohne Rückfrage', () => {
     for (const { deg, r } of runs) {
@@ -576,7 +576,7 @@ const stressLog = [];
   const d3 = await import('./darts3d.js');
   const { DartDetector } = await import('../js/vision/detector.js');
   const style = d3.REAL_SCENARIOS.find(([l]) => l.includes('Autofokus'))[1];
-  const runs = [[-23, -8], [25, -5]].map(([deg, tilt]) => ({ deg, r: d3.simulate({ deg, tilt, visits: 2, seed: 303, style }) }));
+  const runs = [[-23, -8], [25, -5]].map(([deg, tilt]) => ({ deg, r: d3.simulate({ deg, tilt, visits: 2, seed: 303, pullAll: true, style }) }));
   stressLog.push('— Autofokus beim Start —', ...runs.map(({ deg, r }) => `${deg}°: ohne Rückfrage richtig ${r.auto}/${r.n}, verpasst ${r.missed}, Phantom ${r.phantom}, Entnahme fehlt ${r.noTakeout || 0}`));
   test('Pfeilerkennung: unscharfes Startbild erzeugt kein Phantom, alle Entnahmen werden erkannt', () => {
     for (const { deg, r } of runs) { eq(r.phantom, 0, `${deg}° Phantom`); eq(r.noTakeout || 0, 0, `${deg}° Entnahme fehlt`); ok(r.missed <= 1, `${deg}° verpasst ${r.missed}`); }
@@ -626,6 +626,35 @@ const stressLog = [];
       eq(r.phantom, 0, 'Phantome'); ok(r.wrongConfident <= 1, `${r.wrongConfident} falsch ohne Rückfrage`); ok(r.auto >= 0.6 * r.n, `nur ${r.auto}/${r.n} ohne Rückfrage richtig`);
     });
   }
+  test('Verdeckte Spitze (hinter einem anderen Pfeil): nie falsch ohne Rückfrage; nach dem Ziehen des vorderen richtig nachgewertet', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const bad = [], cases = [];
+    // vorderer Pfeil a zuerst, dann b knapp daneben: b's Spitze liegt im Bild oft hinter a
+    const offs = []; for (const ox of [-12, -8, -4, 0, 4, 8, 12]) for (const oy of [-8, -4, 4, 8, 12, 16, 20]) offs.push([ox, oy]);
+    for (const [ax, ay] of [[-8, 118], [30, 60], [-60, -40], [70, 20], [-5, 30], [100, -60]]) for (const [ox, oy] of offs) {
+      if (cases.length >= 10) break;
+      const { det, dart } = flow(), a = dart(ax, ay), b0 = dart(ax + ox, ay + oy), b = { ...b0 };
+      // Spitze von b verdeckt? (an der Einstichstelle sieht das Bild mit a und b aus wie mit a allein)
+      const q = cam.proj(b.x, b.y, 0), i = (Math.round(q.y) * w + Math.round(q.x)) * 4;
+      const ia = d3.drawDarts(base, cam, [a]).data, iab = d3.drawDarts(base, cam, [a, b]).data, ib = d3.drawDarts(base, cam, [b]).data;
+      const same = (x, y) => Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) < 6;
+      if (!same(ia, iab) || same(ib, base.data)) continue;
+      let seed = 400;
+      const go = (darts, n = 10, hand = false) => { const ev = []; for (let k = 0; k < n; k++) { const img = d3.addNoiseFast(darts.length ? d3.drawDarts(base, cam, darts) : base, 4, seed++); if (hand && k % 2 === 0) for (let y = 400; y < 760; y++) for (let x = 120; x < 330; x++) { const j = (y * w + x) * 4; img.data[j] = 200; img.data[j + 1] = 150; img.data[j + 2] = 120; } ev.push(...det.process(img)); } return ev; };
+      go([a]);
+      const eb = go([a, b]).filter((e) => e.type === 'dart'), want = scoreAt(b.x, b.y).label;
+      cases.push(`${ax}/${ay}+${ox}/${oy}`);
+      const sure = eb.filter((e) => e.conf >= 0.6 && e.hit.label !== want);
+      if (sure.length) bad.push(`${ax}/${ay}+${ox}/${oy}: ${sure.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ')} statt ${want} ohne Rückfrage`);
+      if (!eb.length) continue;
+      det.awaitTakeout();
+      // vorderen Pfeil a ziehen: b frei nachwerten
+      const rv = [...go([b], 3, true), ...go([b], 14)].filter((e) => e.type === 'reveal' && e.id === eb[0].id);
+      if (rv.some((e) => e.conf >= 0.6 && e.hit.label !== want)) bad.push(`${ax}/${ay}+${ox}/${oy}: nachgewertet ${rv.map((e) => e.hit.label).join(',')} statt ${want}`);
+    }
+    ok(cases.length >= 3, `nur ${cases.length} Fälle mit verdeckter Spitze erzeugt`);
+    ok(!bad.length, bad.join(' · '));
+  });
   test('Nachwertung: offener Pfeil wird nach dem Ziehen des vorderen frei ausgewertet, die Entnahme kommt erst danach', () => {
     const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
     const bad = [];
@@ -731,7 +760,7 @@ const stressLog = [];
   });
   {
     const opt = { deg: -23, tilt: -8, w: 1440, h: 2560, visits: 2, seed: 3 };
-    const on = d3.simulate({ ...opt, style: { ...d3.REAL, fine: true } }), off = d3.simulate({ ...opt, style: { ...d3.REAL, fine: true, fineOff: true } });
+    const on = d3.simulate({ ...opt, pullAll: true, style: { ...d3.REAL, fine: true } }), off = d3.simulate({ ...opt, pullAll: true, style: { ...d3.REAL, fine: true, fineOff: true } });
     const mid = (l) => l.slice().sort((a, b) => a - b)[l.length >> 1];
     stressLog.push('— Spitze im feinen Kamerabild —', `fein: ${on.auto}/${on.n} ohne Rückfrage richtig, Median ${mid(on.errs).toFixed(2)} mm · ohne feines Bild: ${off.auto}/${off.n}, Median ${mid(off.errs).toFixed(2)} mm`);
     test('Feines Kamerabild: Spitze mindestens so genau wie ohne, kein falscher Treffer ohne Rückfrage', () => {

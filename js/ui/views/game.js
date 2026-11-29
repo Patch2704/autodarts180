@@ -11,7 +11,7 @@ import { Bot, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
 import { sfx, say } from '../../audio/sound.js';
 import { camera } from '../../vision/camera.js';
-import { DartDetector, cropView, dartCrop } from '../../vision/detector.js';
+import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests } from '../../vision/detector.js';
 import { healthCheck, boardCrop, cropH, uncropH, uncropPoint, refine, refineOrAuto, calibrationQuality, frameMetrics, pointsFromH, fitScore, boardShiftMm, edgeRefine } from '../../vision/calibration.js';
 import { applyH } from '../../vision/homography.js';
 import { zoomRect, placeVideo, sizeCanvas, drawBoard, drawMarker } from '../../vision/overlay.js';
@@ -47,6 +47,8 @@ export async function render(root, params) {
   let destroyed = false;
   const bots = new Map();
   const detector = new DartDetector();
+  // Kennung der Kamera-Pfeile in diesem Spiel (für die Nachwertung schon gezählter Pfeile) und ihre erste Wertung
+  const camSession = uid(), camKey = (id) => `${camSession}:${id}`, camInfo = new Map();
   let detStatus = '';
   let lastImg = null;
   const detLog = [];
@@ -413,7 +415,7 @@ export async function render(root, params) {
     for (const ev of events) {
       // für „Erkennung speichern“: Bild vorher/nachher der letzten Pfeile (bleibt nur im Speicher)
       if ((ev.type === 'dart' || ev.type === 'reveal') && detector.lastRefBefore) {
-        detLog.push({ fine: cutFine(ev, img), before: detector.lastRawBefore || detector.lastRefBefore, after: img, mask: detector.mask.slice(), state: `${ev.type === 'reveal' ? 'nachgewertet (gegen leere Scheibe), ' : ''}Pfeile davor ${Math.max(0, detector.dartsOnBoard - 1)}, ${ev.axis.fine ? `fein Stärke ${ev.axis.fine.strength.toFixed(1)} Spitze ${ev.axis.fine.m.toFixed(1)} mm verschoben ${ev.axis.fine.move.toFixed(1)} mm${ev.axis.fineUsed ? '' : ' (nicht übernommen)'}, ` : ''}Ausrichtung ${detector.lastShift ? detector.lastShift.tx.toFixed(2) + '/' + detector.lastShift.ty.toFixed(2) + ' Maßstab ' + (detector.lastShift.a || 0).toFixed(5) : '–'}, Schärfe ${(detector.sharpRatio || 1).toFixed(2)}, Rauschen ${detector.noise}`, tip: { ...ev.tip }, far: ev.far ? { ...ev.far } : null, round: detector.round, label: ev.hit.label, conf: ev.conf, reasons: ev.reasons, board: ev.board, at: Date.now() });
+        detLog.push({ fine: cutFine(ev, img), before: detector.lastRawBefore || detector.lastRefBefore, after: img, mask: detector.mask.slice(), state: `${ev.type === 'reveal' ? 'nachgewertet (gegen leere Scheibe), ' : ''}Pfeile davor ${Math.max(0, detector.dartsOnBoard - 1)}, ${ev.axis.fine ? `fein Stärke ${ev.axis.fine.strength.toFixed(1)} Spitze ${ev.axis.fine.m.toFixed(1)} mm verschoben ${ev.axis.fine.move.toFixed(1)} mm${ev.axis.fineUsed ? '' : ev.axis.fineConfirm ? ' (Feld bestätigt)' : ' (nicht übernommen)'}, ` : ''}Ausrichtung ${detector.lastShift ? detector.lastShift.tx.toFixed(2) + '/' + detector.lastShift.ty.toFixed(2) + ' Maßstab ' + (detector.lastShift.a || 0).toFixed(5) : '–'}, Schärfe ${(detector.sharpRatio || 1).toFixed(2)}, Rauschen ${detector.noise}`, tip: { ...ev.tip }, far: ev.far ? { ...ev.far } : null, round: detector.round, label: ev.hit.label, conf: ev.conf, reasons: ev.reasons, board: ev.board, at: Date.now() });
         if (detLog.length > 3) detLog.shift();
       }
       if (ev.type === 'takeout') { saveDartModel(); const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
@@ -562,7 +564,9 @@ export async function render(root, params) {
     if (ev.type !== 'dart') return;
     if (match.status !== 'running' || p == null) return;
     const d = makeDart(ev.hit.seg, ev.hit.mult);
-    const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera' };
+    const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: camKey(ev.id) };
+    camInfo.set(ev.id, { conf: ev.conf, reasons: ev.reasons || [] });
+    if (ev.late) toast(`Verdeckter Pfeil nachträglich erkannt: ${d.label}`, 'ok');
     const thr = settings.get('confThreshold') ?? 0.6;
     const sure = ev.conf >= thr;
     if (sure && !pending.length) {
@@ -589,17 +593,45 @@ export async function render(root, params) {
   /** Ein offener Pfeil ist freigelegt und neu ausgewertet */
   function onReveal(ev) {
     const pd = pending.find((q) => q.ev.id === ev.id);
-    if (!pd) return;
-    const d = makeDart(ev.hit.seg, ev.hit.mult);
-    pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true };
+    if (!pd) { correctCounted(ev); return; }
+    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6);
+    // steht schon fest und wartet nur auf die Reihenfolge: wie ein gezählter Pfeil behandeln
+    if (pd.sure) {
+      if (!shouldCorrect({ label: pd.dart.label, conf: pd.ev.conf, reasons: pd.ev.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
+      toast(`Nachgewertet: ${pd.dart.label} → ${d.label}`, 'ok');
+      pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true, camId: camKey(ev.id) };
+      pd.ev = { ...ev, reasons: [] };
+      draw();
+      return;
+    }
+    // ein unsicherer neuer Vorschlag ersetzt den bisherigen nur, wenn er sicherer ist
+    if (!resolves && !revealSuggests({ conf: pd.ev.conf }, ev)) return;
+    pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true, camId: camKey(ev.id) };
     pd.ev = { ...ev, reasons: ['nachgewertet', ...(ev.reasons || [])] };
-    if (ev.conf >= (settings.get('confThreshold') ?? 0.6)) {
+    if (resolves) {
       pd.sure = true; pd.open = false; detector.setOpen(ev.id, false);
       toast(`Nachgewertet: ${d.label}`, 'ok');
       flushPending();
     } else {
       toast(`Nachgewertet, aber noch unsicher: ${d.label}`);
       draw();
+    }
+  }
+
+  /** Schon gezählter Pfeil, jetzt frei zu sehen: korrigieren, wenn die freie Sicht sicher etwas anderes zeigt */
+  function correctCounted(ev) {
+    const li = match.legs.length - 1, key = camKey(ev.id), visits = match.legs[li]?.visits || [];
+    for (let vi = visits.length - 1; vi >= 0; vi--) {
+      const di = visits[vi].darts.findIndex((x) => x.camId === key);
+      if (di < 0) continue;
+      const old = visits[vi].darts[di], info = camInfo.get(ev.id) || { conf: old.conf, reasons: [] };
+      if (!shouldCorrect({ label: old.label, conf: info.conf, reasons: info.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
+      const d = makeDart(ev.hit.seg, ev.hit.mult);
+      try { replaceDart(match, li, vi, di, { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true }); } catch { return; }
+      camInfo.set(ev.id, { conf: ev.conf, reasons: [] });
+      save(); draw(); scheduleBot();
+      toast(`Nachgewertet: ${old.label} → ${d.label}`, 'ok');
+      return;
     }
   }
 

@@ -120,6 +120,8 @@ function cleanDart(d) {
   if (d.original) out.original = d.original;
   if (d.corrected) out.corrected = true;
   if (d.confirmed) out.confirmed = true;
+  if (d.camId) out.camId = String(d.camId);
+  if (d.revealed) out.revealed = true;
   return out;
 }
 
