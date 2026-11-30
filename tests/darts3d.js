@@ -8,6 +8,11 @@ const { DartDetector, cropView, dartCrop } = detMod;
 // (ältere Stände ohne Korrektur gezählter Pfeile: zum Vergleich mit derselben Simulation)
 const shouldCorrect = detMod.shouldCorrect || (() => false);
 const revealResolves = detMod.revealResolves || ((ev) => ev.conf >= 0.6), revealSuggests = detMod.revealSuggests || (() => true);
+// Knöpfe der Rückfrage wie im Spiel: Vorschlag und Nachbarfelder (v31: ohne den früheren Vorschlag; bis v30 nur Tastenfeld).
+// Ab v32 (choiceLabels) zählt als „bestätigt“ die erste Wertung beim Wurf, und ein neuer Vorschlag behält den alten als Knopf.
+const NEW_UI = !!detMod.choiceLabels;
+const choiceLabels = detMod.choiceLabels || ((label, alts = []) => [...new Set([label, ...alts.map((a) => a.label)])].slice(0, 3));
+const altsOf = (det, ev) => (det.alternatives ? det.alternatives(ev) : []);
 import { scoreAt, R } from '../js/core/board.js';
 import { mulberry32, gaussian } from '../js/core/rng.js';
 
@@ -313,7 +318,7 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
   if (softStart) { softStart = 0; for (let k = 0; k < 24; k++) for (const ev of det.process(frame([]))) if (ev.type === 'dart') startPhantom++; }
   const res = { n: 0, correct: 0, auto: 0, askOk: 0, askWrong: 0, phantom: 0, missed: 0, lowConf: 0, errs: [], errsConf: [], wrongConfident: 0, wrong: [], along: [], perp: [] };
   // Ergebnis nach dem Ziehen (wie im Spiel: unsichere Pfeile offen, Nachwertung beim Ziehen, Korrektur gezählter Pfeile)
-  res.fin = { auto: 0, askOk: 0, askWrong: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
+  res.fin = { auto: 0, askOk: 0, askWrong: 0, askChoice: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
   if (style.pullLog) res.pullLog = [];
   res.phantom += startPhantom;
   for (let v = 0; v < visits; v++) {
@@ -384,7 +389,7 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     res.phantom += found.length - uj.size;
     // Pfeile ziehen wie im Spiel: einzeln, der zuletzt geworfene zuerst. Unsichere Pfeile sind offen; nach jedem Ziehen
     // werden die verbliebenen frei nachgewertet (offene gewertet, gezählte ggf. korrigiert, ganz verdeckte nachträglich)
-    const fin = evOf.map((ev) => (ev ? { label: ev.hit.label, conf: ev.conf, open: ev.conf < 0.6, reasons: ev.reasons } : null));
+    const fin = evOf.map((ev) => (ev ? { label: ev.hit.label, first: ev.hit.label, conf: ev.conf, open: ev.conf < 0.6, reasons: ev.reasons, choices: choiceLabels(ev.hit.label, altsOf(det, ev)) } : null));
     const idOf = new Map();
     evOf.forEach((ev, i) => { if (!ev) return; idOf.set(ev.id, i); if (fin[i].open) det.setOpen(ev.id, true); });
     let tookOut = false, pullPhantom = 0;
@@ -394,7 +399,8 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
         if (e.type === 'takeout') tookOut = true;
         else if (e.type === 'reveal' && idOf.has(e.id)) {
           const i = idOf.get(e.id), f = fin[i], truth = truths[i].truth.label;
-          if (f.open) { const ok = revealResolves(e, 0.6, f); if (ok || revealSuggests(f, e)) { f.label = e.hit.label; f.conf = e.conf; } if (ok) { f.open = false; res.fin.revealed++; det.setOpen(e.id, false); } }
+          // ab v32: bestätigt = gleiches Feld wie die erste Wertung beim Wurf; ein neuer Vorschlag behält den alten als Knopf
+          if (f.open) { const ok = revealResolves(e, 0.6, NEW_UI ? { ...f, label: f.first } : f); if (ok || revealSuggests(f, e)) { const before = f.label; f.label = e.hit.label; f.conf = e.conf; f.choices = choiceLabels(e.hit.label, [...(NEW_UI && before !== e.hit.label ? [{ label: before }] : []), ...altsOf(det, e)]); } if (ok) { f.open = false; res.fin.revealed++; det.setOpen(e.id, false); } }
           else if (shouldCorrect(f, e)) {
             const was = f.label === truth; f.label = e.hit.label; f.conf = e.conf; f.reasons = [];
             const now = f.label === truth;
@@ -404,15 +410,19 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
           // erst nach dem Ziehen frei: einem bisher nicht gefundenen Pfeil zuordnen, sonst Phantom
           let best = -1, bd = 15;
           truths.forEach((q, i) => { if (fin[i]) return; const d = Math.hypot(e.board.x - q.t.x, e.board.y - q.t.y); if (d < bd) { bd = d; best = i; } });
-          if (best >= 0) { fin[best] = { label: e.hit.label, conf: e.conf, open: e.conf < 0.6, reasons: e.reasons }; idOf.set(e.id, best); res.fin.late++; } else pullPhantom++;
+          if (best >= 0) { fin[best] = { label: e.hit.label, first: e.hit.label, conf: e.conf, open: e.conf < 0.6, reasons: e.reasons, choices: choiceLabels(e.hit.label, altsOf(det, e)) }; idOf.set(e.id, best); res.fin.late++; } else pullPhantom++;
         }
       }
     };
     slip();
     det.awaitTakeout();
     let left = darts.slice();
-    for (let idx = darts.length - 1; idx >= 0; idx--) {
-      if (pullAll) { left = []; idx = 0; } else left = left.filter((d) => d !== darts[idx]);
+    // Reihenfolge: der zuletzt geworfene zuerst. style.pull = 'sure': wie im Spiel angeleitet zuerst die gezählten Pfeile,
+    // die offenen (und nie erkannten) zuletzt – sie sollen nach dem Ziehen der anderen nachgewertet werden
+    const order = darts.map((_, i) => i).reverse();
+    if (style.pull === 'sure') order.sort((a, b) => (!fin[a] || fin[a].open ? 1 : 0) - (!fin[b] || fin[b].open ? 1 : 0));
+    for (const idx of pullAll ? [0] : order) {
+      left = pullAll ? [] : left.filter((d) => d !== darts[idx]);
       const hand = frame(left); const hd = hand.data; for (let i = 0; i < hd.length; i += 4 * 5) hd[i] = 0;
       // die Entnahme darf schon erkannt werden, während noch Bewegung im Bild ist
       onEvents(det.process(hand));
@@ -425,9 +435,13 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     const left2 = truths.map((q) => q.truth.label), entries = fin.filter(Boolean);
     const take = (label) => { const k = left2.indexOf(label); if (k < 0) return false; left2.splice(k, 1); return true; };
     for (const f of entries.filter((x) => !x.open)) { if (take(f.label)) res.fin.auto++; else res.fin.wrong++; }
-    for (const f of entries.filter((x) => x.open)) { if (take(f.label)) res.fin.askOk++; else res.fin.askWrong++; }
+    const askedWrong = [];
+    for (const f of entries.filter((x) => x.open)) { if (take(f.label)) res.fin.askOk++; else { res.fin.askWrong++; askedWrong.push(f); } }
+    // falscher Vorschlag, aber das richtige Feld ist einer der anderen Knöpfe (erst nach allen Vorschlägen prüfen)
+    for (const f of askedWrong) if ((f.choices || []).slice(1).some((l) => take(l))) res.fin.askChoice++;
     res.fin.missed += truths.length - entries.length;
     res.fin.phantom += found.length - uj.size + pullPhantom;
+    if (res.pullLog) res.pullLog.push({ v, type: 'fin', truths: truths.map((q) => q.truth.label), first: evOf.map((ev) => (ev ? { label: ev.hit.label, conf: ev.conf, reasons: ev.reasons } : null)), fin: fin.map((f) => (f ? { label: f.label, conf: f.conf, open: f.open } : null)) });
   }
   const s = res.errs.slice().sort((a, b) => a - b);
   res.mean = s.length ? s.reduce((a, b) => a + b, 0) / s.length : NaN;
@@ -460,7 +474,7 @@ export async function benchmark(seed, onRow = () => {}, { scenarios = SCENARIOS,
   const rows = [];
   for (const [label, style] of scenarios) {
     const r = { label, seed, n: 0, auto: 0, askOk: 0, askWrong: 0, wrongConfident: 0, missed: 0, phantom: 0, noTakeout: 0, errs: [], bad: [] };
-    r.fin = { auto: 0, askOk: 0, askWrong: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
+    r.fin = { auto: 0, askOk: 0, askWrong: 0, askChoice: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
     for (const [deg, tilt] of cameras) {
       await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
       const s = simulate({ deg, tilt, visits, seed, style, ...(size || {}), log: ({ t, ev, e, k }) => { if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) r.bad.push(`${deg}/${tilt} P${k + 1} ${scoreAt(t.x, t.y).label}→${ev.hit.label} e=${e.toFixed(1)} c${Math.round(ev.conf * 100)} [${ev.reasons}]`); } });

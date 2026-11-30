@@ -926,18 +926,31 @@ export class DartDetector {
 
   /**
    * Wahrscheinliche Felder um eine erkannte Spitze (für die Rückfrage: Auswahl statt Tastenfeld). Längs der Achse eher
-   * weiter vorne (die Spitze ist oft länger als gesehen), quer ±1,5 mm. Liefert [{ label, p }], wahrscheinlichstes zuerst.
+   * weiter vorne (die Spitze ist oft länger als gesehen), quer ±1,5 mm. Ist die Spitze verdeckt oder nur teilweise zu
+   * sehen, kann sie deutlich weiter vorne stecken (bis 24 mm); ist die Pfeilrichtung unsicher, auch am anderen Ende.
+   * Liefert [{ label, p }], wahrscheinlichstes zuerst.
    */
   alternatives(ev, n = 3) {
     if (!ev || !ev.tipPx || !ev.axis || !ev.axis.dir) return [];
-    const s = this.pxPerMm, fx = ev.axis.dir.x, fy = ev.axis.dir.y, w = new Map();
+    const s = this.pxPerMm, fx = ev.axis.dir.x, fy = ev.axis.dir.y, w = new Map(), rs = (ev.reasons || []).join('|');
+    const hidden = /anderen Pfeil|verdeckt|teilweise sichtbar|kurzes Stück|Pfeilgruppe|kaum vom Untergrund/.test(rs);
     let tot = 0;
-    for (let a = -3; a <= 8; a += 1) for (let p = -3; p <= 3; p += 1) {
-      const wt = Math.exp(-(a * a) / (2 * (a >= 0 ? 16 : 2.25))) * Math.exp(-(p * p) / (2 * 2.25));
-      const q = this.boardAt({ x: ev.tipPx.x + (fx * a - fy * p) * s, y: ev.tipPx.y + (fy * a + fx * p) * s });
-      if (!Number.isFinite(q.x)) continue;
-      const L = scoreAt(q.x, q.y).label;
-      w.set(L, (w.get(L) || 0) + wt); tot += wt;
+    const sample = (x, y, wt) => { const q = this.boardAt({ x, y }); if (!Number.isFinite(q.x)) return 0; const L = scoreAt(q.x, q.y).label; w.set(L, (w.get(L) || 0) + wt); return wt; };
+    for (let a = -3; a <= (hidden ? 24 : 8); a += 1) for (let p = -3; p <= 3; p += 1) {
+      const sa = a < 0 ? 1.5 : hidden ? 9 : 4;
+      tot += sample(ev.tipPx.x + (fx * a - fy * p) * s, ev.tipPx.y + (fy * a + fx * p) * s, Math.exp(-(a * a) / (2 * sa * sa)) * Math.exp(-(p * p) / (2 * 2.25)));
+    }
+    // Spitze und Flight evtl. vertauscht: dann steckt der Pfeil am anderen Ende (dort liegt es auf der Scheibe)
+    if (ev.far && /Richtung|Flight|Form widerspricht|breiteren Ende|wenig länglich/.test(rs)) {
+      const share = 0.2 * tot;
+      let sub = 0; const m = new Map();
+      for (let a = -2; a <= 2; a++) for (let p = -2; p <= 2; p++) {
+        const q = this.boardAt({ x: ev.far.x + (fx * a - fy * p) * s, y: ev.far.y + (fy * a + fx * p) * s });
+        if (!Number.isFinite(q.x)) continue;
+        const L = scoreAt(q.x, q.y).label, wt = Math.exp(-(a * a + p * p) / 4.5);
+        m.set(L, (m.get(L) || 0) + wt); sub += wt;
+      }
+      if (sub > 0) for (const [L, v] of m) { w.set(L, (w.get(L) || 0) + (share * v) / sub); tot += (share * v) / sub; }
     }
     return [...w.entries()].map(([label, v]) => ({ label, p: v / tot })).filter((e) => e.p >= 0.04).sort((x, y) => y.p - x.p).slice(0, n);
   }
@@ -2266,6 +2279,8 @@ export function revealResolves(ev, thr = 0.6, prev = null) {
   return ev.conf >= Math.max(0.75, thr);
 }
 export function revealSuggests(prev, ev) { return !!ev && (prev?.conf ?? 0) < ev.conf; }
+/** Knöpfe der Rückfrage: der Vorschlag zuerst, dann weitere Felder ohne Doppelte, höchstens n */
+export function choiceLabels(label, alts = [], n = 3) { return [...new Set([label, ...alts.map((a) => a.label)])].slice(0, n); }
 
 export function shouldCorrect(prev, ev, thr = 0.6) {
   if (!prev || !ev || ev.moved || !ev.hit || ev.hit.label === prev.label) return false;

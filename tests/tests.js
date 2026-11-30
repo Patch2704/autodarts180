@@ -574,7 +574,7 @@ const stressLog = [];
 // ---------- Autofokus beim Start noch nicht fertig: früher Phantom → nie wieder eine Entnahme ----------
 {
   const d3 = await import('./darts3d.js');
-  const { DartDetector } = await import('../js/vision/detector.js');
+  const { DartDetector, choiceLabels } = await import('../js/vision/detector.js');
   const style = d3.REAL_SCENARIOS.find(([l]) => l.includes('Autofokus'))[1];
   const runs = [[-23, -8], [25, -5]].map(([deg, tilt]) => ({ deg, r: d3.simulate({ deg, tilt, visits: 2, seed: 303, pullAll: true, style }) }));
   stressLog.push('— Autofokus beim Start —', ...runs.map(({ deg, r }) => `${deg}°: ohne Rückfrage richtig ${r.auto}/${r.n}, verpasst ${r.missed}, Phantom ${r.phantom}, Entnahme fehlt ${r.noTakeout || 0}`));
@@ -654,6 +654,36 @@ const stressLog = [];
     }
     ok(cases.length >= 3, `nur ${cases.length} Fälle mit verdeckter Spitze erzeugt`);
     ok(!bad.length, bad.join(' · '));
+  });
+  test('Rückfrage: Knöpfe ohne Doppelte, Vorschlag zuerst; bei verdeckter Spitze ist das richtige Feld meist ein Knopf', () => {
+    eq(choiceLabels('S20', [{ label: 'S20' }, { label: 'S1' }, { label: 'S5' }, { label: 'T20' }]).join(','), 'S20,S1,S5', 'Knöpfe');
+    eq(choiceLabels('S20', [{ label: 'T20' }], 3).join(','), 'S20,T20', 'Knöpfe kurz');
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const wrong = [], inButtons = [];
+    const offs = []; for (const ox of [-12, -8, -4, 0, 4, 8, 12]) for (const oy of [-8, -4, 4, 8, 12, 16, 20]) offs.push([ox, oy]);
+    let n = 0;
+    for (const [ax, ay] of [[-8, 118], [30, 60], [-60, -40], [70, 20], [-5, 30], [100, -60]]) for (const [ox, oy] of offs) {
+      if (n >= 16) break;
+      const { det, dart } = flow(), a = dart(ax, ay), b = dart(ax + ox, ay + oy);
+      const q = cam.proj(b.x, b.y, 0), i = (Math.round(q.y) * w + Math.round(q.x)) * 4;
+      const ia = d3.drawDarts(base, cam, [a]).data, iab = d3.drawDarts(base, cam, [a, b]).data, ib = d3.drawDarts(base, cam, [b]).data;
+      const same = (x, y) => Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) < 6;
+      if (!same(ia, iab) || same(ib, base.data)) continue;
+      let seed = 500;
+      const go = (darts) => { const ev = []; for (let k = 0; k < 10; k++) ev.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, darts), 4, seed++))); return ev; };
+      go([a]);
+      const e = go([a, b]).find((x) => x.type === 'dart'), want = scoreAt(b.x, b.y).label;
+      if (!e) continue;
+      n++;
+      if (e.conf >= 0.6 || e.hit.label === want) continue;
+      const btn = choiceLabels(e.hit.label, det.alternatives(e));
+      eq(btn[0], e.hit.label, 'Vorschlag nicht zuerst');
+      wrong.push(`${want}: ${btn.join('/')}`);
+      if (btn.includes(want)) inButtons.push(want);
+    }
+    stressLog.push('— Knöpfe bei verdeckter Spitze —', `${n} Fälle, Vorschlag falsch ${wrong.length}, richtiges Feld als Knopf ${inButtons.length}: ${wrong.join(' · ')}`);
+    ok(n >= 3, `nur ${n} Fälle mit verdeckter Spitze erzeugt`);
+    ok(inButtons.length * 2 >= wrong.length, `richtiges Feld nur ${inButtons.length}× von ${wrong.length} unter den Knöpfen: ${wrong.join(' · ')}`);
   });
   test('Nachwertung: offener Pfeil wird nach dem Ziehen des vorderen frei ausgewertet, die Entnahme kommt erst danach', () => {
     const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);

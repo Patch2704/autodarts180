@@ -11,7 +11,7 @@ import { Bot, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
 import { sfx, say } from '../../audio/sound.js';
 import { camera } from '../../vision/camera.js';
-import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests } from '../../vision/detector.js';
+import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests, choiceLabels } from '../../vision/detector.js';
 import { healthCheck, boardCrop, cropH, uncropH, uncropPoint, refine, refineOrAuto, calibrationQuality, frameMetrics, pointsFromH, fitScore, boardShiftMm, edgeRefine } from '../../vision/calibration.js';
 import { applyH } from '../../vision/homography.js';
 import { zoomRect, placeVideo, sizeCanvas, drawBoard, drawMarker } from '../../vision/overlay.js';
@@ -611,7 +611,8 @@ export async function render(root, params) {
   function onReveal(ev, forced = false) {
     const pd = pending.find((q) => q.ev.id === ev.id);
     if (!pd) { correctCounted(ev); return; }
-    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6, { label: pd.dart.label, conf: pd.ev.conf, reasons: pd.first?.reasons || pd.ev.reasons });
+    // „bestätigt“ heißt: gleiches Feld wie die erste, unabhängige Messung beim Wurf (nicht wie eine frühere Nachwertung)
+    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6, { label: pd.first?.label ?? pd.dart.label, conf: pd.ev.conf, reasons: pd.first?.reasons || pd.ev.reasons });
     // steht schon fest und wartet nur auf die Reihenfolge: wie ein gezählter Pfeil behandeln
     if (pd.sure) {
       if (!shouldCorrect({ label: pd.dart.label, conf: pd.ev.conf, reasons: pd.ev.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
@@ -623,9 +624,11 @@ export async function render(root, params) {
     }
     // ein unsicherer neuer Vorschlag ersetzt den bisherigen nur, wenn er sicherer ist
     if (!resolves && !forced && !revealSuggests({ conf: pd.ev.conf }, ev)) return;
+    const before = pd.dart.label;
     pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true, camId: camKey(ev.id) };
     pd.ev = { ...ev, reasons: ['nachgewertet', ...(ev.reasons || [])] };
-    pd.alts = detector.alternatives(ev);
+    // der bisherige Vorschlag bleibt als zweiter Knopf (die Nachwertung kann auch danebenliegen)
+    pd.alts = [...(before !== d.label ? [{ label: before }] : []), ...detector.alternatives(ev)];
     if (resolves) {
       pd.sure = true; pd.open = false; detector.setOpen(ev.id, false);
       toast(`Nachgewertet: ${d.label}`, 'ok');
@@ -900,7 +903,7 @@ export async function render(root, params) {
     if (!pending.length) return;
     const pd = pending.find((q) => !q.sure) || pending[0];
     // Auswahl statt Tastenfeld: der Vorschlag und die wahrscheinlichsten Nachbarfelder als Knöpfe
-    const choices = [pd.dart.label, ...(pd.alts || []).map((a) => a.label).filter((l) => l !== pd.dart.label)].slice(0, 3);
+    const choices = choiceLabels(pd.dart.label, pd.alts || []);
     const pick = (cls) => choices.map((l, i) => h('button', { class: `btn sm ${i === 0 ? cls : ''}`, onclick: () => resolvePending('pick', pd, l) }, l));
     if (pd.open) {
       // kein Rückfrage-Fenster: nur ein Hinweis; wer will, wählt schon jetzt
