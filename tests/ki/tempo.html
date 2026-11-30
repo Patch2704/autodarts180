@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Tempo YOLO26s-pose</title>
+<style>
+  body { font: 15px/1.45 system-ui, -apple-system, sans-serif; margin: 16px; background: #fff; color: #111; }
+  button { font: inherit; padding: 10px 14px; margin: 4px 6px 4px 0; border-radius: 8px; border: 1px solid #888; background: #f2f2f2; }
+  pre { white-space: pre-wrap; background: #f6f6f6; padding: 10px; border-radius: 8px; font-size: 13px; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } pre { background: #222; } button { background: #333; color: #eee; } }
+</style></head>
+<body>
+<h1>KI-Tempo: YOLO26s-pose im Browser</h1>
+<p>Messtest, gehört nicht zur App. Misst, wie lange ein Bild (640 × 640) mit dem vortrainierten Modell braucht. Das Modell kennt noch keine Pfeile; es geht nur ums Tempo. Bitte am iPhone das Display anlassen und die Seite im Vordergrund lassen, dann Screenshot vom Ergebnis schicken.</p>
+<button id="b-wasm">WASM messen</button><button id="b-gpu">WebGPU messen</button><button id="b-all">Beides messen</button>
+<pre id="out">bereit</pre>
+<p style="font-size:12px">Modell: Ultralytics YOLO26s-pose (AGPL-3.0, siehe <a href="LIZENZ.md">LIZENZ.md</a>). Laufzeit: onnxruntime-web 1.31.1 von cdn.jsdelivr.net.</p>
+<script type="module">
+  import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
+  ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  const out = document.getElementById('out'), log = (s) => { out.textContent += '\n' + s; };
+  const S = 640, RUNS = 15;
+  out.textContent = `Gerät: ${navigator.userAgent}\nKerne: ${navigator.hardwareConcurrency || '?'} · crossOriginIsolated: ${self.crossOriginIsolated} · WASM-Threads: ${ort.env.wasm.numThreads} · WebGPU vorhanden: ${!!navigator.gpu}`;
+  let model = null;
+  async function loadModel() {
+    if (model) return model;
+    const t0 = performance.now(), r = await fetch('yolo26s-pose.onnx');
+    if (!r.ok) throw new Error(`Modell nicht geladen (${r.status})`);
+    model = new Uint8Array(await r.arrayBuffer());
+    log(`Modell geladen: ${(model.length / 1048576).toFixed(1)} MB in ${Math.round(performance.now() - t0)} ms`);
+    return model;
+  }
+  // Eingang wie später in der App: Bild aus einem Canvas, auf 640 × 640 gebracht, als Float32 CHW (0..1)
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const gr = g.createRadialGradient(S / 2, S / 2, 10, S / 2, S / 2, S / 2); gr.addColorStop(0, '#c33'); gr.addColorStop(0.5, '#eee'); gr.addColorStop(1, '#222');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  function preprocess() {
+    const d = g.getImageData(0, 0, S, S).data, f = new Float32Array(3 * S * S), n = S * S;
+    for (let i = 0; i < n; i++) { f[i] = d[i * 4] / 255; f[n + i] = d[i * 4 + 1] / 255; f[2 * n + i] = d[i * 4 + 2] / 255; }
+    return new ort.Tensor('float32', f, [1, 3, S, S]);
+  }
+  // Ausgabe [1, 56, 8400]: Kandidaten über einer Schwelle einsammeln (wie später die Pfeilsuche)
+  function decode(t) {
+    const a = t.data, N = t.dims[2]; let k = 0;
+    for (let j = 0; j < N; j++) if (a[4 * N + j] > 0.25) k++;
+    return k;
+  }
+  const stat = (v) => { const s = v.slice().sort((x, y) => x - y); return `Median ${Math.round(s[s.length >> 1])} ms, schnellstes ${Math.round(s[0])} ms, langsamstes ${Math.round(s[s.length - 1])} ms`; };
+  async function measure(ep) {
+    log(`\n— ${ep.toUpperCase()} —`);
+    if (ep === 'webgpu' && !navigator.gpu) { log('WebGPU gibt es in diesem Browser nicht.'); return; }
+    try {
+      const m = await loadModel();
+      let t0 = performance.now();
+      const sess = await ort.InferenceSession.create(m, { executionProviders: [ep], graphOptimizationLevel: 'all' });
+      log(`Sitzung angelegt in ${Math.round(performance.now() - t0)} ms`);
+      const name = sess.inputNames[0];
+      t0 = performance.now(); await sess.run({ [name]: preprocess() }); log(`erstes Bild (Aufwärmen): ${Math.round(performance.now() - t0)} ms`);
+      for (let k = 0; k < 2; k++) await sess.run({ [name]: preprocess() });
+      const pre = [], inf = [], all = [];
+      for (let k = 0; k < RUNS; k++) {
+        await new Promise((r) => setTimeout(r, 30));
+        const a = performance.now(), x = preprocess(), b = performance.now();
+        const res = await sess.run({ [name]: x }), c = performance.now();
+        decode(res[sess.outputNames[0]]); const d = performance.now();
+        pre.push(b - a); inf.push(c - b); all.push(d - a);
+      }
+      log(`Vorbereitung: ${stat(pre)}`);
+      log(`Modell: ${stat(inf)}`);
+      log(`gesamt pro Bild: ${stat(all)}  (${RUNS} Bilder)`);
+      await sess.release();
+    } catch (e) { log(`Fehler: ${e && e.message ? e.message : e}`); }
+  }
+  let busy = false;
+  const run = async (eps) => { if (busy) return; busy = true; for (const ep of eps) await measure(ep); log('\nFERTIG'); busy = false; window.__done = true; };
+  document.getElementById('b-wasm').onclick = () => run(['wasm']);
+  document.getElementById('b-gpu').onclick = () => run(['webgpu']);
+  document.getElementById('b-all').onclick = () => run(['wasm', 'webgpu']);
+  if (new URLSearchParams(location.search).get('auto')) run(['wasm', 'webgpu']);
+</script>
+</body></html>
