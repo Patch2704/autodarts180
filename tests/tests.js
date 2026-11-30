@@ -655,6 +655,48 @@ const stressLog = [];
     ok(cases.length >= 3, `nur ${cases.length} Fälle mit verdeckter Spitze erzeugt`);
     ok(!bad.length, bad.join(' · '));
   });
+  test('Spitze hinter Schaft oder Flight eines steckenden Pfeils: nie falsch ohne Rückfrage', () => {
+    // Reihe 2201 (v32): Das sichtbare Ende des neuen Pfeils lag am Schaft eines steckenden Pfeils, die Spitze 17–32 mm
+    // dahinter in einem anderen Feld – gezählt mit 90–100 %
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), Hi = invertH(cam.H);
+    const bad = [], cases = [];
+    let asked = 0;
+    for (const [ax, ay] of [[-8, 118], [30, 60], [-60, -40], [70, 20], [-5, 30], [100, -60], [10, -100], [-90, 40], [45, -20], [-30, 80]]) for (const s of [40, 60, 80, 100, 120]) for (const side of [-2, 0, 2]) {
+      if (cases.length >= 12) break;
+      const { det, dart } = flow(), a = dart(ax, ay);
+      // Einstichstelle von b dort, wo im Bild der Schaft/Flight von a liegt
+      const p = cam.proj(a.x + a.dir[0] * s, a.y + a.dir[1] * s, a.dir[2] * s), Q = applyH(Hi, p.x / w, p.y / h); // H: Scheibe (mm) → Bild (0–1)
+      if (!Number.isFinite(Q.x) || Math.hypot(Q.x, Q.y) > 165) continue;
+      const b = dart(Q.x + side, Q.y);
+      const q = cam.proj(b.x, b.y, 0), i = (Math.round(q.y) * w + Math.round(q.x)) * 4;
+      const ia = d3.drawDarts(base, cam, [a]).data, iab = d3.drawDarts(base, cam, [a, b]).data, ib = d3.drawDarts(base, cam, [b]).data;
+      const same = (x, y) => Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) < 6;
+      if (!same(ia, iab) || same(ib, base.data)) continue;
+      let seed = 700;
+      const go = (darts) => { const ev = []; for (let k = 0; k < 10; k++) ev.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, darts), 4, seed++))); return ev; };
+      go([a]);
+      const eb = go([a, b]).filter((e) => e.type === 'dart'), want = scoreAt(b.x, b.y).label;
+      if (!eb.length) continue;
+      cases.push(`${ax}/${ay}+${s}`);
+      if (eb.some((e) => e.conf < 0.6)) asked++;
+      const sure = eb.filter((e) => e.conf >= 0.6 && e.hit.label !== want);
+      if (sure.length) bad.push(`${ax}/${ay}+${s}/${side}: ${sure.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ')} statt ${want}`);
+    }
+    stressLog.push('— Spitze hinter Schaft/Flight —', `${cases.length} Fälle, davon mit Rückfrage ${asked}, falsch ohne Rückfrage ${bad.length}${bad.length ? ': ' + bad.join(' · ') : ''}`);
+    ok(cases.length >= 4, `nur ${cases.length} Fälle mit verdeckter Spitze erzeugt`);
+    ok(!bad.length, bad.join(' · '));
+  });
+  test('Grobe Fehler aus Reihe 2101/2201 (v32): Spitze an unsicherem Nachbarn, am Flight, Schatten zu lang – nie ohne Rückfrage', () => {
+    // v32: S2 als 25 (92 %, enge Gruppe), S18 als S4 (62 %, starkes Wackeln), T1 als T4 (92 %, dunkel mit Schatten)
+    const bad = [];
+    for (const [seed, si, deg, tilt, v0, k0] of [[2201, 2, -20, 0, 2, 2], [2201, 3, -30, 5, 3, 2], [2101, 7, 23, 8, 1, 1]]) {
+      d3.simulate({ deg, tilt, visits: v0 + 1, seed, style: { ...d3.REAL_SCENARIOS[si][1], pull: 'sure' }, log: ({ v, k, t, ev, e }) => {
+        if (v === v0 && k === k0 && ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) bad.push(`${seed}/${si} ${deg}/${tilt}: ${scoreAt(t.x, t.y).label} als ${ev.hit.label} ${Math.round(ev.conf * 100)} % (${e.toFixed(0)} mm)`);
+        if (e > 10 && ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label && !(v === v0 && k === k0)) bad.push(`${seed}/${si} ${deg}/${tilt} v${v} P${k + 1}: grober Fehler ${e.toFixed(0)} mm`);
+      } });
+    }
+    ok(!bad.length, bad.join(' · '));
+  });
   test('Rückfrage: Knöpfe ohne Doppelte, Vorschlag zuerst; bei verdeckter Spitze ist das richtige Feld meist ein Knopf', () => {
     eq(choiceLabels('S20', [{ label: 'S20' }, { label: 'S1' }, { label: 'S5' }, { label: 'T20' }]).join(','), 'S20,S1,S5', 'Knöpfe');
     eq(choiceLabels('S20', [{ label: 'T20' }], 3).join(','), 'S20,T20', 'Knöpfe kurz');

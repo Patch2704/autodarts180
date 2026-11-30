@@ -21,6 +21,9 @@ const DEFAULTS = {
   tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
   tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
   tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)
+  hiddenTipMm: 20, // endet ein neuer Pfeil an einem steckenden: so weit (mm) hinter diesem kann seine Spitze noch stecken
+  occluderAxes: true, // Verdeckung auch über die gemerkten Achsen steckender Pfeile prüfen (nicht nur über deren Pixel)
+  occNearTipMm: 10, // endet ein neuer Pfeil so nah (mm) an der Spitze eines unsicher erkannten steckenden: ebenfalls Verdeckung
 };
 
 const MAX_SHIFT = 3; // maximal ausgeglichene Bildverschiebung (px) durch Wackeln des Stativs
@@ -668,7 +671,7 @@ export class DartDetector {
     const det = this.analyse(1)[0] || null;
     if (ownPx) { this.markOcc(ownPx, 1); }
     if (own) this.regions.push(own);
-    if (ownSeg) this.segs.push(det ? { tip: det.tipPx, far: det.far } : ownSeg);
+    if (ownSeg) this.segs.push(det ? { tip: det.tipPx, far: det.far, conf: det.conf } : ownSeg);
     if (det) delete det.pixelList;
     return det;
   }
@@ -866,7 +869,7 @@ export class DartDetector {
       const m = owner.get(det), isNew = fresh.includes(det);
       if (!m && !isNew) continue;
       const id = m ? m.id : (this.dartId = (this.dartId || 0) + 1);
-      this.regions.push(det.bbox); this.segs.push({ tip: det.tipPx, far: det.far }); this.dartPx.push(det.pixelList);
+      this.regions.push(det.bbox); this.segs.push({ tip: det.tipPx, far: det.far, conf: det.conf }); this.dartPx.push(det.pixelList);
       this.dartMem.push(Object.assign(this.remember(det.pixelList, m ? Math.max(det.conf, m.conf) : det.conf, E.T), { id, open: m ? m.open : false }));
       this.markOcc(det.pixelList);
       const { pixelList, ...rest } = det;
@@ -1063,7 +1066,7 @@ export class DartDetector {
       this.dartsOnBoard++;
       this.roundDarts = (this.roundDarts || 0) + 1;
       this.regions.push(det.bbox);
-      this.segs.push({ tip: det.tipPx, far: det.far });
+      this.segs.push({ tip: det.tipPx, far: det.far, conf: det.conf });
       this.dartPx.push(det.pixelList);
       det.id = this.dartId = (this.dartId || 0) + 1;
       this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id: det.id }));
@@ -1106,7 +1109,7 @@ export class DartDetector {
     if (p.p < 0.93) det.reasons.push(p.p < 0.75 ? 'direkt am Draht' : 'nahe am Draht');
     if (hit.r > 170 && !(r.strength > 15 && hit.r > 173.5)) det.reasons.push(hit.r < 190 ? 'knapp außerhalb des Doppels' : 'außerhalb der Wertungsfläche');
     if (det.reasons.some((t) => /mehrere neue|zwei Pfeile/.test(t))) det.conf = Math.min(det.conf, 0.55);
-    if (det.reasons.some((t) => /hinter einem anderen Pfeil/.test(t))) det.conf = Math.min(det.conf, 0.5);
+    if (det.reasons.some((t) => /hinter einem anderen Pfeil|zu lang für einen Pfeil/.test(t))) det.conf = Math.min(det.conf, 0.5);
     if (confirmOnly) { a.fineConfirm = true; return; }
     det.tipPx = { x: r.tip.x, y: r.tip.y };
     det.tip = { x: (r.tip.x + 0.5) / this.w, y: (r.tip.y + 0.5) / this.h };
@@ -1598,17 +1601,62 @@ export class DartDetector {
 
   /**
    * Kann die Spitze hinter einem anderen Pfeil (Pixel in occ) weitergehen, und läge sie dann in einem anderen Feld?
-   * Geprüft bis hinter den verdeckenden Pfeil plus eine Spitzenlänge (12 mm). fx, fy: Richtung über die Spitze hinaus.
+   * Geprüft bis hinter den verdeckenden Pfeil plus eine Spitzenlänge (tipMm, sonst 12 mm). fx, fy: Richtung über die
+   * Spitze hinaus. ahead: Strecke (px) durch den Umriss eines steckenden Pfeils laut occluderAlong (0 = keiner).
    */
-  hiddenBehind(tip, fx, fy, L, label, occ) {
-    if (!occ) return false;
-    const near = (x, y) => { for (let o = -2; o <= 2; o++) { const xx = Math.round(x - fy * o), yy = Math.round(y + fx * o); if (xx >= 0 && yy >= 0 && xx < this.w && yy < this.h && occ[yy * this.w + xx]) return true; } return false; };
-    if (!near(tip.x, tip.y) && !near(tip.x + fx * 3, tip.y + fy * 3)) return false;
-    let last = 0;
-    for (let s = 0; s <= 0.4 * L; s += 1) { if (near(tip.x + fx * s, tip.y + fy * s)) last = s; else if (last && s - last > 3) break; }
-    const reach = last + 12 * this.pxPerMm;
+  hiddenBehind(tip, fx, fy, L, label, occ, { ahead = 0, tipMm = 12 } = {}) {
+    let touch = ahead > 0, last = ahead;
+    if (occ) {
+      const near = (x, y) => { for (let o = -2; o <= 2; o++) { const xx = Math.round(x - fy * o), yy = Math.round(y + fx * o); if (xx >= 0 && yy >= 0 && xx < this.w && yy < this.h && occ[yy * this.w + xx]) return true; } return false; };
+      if (near(tip.x, tip.y) || near(tip.x + fx * 3, tip.y + fy * 3)) {
+        touch = true;
+        let l = 0;
+        for (let s = 0; s <= 0.4 * L; s += 1) { if (near(tip.x + fx * s, tip.y + fy * s)) l = s; else if (l && s - l > 3) break; }
+        last = Math.max(last, l);
+      }
+    }
+    if (!touch) return false;
+    const reach = last + tipMm * this.pxPerMm;
     for (let s = 1; s <= reach; s += 1) { const q = this.boardAt({ x: tip.x + fx * s, y: tip.y + fy * s }); if (Number.isFinite(q.x) && scoreAt(q.x, q.y).label !== label) return true; }
     return false;
+  }
+
+  /**
+   * Endet der sichtbare Teil eines neuen Pfeils am Körper eines schon steckenden Pfeils? Geprüft über die gemerkten
+   * Achsen (segs) mit Umriss – Barrel/Schaft ±4 mm, Flight ±16 mm, nach hinten wachsende Toleranz für angestoßene
+   * Pfeile –, nicht nur über die Pixelmaske (der fehlen dünne Teile, und ein angestoßener Pfeil sitzt nicht mehr an der
+   * alten Stelle). Nahe der Spitze eines sicher erkannten steckenden Pfeils zählt es nicht (dort stecken Pfeile oft dicht
+   * nebeneinander), nahe der Spitze eines unsicher erkannten schon (occNearTipMm).
+   * Liefert die Strecke (px) in Richtung fx, fy bis zum Austritt aus dem Umriss, oder 0.
+   */
+  occluderAlong(tip, fx, fy, segs = this.segs) {
+    if (!segs || !segs.length || !(this.pxPerMm > 0)) return 0;
+    const mm = this.pxPerMm;
+    const at = (x, y) => {
+      let best = -1;
+      for (const g of segs) {
+        const sx = g.far.x - g.tip.x, sy = g.far.y - g.tip.y, sl2 = sx * sx + sy * sy;
+        if (!(sl2 > 1)) continue;
+        const u = ((x - g.tip.x) * sx + (y - g.tip.y) * sy) / sl2;
+        if (u < -0.03 || u > 1.08) continue;
+        const pe = Math.abs((x - g.tip.x) * sy - (y - g.tip.y) * sx) / Math.sqrt(sl2);
+        if (pe <= (u > 0.7 ? 16 : 4) * mm + 2 + 6 * mm * Math.max(0, u)) best = Math.max(best, u);
+      }
+      return best;
+    };
+    // dicht an der Spitze eines steckenden Pfeils, dessen eigene Spitze unsicher war (Reihe 2201: sichtbares Ende 4–9 mm
+    // neben dessen erkannter Spitze, die eigene Spitze 11–29 mm dahinter): Dessen vorderer Teil kann länger sein als
+    // erkannt und die neue Spitze verdecken. Bei sicher erkannten Nachbarn nicht (Pfeile stecken oft dicht beieinander).
+    const nearTip = (this.opts.occNearTipMm || 0) * mm, unsure = (g) => (g.conf ?? 0) < 0.6;
+    let start = -1;
+    for (let t = 0; t <= 3 && start < 0; t++) {
+      const x = tip.x + fx * t, y = tip.y + fy * t;
+      if (at(x, y) > 0.12 || (nearTip && segs.some((g) => unsure(g) && Math.hypot(x - g.tip.x, y - g.tip.y) <= nearTip))) start = t;
+    }
+    if (start < 0) return 0;
+    let last = start;
+    for (let t = start; t <= 80 * mm; t++) { if (at(tip.x + fx * t, tip.y + fy * t) >= 0) last = t; else if (t - last > 3) break; }
+    return Math.max(1, last);
   }
 
   /** Besteht die Strecke zwischen einem Teil und der Gruppe (außerhalb beider) überwiegend aus erkanntem Schatten? */
@@ -2234,9 +2282,16 @@ export class DartDetector {
     // Endet der sichtbare Teil an einem anderen Pfeil, kann die Spitze dahinter weitergehen (echte Aufnahme v29: S20
     // als S1 mit 70 %). Ändert sich das Feld irgendwo zwischen hier und „hinter dem anderen Pfeil plus eine
     // Spitzenlänge“, wird nicht sicher gezählt – nach dem Ziehen des vorderen Pfeils wird nachgewertet.
-    if (this.occ && (occTouch || this.isOcc(tip))) {
-      const atMinEnd = usedAlt ? !tipAtMin : tipAtMin;
-      if (this.hiddenBehind(tip, atMinEnd ? -ux : ux, atMinEnd ? -uy : uy, L, hit.label, this.occ)) { conf = Math.min(conf, 0.5); reasons.push('Spitze evtl. hinter einem anderen Pfeil, dort anderes Feld'); }
+    // Länger, als ein Pfeil mit der Spitze an dieser Stelle im Bild sein kann: Schatten oder zusammengewachsene Teile
+    // (Reihe 2101, dunkel: T1 als T4 mit 92 %, 1,12 × die größte Pfeillänge; richtige Treffer höchstens 0,93 ×)
+    if (geoStrong && L > 1.02 * this.maxDartLen(tip.x, tip.y)) { conf = Math.min(conf, 0.5); reasons.push('zu lang für einen Pfeil an dieser Stelle'); }
+    // Seit v33 auch über die Achsen der steckenden Pfeile (Pixelmaske unvollständig, angestoßene Pfeile verschoben) und
+    // mit längerer Spitze dahinter (Reihe 2201: sichtbares Ende am Schaft/Flight, Spitze 17–32 mm dahinter, 90–100 %).
+    {
+      const atMinEnd = usedAlt ? !tipAtMin : tipAtMin, fx = atMinEnd ? -ux : ux, fy = atMinEnd ? -uy : uy;
+      const ahead = this.opts.occluderAxes && this.dartsOnBoard > 0 ? this.occluderAlong(tip, fx, fy) : 0;
+      const viaOcc = this.occ && (occTouch || this.isOcc(tip));
+      if ((viaOcc || ahead) && this.hiddenBehind(tip, fx, fy, L, hit.label, this.occ, { ahead, tipMm: this.opts.hiddenTipMm })) { conf = Math.min(conf, 0.5); reasons.push('Spitze evtl. hinter einem anderen Pfeil, dort anderes Feld'); }
     }
 
     // Abpraller: Ein Pfeil prallt ab und stößt dabei einen steckenden Pfeil an. Die Veränderung liegt dann fast ganz auf
