@@ -1304,7 +1304,7 @@ export class DartDetector {
 
   /** a = aktuelles Bild, b = ausgerichtete Referenz; vac = ausgerichtetes Bild der leeren Scheibe */
   buildMask(a, b, vac = null) {
-    this.cur = a; this.refImg = b;
+    this.cur = a; this.refImg = b; this.darkPx = null;
     const { diff, mask, roi, w } = this;
     const s = w * 4;
     diff.fill(0); mask.fill(0);
@@ -1347,6 +1347,7 @@ export class DartDetector {
     for (let acc = 0; med < 255; med++) { acc += hist[med]; if (acc >= hn / 2) break; }
     this.noise = med;
     const thrMean = Math.min(this.opts.diffThreshold, Math.max(this.opts.minDiffThreshold, 4 * med + 2));
+    this.maskThr = thrMean;
     this.lowThr = Math.min(18, Math.max(10, 3.5 * med + 2));
     let count = 0;
     for (let k = 0; k < roi.length; k++) {
@@ -1412,7 +1413,16 @@ export class DartDetector {
   /** Veränderungen → Pfeile (meist einer; mehrere, wenn zwischendurch nicht ausgewertet werden konnte) */
   analyse(maxDarts = 1) {
     const minPx = this.opts.minDartFraction * this.roi.length;
-    let rest = this.components();
+    // Teilstücke, die nur Schatten sind (schwach und nur abgedunkelt), zählen weder als Pfeil noch als Veränderung
+    // (gemerkt in darkPx: Dort wird auch die Spitze nicht weiterverfolgt)
+    const comps = this.components();
+    this.darkPx = null;
+    for (const c of comps) {
+      if (!(c.dark = this.darkOnlyPart(c.px))) continue;
+      if (!this.darkPx) { if (!this.darkBuf || this.darkBuf.length !== this.diff.length) this.darkBuf = new Uint8Array(this.diff.length); else this.darkBuf.fill(0); this.darkPx = this.darkBuf; }
+      for (const p of c.px) this.darkPx[p] = 1;
+    }
+    let rest = comps.filter((c) => !c.dark);
     const groups = [];
     while (rest.length && groups.length < maxDarts) {
       if (rest[0].px.length < (groups.length ? 1.2 : 0.4) * minPx) break;
@@ -1573,6 +1583,10 @@ export class DartDetector {
         // Liegt zwischen beiden Teilen ein Schatten (Raumlicht: der Schatten des Pfeils läuft in Pfeilrichtung weiter)?
         // Dann ist der entfernte Fleck das Ende des Schattens, nicht die abgesetzte Spitze
         if (ok && gap > 3 && this.shadowBetween(cs, gs, c, merged)) ok = false;
+        // Das Teilstück selbst ist nur ein Schatten (schwach und nur abgedunkelt; echte Aufnahmen v34: Streifen hinter
+        // der Spitze über dem grünen/roten Triple-Ring, Spitze dadurch 4–5 cm zu weit, 5 statt 20)
+        if (c.dark === undefined) c.dark = this.darkOnlyPart(c.px);
+        if (c.dark) continue;
         // kleine Splitter direkt daneben
         if (!ok && c.px.length < 0.15 * pixels.length && gap <= 4 + 2 * s) ok = true;
         if (!ok || c.px.length < Math.max(12, 0.01 * pixels.length)) continue;
@@ -1643,6 +1657,37 @@ export class DartDetector {
     let last = start;
     for (let t = start; t <= 80 * mm; t++) { if (at(tip.x + fx * t, tip.y + fy * t) >= 0) last = t; else if (t - last > 3) break; }
     return Math.max(1, last);
+  }
+
+  /**
+   * Teilstück nur abgedunkelt und schwach? Typisch für den Schatten eines Pfeils auf Rot und Grün, wo isShadowAt nicht
+   * greift (echte Aufnahmen v34: 10–15 % dunkler, Farbe etwas blasser, Differenz knapp über der Schwelle). Die
+   * Stahlspitze ist silbern (hellt auf Rot/Grün mindestens eine Farbe auf), ein schwarzer Pfeil vor schwarzem Feld
+   * dunkelt stärker ab (60–67 %), ein farbiger Flight ändert die Farbe deutlich. Auf fast neutralem Grund (Weiß, Schwarz)
+   * zählt es nicht: Dort sieht eine graue Spitze wie ein Schatten aus, und dort greift isShadowAt.
+   */
+  darkOnlyPart(px) {
+    const a = this.cur, b = this.refImg, o = this.opts, share = o.darkPartShare;
+    if (!a || !b || !px || !px.length || !(share > 0)) return false;
+    const st = Math.max(1, Math.floor(px.length / 400));
+    let n = 0, dark = 0, sd = 0;
+    for (let k = 0; k < px.length; k += st) {
+      const p = px[k];
+      n++; sd += this.diff[p];
+      if (this.darkOnlyAt(p)) dark++;
+    }
+    return dark >= share * n && sd / n < o.darkPartWeak * (this.maskThr || o.diffThreshold);
+  }
+
+  /** Pixel nur abgedunkelt wie im Schatten auf farbigem Grund (Bedingungen siehe darkOnlyPart und config.js)? */
+  darkOnlyAt(p) {
+    const a = this.cur, b = this.refImg, o = this.opts, i = p * 4;
+    const pa = a[i] + a[i + 1] + a[i + 2], pb = b[i] + b[i + 1] + b[i + 2];
+    if (pb <= 60 || pa < (o.darkPartMin ?? 0.55) * pb || pa > (o.darkPartMax ?? 0.95) * pb) return false;
+    if (Math.max(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 6) return false;
+    // nur auf farbigem Grund (Rot, Grün): Auf fast neutralem Grund sieht eine graue Spitze genauso aus
+    const cmin = o.darkPartChroma ?? 0;
+    return !(cmin > 0) || Math.hypot(b[i] / pb - 1 / 3, b[i + 1] / pb - 1 / 3, b[i + 2] / pb - 1 / 3) >= cmin;
   }
 
   /** Besteht die Strecke zwischen einem Teil und der Gruppe (außerhalb beider) überwiegend aus erkanntem Schatten? */
@@ -1916,10 +1961,13 @@ export class DartDetector {
     const R = this.rawImages(), st = w * 4, tol = this.opts.edgeTolerance;
     const rawThr = Math.max(18, 1.8 * low); // ungeglättet rauscht stärker
     const rawDev = (i) => { const r = tolDev(R.cur, R.ref, i, st, tol), g = tolDev(R.cur, R.ref, i + 1, st, tol), l = tolDev(R.cur, R.ref, i + 2, st, tol); return ((r + g + l) / 3 + Math.max(r, g, l)) / 2; };
+    // aussortierter Schattenfleck (darkOnlyPart): gehört nicht zur Spitze
+    const shadowPx = (p) => this.darkPx && this.darkPx[p];
     const at = (x, y) => {
       const xi = Math.round(x), yi = Math.round(y);
       if (xi < 2 || yi < 2 || xi >= w - 2 || yi >= h - 2) return 0;
       const p = yi * w + xi, v = diff[p];
+      if (shadowPx(p)) return 0;
       if (v >= low) return v;
       // im geglätteten Bild als Schatten erkannt: nicht im (verrauschten) Original weiterverfolgen
       if (this.shade && this.shade[p]) return v;
@@ -1963,7 +2011,7 @@ export class DartDetector {
       const thr = Math.max(16, low * 1.5);
       const raw = (x, y) => {
         const xi = Math.round(x), yi = Math.round(y);
-        return xi < 2 || yi < 2 || xi >= w - 2 || yi >= h - 2 || (this.shade && this.shade[yi * w + xi]) ? 0 : rawDev((yi * w + xi) * 4);
+        return xi < 2 || yi < 2 || xi >= w - 2 || yi >= h - 2 || (this.shade && this.shade[yi * w + xi]) || shadowPx(yi * w + xi) ? 0 : rawDev((yi * w + xi) * 4);
       };
       const maxLen = 6 * this.pxPerMm;
       let end = last, miss = 0;

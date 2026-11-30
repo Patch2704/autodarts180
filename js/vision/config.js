@@ -19,6 +19,13 @@ export const DETECTOR = {
   hiddenTipMm: 20, // endet ein neuer Pfeil an einem steckenden: so weit (mm) hinter diesem kann seine Spitze noch stecken
   occluderAxes: true, // Verdeckung auch über die gemerkten Achsen steckender Pfeile prüfen (nicht nur über deren Pixel)
   occNearTipMm: 10, // endet ein neuer Pfeil so nah (mm) an der Spitze eines unsicher erkannten steckenden: ebenfalls Verdeckung
+  // Abgesetztes Teilstück, das nur abdunkelt und schwach ist (Schatten des Pfeils auf Rot/Grün), nicht an den Pfeil
+  // hängen und die Spitze nicht hineinverfolgen (seit v35; echte Schatten: 85–90 % Helligkeit, Farbanteil 0,24–0,37):
+  darkPartShare: 0.85, // so viele seiner Pixel nur dunkler (alle Farben gleich oder dunkler) …
+  darkPartMin: 0.75, // … mit Helligkeit zwischen darkPartMin (schwarzer Pfeil vor schwarzem Feld: 60–67 %) …
+  darkPartMax: 0.95, // … und darkPartMax
+  darkPartChroma: 0.12, // … auf farbigem Grund (Farbanteil ab hier; auf neutralem Grund sieht eine graue Spitze genauso aus)
+  darkPartWeak: 2, // … und mittlere Differenz unter diesem Vielfachen der Maskenschwelle
 };
 
 /** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */

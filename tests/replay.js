@@ -66,6 +66,8 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   const { info, images, fine = new Map() } = r, c = info.calib;
   const det = new DartDetector(opts);
   det.setCalibration(c.H, c.w, c.h, c.view);
+  // was die App damals über die Pfeile gelernt hatte (Richtung, Spitzenlänge; gespeichert seit v35)
+  if (c.model && det.setModel) det.setModel(c.model);
   det.rebase(images.get(info.start));
   const found = [], reveals = [];
   let thrown = 0;
@@ -78,7 +80,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
         const W = Math.round(st.fine.k * c.w), H = Math.round(st.fine.k * c.h), va = virtualFine(fb.after, st.fine, W, H);
         det.refFine = virtualFine(fb.before, st.fine, W, H); det.fineGrab = () => va;
       } else { det.fineGrab = null; det.refFine = null; }
-      for (const e of det.evaluate(img.data)) if (e.type === 'dart') { found.push(e); thrown++; }
+      for (const e of det.evaluate(img.data)) if (e.type === 'dart') { e.step = st; found.push(e); thrown++; }
       if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
     } else {
       // beim Ziehen: wie im Spiel (Aufnahme fertig, jemand an der Scheibe); ohne feines Bild (das leere fehlt)
@@ -88,11 +90,13 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
       for (const e of det.evaluate(img.data)) if (e.type === 'reveal' || e.type === 'dart') reveals.push(e);
     }
   }
-  // Zuordnung: gespeicherte Pfeile (beim Wurf) zu nachgespielten, nächstes Paar nach Lage auf der Scheibe
+  // Zuordnung: zuerst der Pfeil, der im Bild dieses Schritts gefunden wurde (so zählt auch eine jetzt andere, richtige
+  // Lage); übrige nach Lage auf der Scheibe (bis 15 mm)
   const recorded = info.steps.filter((s) => s.type === 'dart' && !s.late), pairs = [];
+  const ri = new Map(), used = new Set();
+  recorded.forEach((s, i) => { const j = found.findIndex((e, jj) => e.step === s && !used.has(jj)); if (j >= 0) { ri.set(i, j); used.add(j); } });
   recorded.forEach((s, i) => found.forEach((e, j) => { const d = dist(s.det.board, e.board); if (d < 15) pairs.push({ i, j, d }); }));
   pairs.sort((a, b) => a.d - b.d);
-  const ri = new Map(), used = new Set();
   for (const p of pairs) if (!ri.has(p.i) && !used.has(p.j)) { ri.set(p.i, p.j); used.add(p.j); }
   const rows = recorded.map((s, i) => {
     const truth = (info.truth || []).find((t) => t.camId === s.camId) || null, e = ri.has(i) ? found[ri.get(i)] : null;

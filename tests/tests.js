@@ -697,6 +697,40 @@ const stressLog = [];
     }
     ok(!bad.length, bad.join(' · '));
   });
+  test('Schatten in Verlängerung der Spitze auf Rot/Grün (echte Aufnahmen v34: 5 statt 20): nie falsch ohne Rückfrage', () => {
+    // LED-Ring: Schatten des Pfeils 12–15 % dunkler, Farbe etwas blasser (isShadowAt greift dort nicht), als Streifen
+    // kurz hinter der Spitze. v34: je Stärke 4 von 16 Pfeilen falsch ohne Rückfrage (Spitze 11–47 mm zu weit)
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const shade = (img, a, { gap, k, lam, len = 50, half = 2.5 }) => {
+      const q0 = cam.proj(a.x, a.y, 0), q1 = cam.proj(a.x + a.dir[0] * 30, a.y + a.dir[1] * 30, a.dir[2] * 30);
+      const n = Math.hypot(q0.x - q1.x, q0.y - q1.y), fx = (q0.x - q1.x) / n, fy = (q0.y - q1.y) / n, d = img.data, seen = new Set();
+      for (let t = gap; t < gap + len; t += 0.5) for (let s = -half; s <= half; s += 0.5) {
+        const x = Math.round(q0.x + fx * t - fy * s), y = Math.round(q0.y + fy * t + fx * s), i = (y * w + x) * 4;
+        if (x < 0 || y < 0 || x >= w || y >= h || seen.has(i)) continue;
+        seen.add(i);
+        const g = (d[i] + d[i + 1] + d[i + 2]) / 3;
+        for (let c = 0; c < 3; c++) d[i + c] = k * (g + lam * (d[i + c] - g));
+      }
+    };
+    const bad = [];
+    let n = 0;
+    for (const P of [{ gap: 6, k: 0.85, lam: 0.9 }, { gap: 3, k: 0.88, lam: 0.92 }]) {
+      const rng = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+      for (const [x, y] of [[0, 112], [-20, 110], [15, 95], [-30, 60], [5, 75], [60, 80], [-60, 60], [90, -20], [-95, 10], [40, -90], [-50, -90], [0, -100], [30, 120], [-40, 115], [70, -60], [-80, -50]]) {
+        const a = d3.randomDart(rng, x, y, { preset: 'user', up: 20 }), want = scoreAt(a.x, a.y).label;
+        const det = new DartDetector(); det.setCalibration(cam.H, w, h);
+        let seed = 1; const ev = [];
+        for (let f = 0; f < 10; f++) det.process(d3.addNoiseFast(base, 4, seed++));
+        for (let f = 0; f < 10; f++) { const img = new ImageData(new Uint8ClampedArray(d3.drawDarts(base, cam, [a]).data), w, h); shade(img, a, P); ev.push(...det.process(d3.addNoiseFast(img, 4, seed++))); }
+        const e = ev.find((z) => z.type === 'dart');
+        if (!e) continue;
+        n++;
+        if (e.conf >= 0.6 && e.hit.label !== want) bad.push(`${want} als ${e.hit.label} ${Math.round(e.conf * 100)} % (Schatten ${Math.round((1 - P.k) * 100)} %, ${P.gap} px hinter der Spitze)`);
+      }
+    }
+    ok(n >= 28, `nur ${n} von 32 Pfeilen erkannt`);
+    ok(!bad.length, bad.join(' · '));
+  });
   // Gesammelte Aufnahme (wie „Aufnahmen exportieren“) → ZIP → Abspieltest: Format und Nachspielen passen zusammen
   const replayCheck = await (async () => {
     const { zipFiles, unzipFiles } = await import('../js/data/zip.js');
