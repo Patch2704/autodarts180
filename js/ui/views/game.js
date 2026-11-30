@@ -2,7 +2,6 @@
 import { h, icon, clear, toast, modal, confirmDialog, avatar, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
-import { db } from '../../data/db.js';
 import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
@@ -12,10 +11,12 @@ import { settings, calibration } from '../../state.js';
 import { sfx, say } from '../../audio/sound.js';
 import { camera } from '../../vision/camera.js';
 import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests, choiceLabels } from '../../vision/detector.js';
+import { DECISION } from '../../vision/config.js';
 import { healthCheck, boardCrop, cropH, uncropH, uncropPoint, refine, refineOrAuto, calibrationQuality, frameMetrics, pointsFromH, fitScore, boardShiftMm, edgeRefine } from '../../vision/calibration.js';
 import { applyH } from '../../vision/homography.js';
 import { zoomRect, placeVideo, sizeCanvas, drawBoard, drawMarker } from '../../vision/overlay.js';
 import { uid } from '../../core/rng.js';
+import { RoundRecorder } from '../../data/training.js';
 
 const spoken = (label) => {
   if (label === 'Bull') return 'Bull';
@@ -53,6 +54,25 @@ export async function render(root, params) {
   let lastImg = null;
   const detLog = [];
   let crop = null, cropHm = null, viewCrop = null, detMaxW = 640;
+  // Aufnahmen für Training und Abspieltest sammeln (Einstellung; die Bilder bleiben im Gerät, bis sie exportiert werden)
+  const rounds = new RoundRecorder({ mode: settings.get('collectRounds') || 'problem' });
+  globalThis.caches?.keys?.().then((k) => { rounds.version = k.filter((x) => x.startsWith('autodarts180')).join(' '); }).catch(() => {});
+  /** Was im Spiel zu diesen Kamera-Pfeilen steht (für die Soll-Liste einer gesammelten Aufnahme) */
+  function finalOf(camIds) {
+    const set = new Set(camIds), darts = [], manual = [];
+    for (const leg of match.legs) for (const v of leg.visits) {
+      if (!v.darts.some((d) => set.has(d.camId))) continue;
+      for (const d of v.darts) {
+        if (set.has(d.camId)) darts.push({ camId: d.camId, label: d.label, checked: !!(d.confirmed || d.corrected), corrected: !!d.corrected, original: d.original?.label ?? null });
+        else if (d.source !== 'camera') manual.push(d.label);
+      }
+    }
+    return { darts, manual };
+  }
+  /** Der Spieler hat das Feld eines Kamera-Pfeils festgelegt */
+  function noteTruth(dart, label) {
+    if (dart?.camId) rounds.note(dart.camId, label, { corrected: label !== dart.label, original: dart.label, finalOf }).catch((e) => console.warn(e));
+  }
   const hasHuman = match.players.some((p) => !p.isBot);
   let inputMode = match.inputMode === 'camera' && calibration.current ? 'camera' : 'manual';
 
@@ -262,7 +282,7 @@ export async function render(root, params) {
         const ev = lastImg && detector.recapture(lastImg, camNum);
         if (!ev) { toast('Der Pfeil ist nicht mehr zu sehen – bitte das Feld wählen.', 'err'); return; }
         const nd = makeDart(ev.hit.seg, ev.hit.mult);
-        if (ev.conf < (settings.get('confThreshold') ?? 0.6)) { toast(`Neu erkannt: ${nd.label} (${Math.round(ev.conf * 100)} %) – zu unsicher, bitte das Feld wählen`); return; }
+        if (ev.conf < (settings.get('confThreshold') ?? DECISION.confThreshold)) { toast(`Neu erkannt: ${nd.label} (${Math.round(ev.conf * 100)} %) – zu unsicher, bitte das Feld wählen`); return; }
         close();
         if (nd.label === raw.label) { toast(`Neu erkannt: ${nd.label} bestätigt`, 'ok'); return; }
         replaceDart(match, li, vi, di, { ...nd, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: raw.camId, revealed: true });
@@ -276,25 +296,13 @@ export async function render(root, params) {
       body: h('div', { class: 'stack' }, info, recap,
         inputPad((d) => {
           close();
-          if (raw.source === 'camera') storeSample(raw, d);
+          if (raw.source === 'camera') noteTruth(raw, d.label);
           replaceDart(match, li, vi, di, d);
           save(); draw(); scheduleBot();
           toast(`Korrigiert: ${raw.label} → ${d.label}`, 'ok');
         }),
-        h('button', { class: 'btn danger', onclick: () => { close(); deleteDart(match, li, vi, di); save(); draw(); scheduleBot(); toast('Dart gelöscht'); } }, icon('trash'), 'Dart löschen')),
+        h('button', { class: 'btn danger', onclick: () => { close(); if (raw.source === 'camera') noteTruth(raw, 'Kein Pfeil'); deleteDart(match, li, vi, di); save(); draw(); scheduleBot(); toast('Dart gelöscht'); } }, icon('trash'), 'Dart löschen')),
     });
-  }
-
-  async function storeSample(detected, corrected) {
-    if (!settings.get('collectSamples') || !camera.active) return;
-    try {
-      await db.put('samples', {
-        id: uid(), at: Date.now(), image: camera.snapshot(0.8),
-        detected: { label: detected.label, x: detected.x, y: detected.y, conf: detected.conf },
-        corrected: corrected.label, errorType: corrected.label === 'Miss' ? 'false-positive' : 'wrong-segment',
-        calibration: calibration.current ? { H: calibration.current.H, quality: calibration.current.quality } : null,
-      });
-    } catch (e) { console.warn(e); }
   }
 
   function togglePause() {
@@ -434,6 +442,11 @@ export async function render(root, params) {
       if ((ev.type === 'dart' || ev.type === 'reveal') && detector.lastRefBefore) {
         detLog.push({ fine: cutFine(ev, img), before: detector.lastRawBefore || detector.lastRefBefore, after: img, mask: detector.mask.slice(), state: `${ev.type === 'reveal' ? 'nachgewertet (gegen leere Scheibe), ' : ''}Pfeile davor ${Math.max(0, detector.dartsOnBoard - 1)}, ${ev.axis.fine ? `fein Stärke ${ev.axis.fine.strength.toFixed(1)} Spitze ${ev.axis.fine.m.toFixed(1)} mm verschoben ${ev.axis.fine.move.toFixed(1)} mm${ev.axis.fineUsed ? '' : ev.axis.fineConfirm ? ' (Feld bestätigt)' : ' (nicht übernommen)'}, ` : ''}Ausrichtung ${detector.lastShift ? detector.lastShift.tx.toFixed(2) + '/' + detector.lastShift.ty.toFixed(2) + ' Maßstab ' + (detector.lastShift.a || 0).toFixed(5) : '–'}, Schärfe ${(detector.sharpRatio || 1).toFixed(2)}, Rauschen ${detector.noise}`, tip: { ...ev.tip }, far: ev.far ? { ...ev.far } : null, round: detector.round, label: ev.hit.label, conf: ev.conf, reasons: ev.reasons, board: ev.board, at: Date.now() });
         if (detLog.length > 3) detLog.shift();
+      }
+      if ((ev.type === 'dart' || ev.type === 'reveal') && rounds.mode !== 'off') {
+        rounds.step(ev, img, { round: detector.round, before: detector.lastRawBefore || detector.lastRefBefore, fine: detLog.length && detLog[detLog.length - 1].tip?.x === ev.tip?.x ? detLog[detLog.length - 1].fine : null, camId: camKey(ev.id),
+          calib: { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null } });
+        rounds.finish(finalOf).catch((e) => console.warn(e));
       }
       if (ev.type === 'takeout') { saveDartModel(); const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
       if (ev.tip) ev.tip = uncropPoint(ev.tip, crop);
@@ -584,7 +597,7 @@ export async function render(root, params) {
     const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: camKey(ev.id) };
     camInfo.set(ev.id, { conf: ev.conf, reasons: ev.reasons || [] });
     if (ev.late) toast(`Verdeckter Pfeil nachträglich erkannt: ${d.label}`, 'ok');
-    const thr = settings.get('confThreshold') ?? 0.6;
+    const thr = settings.get('confThreshold') ?? DECISION.confThreshold;
     const sure = ev.conf >= thr;
     if (sure && !pending.length) {
       commitCamera(dart, detector.round);
@@ -595,6 +608,7 @@ export async function render(root, params) {
       pending.push({ dart, ev, round: detector.round, sure, open: later, first: { label: dart.label, conf: ev.conf, reasons: ev.reasons || [] }, alts: sure ? [] : detector.alternatives(ev) });
       if (later) detector.setOpen(ev.id, true);
       else if (!sure) sfx('miss');
+      if (!sure) rounds.problem(dart.camId);
       // drei Pfeile geworfen (gezählt + offen): Die Aufnahme ist vorbei, es geht ans Ziehen
       if (!isBot(p) && (st.openVisit ? st.openVisit.dartCount : 0) + pending.length >= 3) detector.awaitTakeout();
       draw();
@@ -612,10 +626,10 @@ export async function render(root, params) {
     const pd = pending.find((q) => q.ev.id === ev.id);
     if (!pd) { correctCounted(ev); return; }
     // „bestätigt“ heißt: gleiches Feld wie die erste, unabhängige Messung beim Wurf (nicht wie eine frühere Nachwertung)
-    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? 0.6, { label: pd.first?.label ?? pd.dart.label, conf: pd.ev.conf, reasons: pd.first?.reasons || pd.ev.reasons });
+    const d = makeDart(ev.hit.seg, ev.hit.mult), resolves = revealResolves(ev, settings.get('confThreshold') ?? DECISION.confThreshold, { label: pd.first?.label ?? pd.dart.label, conf: pd.ev.conf, reasons: pd.first?.reasons || pd.ev.reasons });
     // steht schon fest und wartet nur auf die Reihenfolge: wie ein gezählter Pfeil behandeln
     if (pd.sure) {
-      if (!shouldCorrect({ label: pd.dart.label, conf: pd.ev.conf, reasons: pd.ev.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
+      if (!shouldCorrect({ label: pd.dart.label, conf: pd.ev.conf, reasons: pd.ev.reasons }, ev, settings.get('confThreshold') ?? DECISION.confThreshold)) return;
       toast(`Nachgewertet: ${pd.dart.label} → ${d.label}`, 'ok');
       pd.dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', revealed: true, camId: camKey(ev.id) };
       pd.ev = { ...ev, reasons: [] };
@@ -646,7 +660,9 @@ export async function render(root, params) {
       const di = visits[vi].darts.findIndex((x) => x.camId === key);
       if (di < 0) continue;
       const old = visits[vi].darts[di], info = camInfo.get(ev.id) || { conf: old.conf, reasons: [] };
-      if (!shouldCorrect({ label: old.label, conf: info.conf, reasons: info.reasons }, ev, settings.get('confThreshold') ?? 0.6)) return;
+      // vom Spieler bestätigt oder gewählt: nie automatisch überschreiben
+      if (old.confirmed || old.corrected) return;
+      if (!shouldCorrect({ label: old.label, conf: info.conf, reasons: info.reasons }, ev, settings.get('confThreshold') ?? DECISION.confThreshold)) return;
       const d = makeDart(ev.hit.seg, ev.hit.mult);
       try { replaceDart(match, li, vi, di, { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true }); } catch { return; }
       camInfo.set(ev.id, { conf: ev.conf, reasons: [] });
@@ -954,22 +970,23 @@ export async function render(root, params) {
     if (action === 'discard') pending.splice(pending.indexOf(pd), 1);
     // bestätigte Pfeile zeigen der Erkennung, in welche Richtung die Pfeile im Bild stecken
     if (action === 'confirm') detector.learnDirection({ ...pd.ev, conf: 1 });
-    if (action === 'discard') detector.forget(pd.ev);
+    if (action === 'discard') { detector.forget(pd.ev); noteTruth(pd.dart, 'Kein Pfeil'); }
     if (action === 'pick') {
+      noteTruth(pd.dart, label);
       if (label === pd.dart.label) { detector.learnDirection({ ...pd.ev, conf: 1 }); finish({ ...pd.dart, confirmed: true }); }
-      else { const d = parseLabel(label); storeSample(pd.dart, d); finish({ ...d, source: 'camera', camId: pd.dart.camId, corrected: true, original: { label: pd.dart.label, x: pd.dart.x, y: pd.dart.y, conf: pd.dart.conf, source: 'camera' } }); }
+      else { const d = parseLabel(label); finish({ ...d, source: 'camera', camId: pd.dart.camId, corrected: true, original: { label: pd.dart.label, x: pd.dart.x, y: pd.dart.y, conf: pd.dart.conf, source: 'camera' } }); }
       drawPending();
       return;
     }
-    if (action === 'confirm') finish({ ...pd.dart, confirmed: true });
+    if (action === 'confirm') { noteTruth(pd.dart, pd.dart.label); finish({ ...pd.dart, confirmed: true }); }
     else if (action === 'discard') { flushPending(); }
     else {
       const close = modal({
         title: `Erkannt: ${pd.dart.label} – richtiges Feld wählen`,
         body: inputPad((d) => {
           close();
-          storeSample(pd.dart, d);
-          finish({ ...d, source: 'camera', corrected: true, original: { label: pd.dart.label, x: pd.dart.x, y: pd.dart.y, conf: pd.dart.conf, source: 'camera' } });
+          noteTruth(pd.dart, d.label);
+          finish({ ...d, source: 'camera', camId: pd.dart.camId, corrected: true, original: { label: pd.dart.label, x: pd.dart.x, y: pd.dart.y, conf: pd.dart.conf, source: 'camera' } });
         }),
       });
     }
@@ -1039,5 +1056,6 @@ export async function render(root, params) {
     window.removeEventListener('resize', onResize);
     wakeLock?.release?.().catch(() => {});
     save();
+    rounds.finish(finalOf, { all: true }).catch((e) => console.warn(e));
   };
 }

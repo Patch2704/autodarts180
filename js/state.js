@@ -1,5 +1,6 @@
 // Globale Einstellungen und Kalibrierung (persistiert in IndexedDB)
 import { db } from './data/db.js';
+import { DECISION } from './vision/config.js';
 
 const DEFAULTS = {
   sounds: true,
@@ -12,9 +13,9 @@ const DEFAULTS = {
   accent: 'green',
   keepAwake: true,
   cameraHigh: true,
-  confThreshold: 0.6,
+  confThreshold: DECISION.confThreshold,
   revealLater: true,
-  collectSamples: false,
+  collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (mit Rückfrage oder Korrektur) | 'all'
   mainPlayer: null,
   botDelay: 750,
   defaultBot: { avg: 60, personality: 'constant' },

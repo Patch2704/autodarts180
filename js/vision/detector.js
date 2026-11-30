@@ -6,25 +6,11 @@ import { applyH, invertH } from './homography.js';
 import { estimateTransform, warpRef, applyT, luminance, IDENTITY } from './align.js';
 import { fineTip } from './finetip.js';
 import { scoreAt, R } from '../core/board.js';
+import { DETECTOR, DECISION } from './config.js';
 
-const DEFAULTS = {
-  diffThreshold: 28, // mittlere RGB-Differenz pro Pixel (nach 3x3-Glättung), Obergrenze
-  minDiffThreshold: 13, // Untergrenze bei sehr rauscharmem Bild (Schwelle passt sich dem Rauschen an; Bilder sind vorher geglättet)
-  motionFraction: 0.0015, // Anteil veränderter Scheiben-Pixel (ohne Kantenwackeln), ab dem "Bewegung" gilt
-  stableFrames: 5, // so viele ruhige Frames in Folge, bevor ausgewertet wird
-  minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
-  smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
-  maxDartFraction: 0.04, // größer = Hand/Person/Lichtwechsel
-  edgeTolerance: 0.3, // so weit (px) dürfen Kanten gegenüber der ausgerichteten Referenz verrutschen
-  minUnexplained: 0.1, // so viel einer Veränderung darf kein Kantenrest (minimal verschobene/anders scharfe Kante) sein
-  minUnexplainedOut: 0.5, // dasselbe neben der Scheibe
-  tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
-  tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
-  tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)
-  hiddenTipMm: 20, // endet ein neuer Pfeil an einem steckenden: so weit (mm) hinter diesem kann seine Spitze noch stecken
-  occluderAxes: true, // Verdeckung auch über die gemerkten Achsen steckender Pfeile prüfen (nicht nur über deren Pixel)
-  occNearTipMm: 10, // endet ein neuer Pfeil so nah (mm) an der Spitze eines unsicher erkannten steckenden: ebenfalls Verdeckung
-};
+// Schwellwerte: js/vision/config.js
+const DEFAULTS = DETECTOR;
+const { wireNear: WIRE_NEAR, wireDirect: WIRE_DIRECT, fieldWeight: FIELD_W } = DECISION;
 
 const MAX_SHIFT = 3; // maximal ausgeglichene Bildverschiebung (px) durch Wackeln des Stativs
 
@@ -1103,10 +1089,10 @@ export class DartDetector {
     if (confirmOnly && !(r.strength > 25 && hit.label === det.hit.label)) return;
     const fp = (t, bb, h) => this.fieldProbability(t, bb, h, a.dir.x, a.dir.y, 1, { sure: true, sigma: (r.strength > 15 ? 0.6 : 1) * this.pxPerMm, tail: 0, tailWeight: 0, toBoard: (q) => this.boardAt(q) });
     const p = confirmOnly ? { p: Math.min(fp(r.tip, b, hit).p, fp(det.tipPx, det.board, det.hit).p) } : fp(r.tip, b, hit);
-    const f0 = Math.max(1e-3, a.pField) ** 1.6, ringF = (h, s) => (h.r > 170 && !(s && h.r > 173.5) ? 0.55 : 1);
-    det.conf = Math.max(0, Math.min(1, (det.conf / f0 / (a.lift || 1) ** (r.strength > 15 && r.m > 3.5 ? 1 : 0.5) / ringF(det.hit, a.tm && a.tm.clear)) * p.p ** 1.6 * ringF(hit, r.strength > 15)));
+    const f0 = Math.max(1e-3, a.pField) ** FIELD_W, ringF = (h, s) => (h.r > 170 && !(s && h.r > 173.5) ? 0.55 : 1);
+    det.conf = Math.max(0, Math.min(1, (det.conf / f0 / (a.lift || 1) ** (r.strength > 15 && r.m > 3.5 ? 1 : 0.5) / ringF(det.hit, a.tm && a.tm.clear)) * p.p ** FIELD_W * ringF(hit, r.strength > 15)));
     det.reasons = det.reasons.filter((t) => !/Draht|Spitze kaum|kontrastarmes|knapp außerhalb|außerhalb der Wertung|Form wenig|nicht unterscheidbar|nur teilweise|nur ein kurzes/.test(t));
-    if (p.p < 0.93) det.reasons.push(p.p < 0.75 ? 'direkt am Draht' : 'nahe am Draht');
+    if (p.p < WIRE_NEAR) det.reasons.push(p.p < WIRE_DIRECT ? 'direkt am Draht' : 'nahe am Draht');
     if (hit.r > 170 && !(r.strength > 15 && hit.r > 173.5)) det.reasons.push(hit.r < 190 ? 'knapp außerhalb des Doppels' : 'außerhalb der Wertungsfläche');
     if (det.reasons.some((t) => /mehrere neue|zwei Pfeile/.test(t))) det.conf = Math.min(det.conf, 0.55);
     if (det.reasons.some((t) => /hinter einem anderen Pfeil|zu lang für einen Pfeil/.test(t))) det.conf = Math.min(det.conf, 0.5);
@@ -2254,10 +2240,10 @@ export class DartDetector {
     // bei wenig Kontrast am Ende, eine Spitze, die unsichtbar bis zu 20 mm weitergeht.
     const pField = this.fieldProbability(tip, b, hit, ux, uy, tipAtMin !== usedAlt ? -1 : 1, {
       sure: geoStrong && !axisFromModel, sigma: tm && !usedAlt ? (tm.clear ? Math.max(0.8, 0.65 * tm.sigma) : tm.sigma) : 0, tail: 0.15 * L, tailWeight: !geoStrong || usedAlt || tm ? 0 : endContrast < 15 ? 0.45 : endContrast < 35 ? 0.25 : 0.05, toBoard });
-    conf *= pField.p ** 1.6;
-    if (pField.p < 0.93) reasons.push(pField.byTail || (tm && tm.sigma > 4) ? 'Spitze kaum vom Untergrund zu unterscheiden' : pField.p < 0.75 ? 'direkt am Draht' : 'nahe am Draht');
+    conf *= pField.p ** FIELD_W;
+    if (pField.p < WIRE_NEAR) reasons.push(pField.byTail || (tm && tm.sigma > 4) ? 'Spitze kaum vom Untergrund zu unterscheiden' : pField.p < WIRE_DIRECT ? 'direkt am Draht' : 'nahe am Draht');
     // kein Kontrast am Ende und der Pfeil ist kürzer als üblich oder gedrungen: vorderer Teil vermutlich unsichtbar
-    if (geoStrong && !usedAlt && !tm && endContrast < 35 && (visRatio < 0.9 || elong < 2.5)) { conf *= soft(0.6); lift *= soft(0.6); if (pField.p >= 0.93 || !pField.byTail) reasons.push('Spitze kaum vom Untergrund zu unterscheiden'); }
+    if (geoStrong && !usedAlt && !tm && endContrast < 35 && (visRatio < 0.9 || elong < 2.5)) { conf *= soft(0.6); lift *= soft(0.6); if (pField.p >= WIRE_NEAR || !pField.byTail) reasons.push('Spitze kaum vom Untergrund zu unterscheiden'); }
     // Spitze hinter einem bereits steckenden Pfeil? Dann ist der sichtbare Teil deutlich kürzer
     // als ein ganzer Pfeil und endet direkt an dessen Pixeln → Spitze liegt weiter vorne, unsicher.
     let occTouch = false;
@@ -2316,32 +2302,32 @@ export class DartDetector {
 }
 
 /**
- * Nachwertung eines schon gezählten Pfeils (freie Sicht, nachdem andere Pfeile gezogen sind): ersetzen, wenn die freie
- * Sicht sicher ist und ein anderes Feld zeigt, der Pfeil dabei nicht verrutscht ist und die erste Wertung nicht selbst
- * ganz klar war (sonst wurde er eher beim Ziehen bewegt). prev: { label, conf, reasons }, ev: „reveal“-Ereignis.
- */
-/**
  * Offener (unsicherer) Pfeil, jetzt nachgewertet. prev: erste Wertung { label, conf, reasons }.
  * - Steht er noch an einem anderen Pfeil oder kann seine Spitze noch verdeckt sein: nicht werten (erst beim nächsten Ziehen).
  * - War er offen, weil er verdeckt war, und steht jetzt frei: wie eine normale Erkennung (ab der Schwelle, 60 %).
  * - War er aus einem anderen Grund offen (Draht, kontrastarme Spitze): Die freie Sicht ist dann nur eine zweite Messung
- *   derselben Schwierigkeit – sie zählt ab der Schwelle, wenn sie die erste bestätigt, sonst erst ab 75 %.
+ *   derselben Schwierigkeit – sie zählt ab der Schwelle, wenn sie die erste bestätigt, sonst erst ab DECISION.revealOther.
  */
 const OCCLUDED = /anderen Pfeil|verdeckt|Pfeilgruppe|teilweise sichtbar|kurzes Stück/;
-export function revealResolves(ev, thr = 0.6, prev = null) {
+export function revealResolves(ev, thr = DECISION.confThreshold, prev = null) {
   if (!ev || (ev.reasons || []).some((t) => /steht noch an einem anderen Pfeil|hinter einem anderen Pfeil/.test(t))) return false;
   if (prev && ((prev.reasons || []).some((t) => OCCLUDED.test(t)) || prev.label === ev.hit?.label)) return ev.conf >= thr;
-  return ev.conf >= Math.max(0.75, thr);
+  return ev.conf >= Math.max(DECISION.revealOther, thr);
 }
 export function revealSuggests(prev, ev) { return !!ev && (prev?.conf ?? 0) < ev.conf; }
 /** Knöpfe der Rückfrage: der Vorschlag zuerst, dann weitere Felder ohne Doppelte, höchstens n */
 export function choiceLabels(label, alts = [], n = 3) { return [...new Set([label, ...alts.map((a) => a.label)])].slice(0, n); }
 
-export function shouldCorrect(prev, ev, thr = 0.6) {
+/**
+ * Nachwertung eines schon gezählten Pfeils (freie Sicht, nachdem andere Pfeile gezogen sind): ersetzen, wenn die freie
+ * Sicht sicher ist und ein anderes Feld zeigt, der Pfeil dabei nicht verrutscht ist und die erste Wertung nicht selbst
+ * ganz klar war (sonst wurde er eher beim Ziehen bewegt). prev: { label, conf, reasons }, ev: „reveal“-Ereignis.
+ */
+export function shouldCorrect(prev, ev, thr = DECISION.confThreshold) {
   if (!prev || !ev || ev.moved || !ev.hit || ev.hit.label === prev.label) return false;
-  if (ev.conf < Math.max(0.85, thr) || (ev.overlap ?? 1) < 0.4) return false;
+  if (ev.conf < Math.max(DECISION.correctMin, thr) || (ev.overlap ?? 1) < DECISION.correctOverlap) return false;
   // nur, wenn die erste Wertung selbst zweifelhaft war (Spitze an/hinter einem Pfeil, Gruppe, nur teilweise sichtbar)
-  return (prev.conf ?? 1) < 0.8 || (prev.reasons || []).some((t) => /anderen Pfeil|verdeckt|Pfeilgruppe|teilweise sichtbar|kurzes Stück/.test(t));
+  return (prev.conf ?? 1) < DECISION.correctDoubtful || (prev.reasons || []).some((t) => OCCLUDED.test(t));
 }
 
 /** Vollbild-Mitte und -Größe in Pixeln eines Ausschnitts (für setCalibration(..., view)) */

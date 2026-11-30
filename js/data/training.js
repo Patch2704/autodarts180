@@ -1,0 +1,157 @@
+// Aufnahmen für Training und Abspieltest sammeln (nur lokal im Gerät; das Gerät verlassen sie nur über den Export).
+// Je Aufnahme: Bild vor dem ersten Pfeil, Bild nach jedem erkannten Pfeil und nach jeder Nachwertung (Auswerteauflösung),
+// Spitzenausschnitte im feinen Bild, die Erkennung selbst und am Ende das, was im Spiel steht (Soll-Liste).
+import { db } from './db.js';
+import { zipFiles } from './zip.js';
+
+export const MAX_ROUNDS = 40;
+
+/** Bilddaten (RGBA) → JPEG-Blob */
+export async function jpegOf(data, w, h, quality = 0.92) {
+  const img = new ImageData(new Uint8ClampedArray(data), w, h);
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const c = new OffscreenCanvas(w, h); c.getContext('2d').putImageData(img, 0, 0);
+    return c.convertToBlob({ type: 'image/jpeg', quality });
+  }
+  const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(img, 0, 0);
+  return new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
+}
+
+const pick = (ev) => ({
+  label: ev.hit.label, conf: ev.conf, reasons: [...(ev.reasons || [])],
+  tip: ev.tip ? { x: ev.tip.x, y: ev.tip.y } : null, tipPx: ev.tipPx ? { x: ev.tipPx.x, y: ev.tipPx.y } : null,
+  far: ev.far ? { x: ev.far.x, y: ev.far.y } : null, board: ev.board ? { x: ev.board.x, y: ev.board.y } : null,
+  overlap: ev.overlap ?? null, moved: !!ev.moved,
+});
+
+/**
+ * Sammelt die Bilder einer Aufnahme, während gespielt wird. mode: 'off' | 'problem' (nur mit Rückfrage oder Korrektur)
+ * | 'all'. Gespeichert wird erst, wenn die nächste Aufnahme beginnt oder das Spiel endet (dann stehen die Antworten fest).
+ */
+export class RoundRecorder {
+  constructor({ mode = 'problem', version = '' } = {}) { this.mode = mode; this.version = version; this.cur = null; this.last = null; }
+
+  /** Ereignis 'dart' oder 'reveal' mit dem Bild, in dem es erkannt wurde. img: { data, width, height } (Auswerteausschnitt) */
+  step(ev, img, { round, before, fine, calib, camId }) {
+    if (this.mode === 'off') return;
+    if (this.cur && this.cur.round !== round) this.close();
+    if (!this.cur) {
+      if (!before) return;
+      this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(),
+        start: jpegOf(before, img.width, img.height) };
+    }
+    const s = { type: ev.type, camId, late: !!ev.late, at: Date.now(), det: pick(ev), after: jpegOf(img.data, img.width, img.height) };
+    if (fine) { s.fine = { k: fine.k, s: fine.s, x: fine.x, y: fine.y }; s.fineBefore = jpegOf(fine.before.data, fine.s, fine.s, 0.9); s.fineAfter = jpegOf(fine.after.data, fine.s, fine.s, 0.9); }
+    this.cur.steps.push(s);
+  }
+
+  /** Rückfrage oder offener Pfeil: Aufnahme gilt als Problemfall */
+  problem(camId) { const r = this.find(camId); if (r) r.problem = true; return r; }
+  /**
+   * Der Spieler hat das Feld festgelegt (bestätigt, gewählt, korrigiert, „Kein Pfeil“). corrected: anders als vorgeschlagen.
+   * Ist die Aufnahme schon gespeichert, wird sie angepasst (im Speicher oder im Gerät).
+   */
+  async note(camId, label, { corrected = false, original = null, finalOf = null } = {}) {
+    if (!camId || this.mode === 'off') return;
+    const t = { camId, label, checked: true, corrected, original };
+    const r = this.find(camId);
+    if (r) {
+      r.truths.set(camId, t);
+      if (corrected) r.problem = true;
+      // schon abgeschlossen: gespeicherte Fassung anpassen bzw. jetzt (als Problemfall) speichern
+      if (r !== this.cur && finalOf && (r.saved || this.mode === 'all' || r.problem)) { await saveRound(r, finalOf, this.version, this.mode); r.saved = true; }
+      return;
+    }
+    for (const rec of await db.all('samples')) {
+      if (rec.kind !== 'aufnahme' || !rec.steps.some((s) => s.camId === camId)) continue;
+      rec.truth = [...rec.truth.filter((x) => x.camId !== camId), t];
+      if (corrected) rec.problem = true;
+      await db.put('samples', rec);
+    }
+  }
+  find(camId) { return [this.cur, this.last].find((r) => r && r.steps.some((s) => s.camId === camId)) || null; }
+
+  /** Aufnahme abschließen (sie wird gespeichert, sobald finish() mit den Spielwerten läuft) */
+  close() { if (this.cur) { this.last = this.cur; this.pendingSave = this.last; } this.cur = null; }
+
+  /**
+   * Speichert abgeschlossene Aufnahmen. finalOf(camIds) → { darts: [{ camId, label, checked, corrected, original }], manual: [label] }
+   * aus dem Spielstand (was am Ende zählt). Liefert die Zahl gespeicherter Aufnahmen.
+   */
+  async finish(finalOf, { all = false } = {}) {
+    if (all) this.close();
+    const r = this.pendingSave;
+    this.pendingSave = null;
+    if (!r || this.mode === 'off' || (this.mode === 'problem' && !r.problem)) return 0;
+    await saveRound(r, finalOf, this.version, this.mode);
+    r.saved = true;
+    return 1;
+  }
+
+}
+
+async function saveRound(r, finalOf, version, mode) {
+  const ids = [...new Set(r.steps.map((s) => s.camId))], f = finalOf(ids);
+  // Soll-Liste: was der Spieler festgelegt hat, sonst was im Spiel steht (unbestätigt)
+  const truth = ids.filter((id) => r.steps.some((s) => s.camId === id && s.type === 'dart')).map((id) => r.truths.get(id) || f.darts.find((d) => d.camId === id) || { camId: id, label: null, checked: false });
+  const steps = [];
+  for (const s of r.steps) {
+    const o = { type: s.type, camId: s.camId, late: s.late, at: s.at, det: s.det, after: await s.after };
+    if (s.fine) { o.fine = s.fine; o.fineBefore = await s.fineBefore; o.fineAfter = await s.fineAfter; }
+    steps.push(o);
+  }
+  const rec = {
+    id: `aufnahme-${r.id}`, kind: 'aufnahme', format: 2, at: r.at, version, mode, problem: r.problem, calib: r.calib,
+    start: await r.start, steps, truth, missed: f.manual,
+  };
+  await db.put('samples', rec);
+  // älteste Aufnahmen über dem Limit löschen
+  const all = (await db.all('samples')).filter((x) => x.kind === 'aufnahme').sort((a, b) => b.at - a.at);
+  for (const old of all.slice(MAX_ROUNDS)) await db.del('samples', old.id);
+}
+
+/** Übersicht für die Einstellungen */
+export async function trainingStats() {
+  const all = await db.all('samples');
+  const rounds = all.filter((x) => x.kind === 'aufnahme');
+  let bytes = 0;
+  for (const r of rounds) { bytes += r.start?.size || 0; for (const s of r.steps) bytes += (s.after?.size || 0) + (s.fineBefore?.size || 0) + (s.fineAfter?.size || 0); }
+  return { rounds: rounds.length, problems: rounds.filter((r) => r.problem).length, old: all.length - rounds.length, mb: bytes / 1048576 };
+}
+
+const bytesOf = async (b) => new Uint8Array(await b.arrayBuffer());
+
+/** Alle gesammelten Daten als ZIP: je Aufnahme ein Ordner mit Bildern und info.json; ältere Einzelbilder in alt/ */
+export async function exportTraining() {
+  const all = await db.all('samples');
+  return zipFiles(await roundFiles(all.filter((x) => x.kind === 'aufnahme'), all.filter((x) => x.kind !== 'aufnahme')));
+}
+
+/** Dateien des Exports (auch für den Abspieltest mit selbst erzeugten Aufnahmen) */
+export async function roundFiles(rounds, old = []) {
+  const files = [];
+  for (const r of rounds.slice().sort((a, b) => a.at - b.at)) {
+    const dir = `${new Date(r.at).toISOString().slice(0, 19).replace(/[:T]/g, '-')}-${r.id.slice(-5)}`;
+    const info = { format: 2, at: new Date(r.at).toISOString(), version: r.version, mode: r.mode, problem: r.problem, calib: r.calib, start: '0-start.jpg', steps: [], truth: r.truth, missed: r.missed };
+    files.push({ name: `aufnahmen/${dir}/0-start.jpg`, data: await bytesOf(r.start) });
+    let n = 0;
+    for (const s of r.steps) {
+      n++;
+      const base = `${n}-${s.type === 'reveal' ? 'nachwertung' : 'pfeil'}`;
+      const st = { type: s.type, camId: s.camId, late: s.late, det: s.det, image: `${base}.jpg` };
+      files.push({ name: `aufnahmen/${dir}/${base}.jpg`, data: await bytesOf(s.after) });
+      if (s.fine) {
+        st.fine = { ...s.fine, before: `${base}-fein-vorher.jpg`, after: `${base}-fein-nachher.jpg` };
+        files.push({ name: `aufnahmen/${dir}/${base}-fein-vorher.jpg`, data: await bytesOf(s.fineBefore) });
+        files.push({ name: `aufnahmen/${dir}/${base}-fein-nachher.jpg`, data: await bytesOf(s.fineAfter) });
+      }
+      info.steps.push(st);
+    }
+    files.push({ name: `aufnahmen/${dir}/info.json`, data: JSON.stringify(info, null, 1) });
+  }
+  if (old.length) files.push({ name: 'alt/einzelbilder.json', data: JSON.stringify(old) });
+  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert).\nAbspielen: tests/replay.html\n' });
+  return files;
+}
+
+export async function clearTraining() { await db.clear('samples'); }

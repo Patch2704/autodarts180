@@ -1,0 +1,35 @@
+// Schwellwerte der Pfeilerkennung an einer Stelle (seit v34; Werte unverändert aus detector.js und den Spielregeln).
+// Wer hier dreht, misst danach nach CLAUDE.md nach (frische Zufallsreihe, Kategorien getrennt, echte Bilder).
+
+/** Bildvergleich: Bewegung, ruhige Bilder, Differenz, Pfeilgröße, Spitze, Verdeckung */
+export const DETECTOR = {
+  diffThreshold: 28, // mittlere RGB-Differenz pro Pixel (nach 3x3-Glättung), Obergrenze
+  minDiffThreshold: 13, // Untergrenze bei sehr rauscharmem Bild (Schwelle passt sich dem Rauschen an; Bilder sind vorher geglättet)
+  motionFraction: 0.0015, // Anteil veränderter Scheiben-Pixel (ohne Kantenwackeln), ab dem "Bewegung" gilt
+  stableFrames: 5, // so viele ruhige Frames in Folge, bevor ausgewertet wird
+  minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
+  smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
+  maxDartFraction: 0.04, // größer = Hand/Person/Lichtwechsel
+  edgeTolerance: 0.3, // so weit (px) dürfen Kanten gegenüber der ausgerichteten Referenz verrutschen
+  minUnexplained: 0.1, // so viel einer Veränderung darf kein Kantenrest (minimal verschobene/anders scharfe Kante) sein
+  minUnexplainedOut: 0.5, // dasselbe neben der Scheibe
+  tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
+  tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
+  tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)
+  hiddenTipMm: 20, // endet ein neuer Pfeil an einem steckenden: so weit (mm) hinter diesem kann seine Spitze noch stecken
+  occluderAxes: true, // Verdeckung auch über die gemerkten Achsen steckender Pfeile prüfen (nicht nur über deren Pixel)
+  occNearTipMm: 10, // endet ein neuer Pfeil so nah (mm) an der Spitze eines unsicher erkannten steckenden: ebenfalls Verdeckung
+};
+
+/** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */
+export const DECISION = {
+  confThreshold: 0.6, // Standard der Einstellung „Sicherheitsschwelle“: darunter offen bzw. Rückfrage
+  // Draht: Wahrscheinlichkeit, dass das Feld bei der gemessenen Unsicherheit der Spitze stimmt (kein fester mm-Abstand)
+  wireNear: 0.93, // darunter Grund „nahe am Draht“
+  wireDirect: 0.75, // darunter „direkt am Draht“
+  fieldWeight: 1.6, // Sicherheit wird mit Feld-Wahrscheinlichkeit hoch fieldWeight multipliziert
+  revealOther: 0.75, // offener, nicht verdeckter Pfeil, freie Sicht zeigt ein anderes Feld als die erste Wertung: erst ab 75 %
+  correctMin: 0.85, // gezählten Pfeil beim Ziehen korrigieren: freie Sicht mindestens so sicher
+  correctOverlap: 0.4, // … und mindestens so viel Überlappung mit dem gemerkten Pfeil
+  correctDoubtful: 0.8, // … und nur, wenn die erste Wertung darunter lag (oder die Spitze verdeckt war)
+};

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abspieltest Aufnahmen</title>
+<style>
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+  pre { white-space: pre-wrap; background: #f5f5f5; padding: 10px; border-radius: 8px; font-size: 12.5px; }
+  @media (prefers-color-scheme: dark) { body { background: #151515; color: #eee; } pre { background: #222; } }
+</style></head>
+<body>
+<h1>Abspieltest: gesammelte Aufnahmen</h1>
+<p>ZIP aus der App („Einstellungen → Aufnahmen exportieren“) wählen. Jede Aufnahme wird mit dem aktuellen Stand der Erkennung nachgespielt und mit dem verglichen, was am Ende im Spiel stand. <code>?base=dist</code> spielt mit dem veröffentlichten Stand, <code>?zip=…</code> lädt ein ZIP von dieser Adresse (z. B. aus <code>testbilder/</code>), <code>?thr=0.6</code> setzt die Sicherheitsschwelle. Die Bilder bleiben im Browser.</p>
+<input type="file" id="f" accept=".zip,application/zip" multiple>
+<pre id="out">bereit</pre>
+<script type="module">
+  import { loadRounds, replayRound, summarize } from './replay.js';
+  const q = new URLSearchParams(location.search), base = q.get('base') === 'dist' ? '/dist/autodarts180' : '';
+  const { DartDetector } = await import(`${base || '..'}/js/vision/detector.js`);
+  const thr = Number(q.get('thr') || 0.6), out = document.getElementById('out');
+  const pct = (c) => `${Math.round(c * 100)} %`;
+  async function run(buffers) {
+    out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}\n`;
+    const results = [];
+    for (const buf of buffers) {
+      let rounds;
+      try { rounds = await loadRounds(buf); } catch (e) { out.textContent += `Fehler beim Lesen: ${e.message}\n`; continue; }
+      for (const r of rounds) {
+        await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
+        let res;
+        try { res = replayRound(r, DartDetector, { thr }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
+        results.push(res);
+        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
+          + (res.extra.length ? `\n  zusätzlich gefunden: ${res.extra.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
+          + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
+          + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '');
+      }
+    }
+    const s = summarize(results);
+    window.__summary = s; window.__results = results;
+    const line = (o) => ['ohne Rückfrage richtig', 'Rückfrage richtig', 'Rückfrage falsch', 'falsch ohne Rückfrage', 'verpasst', 'Phantom', 'kein Pfeil, richtig', 'ohne Soll'].filter((k) => o[k]).map((k) => `${k} ${o[k]}`).join(' | ') || '–';
+    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}\nFERTIG`;
+    window.__done = true;
+  }
+  document.getElementById('f').onchange = async (e) => run(await Promise.all([...e.target.files].map((f) => f.arrayBuffer())));
+  if (q.get('zip')) run([await (await fetch(q.get('zip'))).arrayBuffer()]);
+</script>
+</body></html>

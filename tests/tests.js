@@ -697,6 +697,43 @@ const stressLog = [];
     }
     ok(!bad.length, bad.join(' · '));
   });
+  // Gesammelte Aufnahme (wie „Aufnahmen exportieren“) → ZIP → Abspieltest: Format und Nachspielen passen zusammen
+  const replayCheck = await (async () => {
+    const { zipFiles, unzipFiles } = await import('../js/data/zip.js');
+    const { roundFiles, jpegOf } = await import('../js/data/training.js');
+    const { loadRounds, replayRound } = await import('./replay.js');
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const { dart } = flow(), darts = [dart(20, 70), dart(-60, -40), dart(70, -95)]; // Feldmitten: am Draht kann JPEG die Spitze verschieben
+    const det = new DartDetector(); det.setCalibration(cam.H, w, h);
+    const img = (ds, seed) => d3.addNoiseFast(ds.length ? d3.drawDarts(base, cam, ds) : base, 4, seed);
+    const start = img([], 900); det.rebase(start);
+    const steps = [];
+    for (let k = 0; k < 3; k++) {
+      const a = img(darts.slice(0, k + 1), 901 + k), e = det.evaluate(a.data).find((x) => x.type === 'dart');
+      if (!e) continue;
+      steps.push({ type: 'dart', camId: `t:${k}`, late: false, at: k, det: { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board }, after: await jpegOf(a.data, w, h, 0.92) });
+    }
+    const truth = darts.map((d, k) => ({ camId: `t:${k}`, label: scoreAt(d.x, d.y).label, checked: true }));
+    const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [] };
+    const files = await roundFiles([rec]), zip = await zipFiles(files).arrayBuffer();
+    const back = unzipFiles(zip), rounds = await loadRounds(zip);
+    return { steps, truth, names: back.map((f) => f.name), rounds, res: rounds[0] ? replayRound(rounds[0], DartDetector) : null };
+  })().catch((e) => ({ err: e.message }));
+  test('Abspieltest: gesammelte Aufnahme (ZIP wie aus der App) wird nachgespielt und mit der Soll-Liste verglichen', () => {
+    ok(!replayCheck.err, replayCheck.err);
+    const { steps, names, rounds, res } = replayCheck;
+    eq(steps.length, 3, 'Pfeile beim Aufnehmen erkannt');
+    ok(names.some((n) => n.endsWith('/info.json')) && names.some((n) => n.endsWith('/0-start.jpg')) && names.some((n) => n.endsWith('/3-pfeil.jpg')), `Dateien im ZIP: ${names.join(', ')}`);
+    eq(rounds.length, 1, 'Aufnahmen gelesen');
+    eq(res.rows.length, 3, 'Zeilen');
+    for (const row of res.rows) {
+      ok(row.replay, `${row.truth.label}: beim Nachspielen nicht gefunden`);
+      ok(row.replayCat !== 'falsch ohne Rückfrage', `${row.truth.label}: nachgespielt ${row.replay.label} ${Math.round(row.replay.conf * 100)} % (damals ${row.live.label})`);
+      // gleiche Bilder (nur JPEG dazwischen): gleiches Feld wie beim Aufnehmen
+      eq(row.replay.label, row.live.label, `${row.truth.label}: Feld nachgespielt gegen damals`);
+    }
+    eq(res.extra.length, 0, 'zusätzliche Pfeile');
+  });
   test('Rückfrage: Knöpfe ohne Doppelte, Vorschlag zuerst; bei verdeckter Spitze ist das richtige Feld meist ein Knopf', () => {
     eq(choiceLabels('S20', [{ label: 'S20' }, { label: 'S1' }, { label: 'S5' }, { label: 'T20' }]).join(','), 'S20,S1,S5', 'Knöpfe');
     eq(choiceLabels('S20', [{ label: 'T20' }], 3).join(','), 'S20,T20', 'Knöpfe kurz');

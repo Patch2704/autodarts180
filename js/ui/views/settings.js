@@ -1,6 +1,7 @@
 import { h, icon, segControl, toast, confirmDialog, download, fmt } from '../dom.js';
 import { settings, calibration } from '../../state.js';
 import { db } from '../../data/db.js';
+import { trainingStats, exportTraining, clearTraining, MAX_ROUNDS } from '../../data/training.js';
 import { speechAvailable, say, sfx } from '../../audio/sound.js';
 
 export async function render(root) {
@@ -54,7 +55,13 @@ export async function render(root) {
         calibration.current ? h('button', { class: 'btn sm danger', onclick: async () => { await calibration.clear(); toast('Kalibrierung gelöscht'); location.reload(); } }, 'Löschen') : null))));
 
   // Datenschutz & Daten
-  const samples = (await db.all('samples')).length;
+  const ts = await trainingStats(), samples = ts.rounds + ts.old;
+  const shareFile = async (blob, name) => {
+    const file = new File([blob], name, { type: blob.type || 'application/zip' });
+    try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Autodarts180 Aufnahmen' }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+    const a = h('a', { href: URL.createObjectURL(file), download: name });
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  };
   const fileIn = h('input', { type: 'file', accept: 'application/json,.json', class: 'hidden', onchange: async () => {
     const f = fileIn.files[0];
     if (!f) return;
@@ -67,13 +74,19 @@ export async function render(root) {
     } catch (e) { toast(`Import fehlgeschlagen: ${e.message}`, 'err'); }
   } });
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Datenschutz und Daten'),
-    h('p', { class: 'small muted' }, 'Autodarts180 speichert alles lokal in diesem Browser (IndexedDB). Es gibt kein Benutzerkonto und keine Übertragung an Server. Kamerabilder werden nur im Arbeitsspeicher ausgewertet.'),
-    toggle('collectSamples', 'Trainingsdaten bei Korrekturen sammeln', 'Bei korrigierten Kamera-Erkennungen wird lokal ein Kamerabild mit erkanntem und korrektem Feld gespeichert, um die Erkennung später zu verbessern. Standardmäßig aus.'),
+    h('p', { class: 'small muted' }, 'Autodarts180 speichert alles lokal in diesem Browser (IndexedDB). Es gibt kein Benutzerkonto und keine Übertragung an Server. Kamerabilder werden im Arbeitsspeicher ausgewertet; gespeichert werden sie nur, wenn „Aufnahmen sammeln“ an ist – dann nur in diesem Gerät, bis du sie exportierst.'),
+    h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Aufnahmen sammeln'),
+      h('div', { class: 'd' }, `Speichert lokal die Bilder einer Aufnahme (vor dem ersten Pfeil, nach jedem Pfeil, beim Ziehen) mit Erkennung und dem Feld, das am Ende zählt – für den Abspieltest und späteres Training. „Problemfälle“: nur Aufnahmen mit Rückfrage oder Korrektur. Höchstens ${MAX_ROUNDS} Aufnahmen, die ältesten werden gelöscht. Die Bilder verlassen das Gerät nur über „Aufnahmen exportieren“.`)),
+      segControl([{ value: 'off', label: 'Aus' }, { value: 'problem', label: 'Problemfälle' }, { value: 'all', label: 'Alle' }], settings.get('collectRounds') || 'problem', (v) => settings.set('collectRounds', v))),
     h('div', { class: 'row', style: { marginTop: '10px' } },
       h('button', { class: 'btn', onclick: async () => download(`autodarts180-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await db.exportAll())) }, icon('download'), 'Datensicherung exportieren'),
       h('button', { class: 'btn', onclick: () => fileIn.click() }, icon('upload'), 'Sicherung importieren'), fileIn,
-      h('button', { class: 'btn', disabled: !samples, onclick: async () => download(`autodarts180-trainingsdaten-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await db.all('samples'))) }, icon('download'), `Trainingsdaten (${samples})`),
-      samples ? h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog(`${samples} gespeicherte Trainingsbilder löschen?`, { okLabel: 'Löschen', danger: true })) { await db.clear('samples'); location.reload(); } } }, 'Trainingsdaten löschen') : null),
+      h('button', { class: 'btn', disabled: !samples, title: 'ZIP mit Bildern und info.json je Aufnahme', onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await shareFile(await exportTraining(), `autodarts180-aufnahmen-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.zip`); } catch (err) { toast(`Export fehlgeschlagen: ${err.message}`, 'err'); }
+        e.currentTarget.disabled = false;
+      } }, icon('download'), `Aufnahmen exportieren (${ts.rounds}${ts.problems < ts.rounds ? `, davon ${ts.problems} Problemfälle` : ''}${ts.old ? ` + ${ts.old} ältere Einzelbilder` : ''}, ${ts.mb.toFixed(1).replace('.', ',')} MB)`),
+      samples ? h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog(`${samples} gespeicherte Aufnahmen und Bilder löschen? Das kann nicht rückgängig gemacht werden.`, { okLabel: 'Löschen', danger: true })) { await clearTraining(); location.reload(); } } }, 'Aufnahmen löschen') : null),
     h('div', { class: 'row', style: { marginTop: '10px' } },
       h('button', { class: 'btn danger', onclick: async () => {
         if (!(await confirmDialog('Alle Spieler, Matches, Einstellungen und die Kalibrierung endgültig löschen? Das kann nicht rückgängig gemacht werden.', { okLabel: 'Alles löschen', danger: true }))) return;

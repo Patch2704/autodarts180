@@ -1,0 +1,115 @@
+// Abspieltest: in der App gesammelte Aufnahmen (Export „Aufnahmen exportieren“, ZIP) durch die Erkennung schicken und
+// mit der Soll-Liste vergleichen. Beim Wurf wie folge.html (Bild gegen den Stand davor), beim Ziehen mit Nachwertung.
+// Feines Kamerabild: nur die gespeicherten Ausschnitte um die Spitze (vorher/nachher), beim Ziehen gar nicht.
+// Nicht nachgespielt: Bewegung und Wackeln zwischen den Bildern.
+import { unzipFiles } from '../js/data/zip.js';
+
+/** ZIP (ArrayBuffer) → Aufnahmen [{ dir, info, images: Map(name → ImageData) }] */
+export async function loadRounds(buffer) {
+  const files = unzipFiles(buffer), byDir = new Map();
+  for (const f of files) {
+    const m = /^aufnahmen\/([^/]+)\/(.+)$/.exec(f.name);
+    if (!m) continue;
+    if (!byDir.has(m[1])) byDir.set(m[1], { dir: m[1], files: new Map() });
+    byDir.get(m[1]).files.set(m[2], f.data);
+  }
+  const rounds = [];
+  for (const r of byDir.values()) {
+    const raw = r.files.get('info.json');
+    if (!raw) continue;
+    const info = JSON.parse(new TextDecoder().decode(raw)), images = new Map(), fine = new Map();
+    for (const name of [info.start, ...info.steps.map((s) => s.image)]) images.set(name, await decodeJpeg(r.files.get(name), info.calib.w, info.calib.h));
+    // Spitzenausschnitte im feinen Bild (vorher/nachher), falls gespeichert
+    for (const s of info.steps) {
+      const b = s.fine && r.files.get(s.fine.before), a = s.fine && r.files.get(s.fine.after);
+      if (b && a) fine.set(s.image, { before: await createImageBitmap(new Blob([b], { type: 'image/jpeg' })), after: await createImageBitmap(new Blob([a], { type: 'image/jpeg' })) });
+    }
+    rounds.push({ dir: r.dir, info, images, fine });
+  }
+  return rounds.sort((a, b) => a.dir.localeCompare(b.dir));
+}
+
+/** Feines Bild für die Erkennung ({ canvas, w, h }): leer bis auf den gespeicherten Ausschnitt um die Spitze */
+function virtualFine(bmp, f, W, H) {
+  const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  g.drawImage(bmp, f.x, f.y, f.s, f.s);
+  return { canvas, w: W, h: H };
+}
+
+async function decodeJpeg(bytes, w, h) {
+  if (!bytes) throw new Error('Bild fehlt im ZIP');
+  const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+  const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, w, h);
+  return g.getImageData(0, 0, w, h);
+}
+
+const dist = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity);
+
+/** Kategorie wie in CLAUDE.md: auto (ohne Rückfrage richtig), askOk/askWrong, wrong (falsch ohne Rückfrage), missed, … */
+export function category(det, truth, thr) {
+  if (!truth || truth.label == null) return 'ohne Soll';
+  if (truth.label === 'Kein Pfeil') return !det ? 'kein Pfeil, richtig' : det.conf >= thr ? 'Phantom' : 'Rückfrage falsch';
+  if (!det) return 'verpasst';
+  const ok = det.label === truth.label;
+  return det.conf >= thr ? (ok ? 'ohne Rückfrage richtig' : 'falsch ohne Rückfrage') : ok ? 'Rückfrage richtig' : 'Rückfrage falsch';
+}
+
+/**
+ * Eine Aufnahme nachspielen. DartDetector: Klasse (aktueller oder veröffentlichter Stand). Liefert je gezähltem Pfeil
+ * { truth, live, replay, liveCat, replayCat } und die zusätzlich gefundenen Pfeile.
+ */
+export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = true } = {}) {
+  const { info, images, fine = new Map() } = r, c = info.calib;
+  const det = new DartDetector(opts);
+  det.setCalibration(c.H, c.w, c.h, c.view);
+  det.rebase(images.get(info.start));
+  const found = [], reveals = [];
+  let thrown = 0;
+  for (const st of info.steps) {
+    const img = images.get(st.image);
+    if (st.type === 'dart' && !st.late) {
+      // feines Bild wie damals: gespeicherte Ausschnitte vorher/nachher (sonst ohne feines Nachmessen)
+      const fb = useFine && st.fine ? fine.get(st.image) : null;
+      if (fb) {
+        const W = Math.round(st.fine.k * c.w), H = Math.round(st.fine.k * c.h), va = virtualFine(fb.after, st.fine, W, H);
+        det.refFine = virtualFine(fb.before, st.fine, W, H); det.fineGrab = () => va;
+      } else { det.fineGrab = null; det.refFine = null; }
+      for (const e of det.evaluate(img.data)) if (e.type === 'dart') { found.push(e); thrown++; }
+      if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
+    } else {
+      // beim Ziehen: wie im Spiel (Aufnahme fertig, jemand an der Scheibe); ohne feines Bild (das leere fehlt)
+      det.fineGrab = null; det.refFine = null;
+      if (!det.awaitingTakeout) det.awaitTakeout();
+      det.bigMotion = true;
+      for (const e of det.evaluate(img.data)) if (e.type === 'reveal' || e.type === 'dart') reveals.push(e);
+    }
+  }
+  // Zuordnung: gespeicherte Pfeile (beim Wurf) zu nachgespielten, nächstes Paar nach Lage auf der Scheibe
+  const recorded = info.steps.filter((s) => s.type === 'dart' && !s.late), pairs = [];
+  recorded.forEach((s, i) => found.forEach((e, j) => { const d = dist(s.det.board, e.board); if (d < 15) pairs.push({ i, j, d }); }));
+  pairs.sort((a, b) => a.d - b.d);
+  const ri = new Map(), used = new Set();
+  for (const p of pairs) if (!ri.has(p.i) && !used.has(p.j)) { ri.set(p.i, p.j); used.add(p.j); }
+  const rows = recorded.map((s, i) => {
+    const truth = (info.truth || []).find((t) => t.camId === s.camId) || null, e = ri.has(i) ? found[ri.get(i)] : null;
+    const replay = e ? { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board } : null, live = { label: s.det.label, conf: s.det.conf, reasons: s.det.reasons };
+    // Nachwertung beim Ziehen (nachgespielt) zu diesem Pfeil
+    const rv = e ? reveals.filter((x) => x.type === 'reveal' && x.id === e.id).pop() : null;
+    return { camId: s.camId, truth, live, replay, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
+  });
+  const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
+  const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
+  return { dir: r.dir, rows, extra, late, missed: info.missed || [] };
+}
+
+/** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */
+export function summarize(results) {
+  const count = (key) => { const o = {}; for (const r of results) for (const row of r.rows) o[row[key]] = (o[row[key]] || 0) + 1; return o; };
+  const n = results.reduce((s, r) => s + r.rows.length, 0), checked = results.reduce((s, r) => s + r.rows.filter((x) => x.truth?.checked).length, 0);
+  return { aufnahmen: results.length, pfeile: n, bestaetigt: checked, damals: count('liveCat'), jetzt: count('replayCat'),
+    zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0) };
+}
