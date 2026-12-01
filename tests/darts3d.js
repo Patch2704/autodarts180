@@ -474,14 +474,19 @@ export const REAL_SCENARIOS = [['echt: verteilt', REAL], ['echt: ohne Wackeln', 
 export const REAL_CAMERAS = [[-23, -8], [-20, 0], [25, -5], [-30, 5], [23, 8]];
 export const CAMERAS = [[30, 0], [-30, 0], [45, 0], [-45, 0], [55, 0], [-55, 0], [45, 15], [-45, -15]];
 
-export async function benchmark(seed, onRow = () => {}, { scenarios = SCENARIOS, cameras = CAMERAS, visits = 4, size = null } = {}) {
+export async function benchmark(seed, onRow = () => {}, { scenarios = SCENARIOS, cameras = CAMERAS, visits = 4, size = null, detectorOpts = {} } = {}) {
   const rows = [];
   for (const [label, style] of scenarios) {
     const r = { label, seed, n: 0, auto: 0, askOk: 0, askWrong: 0, wrongConfident: 0, missed: 0, phantom: 0, noTakeout: 0, errs: [], bad: [] };
     r.fin = { auto: 0, askOk: 0, askWrong: 0, askChoice: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
+    // Spitzenmodell (falls an): wie oft gerechnet, eingegriffen (Vorschlag geändert), „Spitze nicht hier“, Zeit
+    r.model = { ran: 0, used: 0, out: 0, usedRight: 0, ms: 0 };
     for (const [deg, tilt] of cameras) {
       await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
-      const s = simulate({ deg, tilt, visits, seed, style, ...(size || {}), log: ({ t, ev, e, k }) => { if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) r.bad.push(`${deg}/${tilt} P${k + 1} ${scoreAt(t.x, t.y).label}→${ev.hit.label} e=${e.toFixed(1)} c${Math.round(ev.conf * 100)} [${ev.reasons}]`); } });
+      const s = simulate({ deg, tilt, visits, seed, style, detectorOpts, ...(size || {}), log: ({ t, ev, e, k }) => {
+        if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) r.bad.push(`${deg}/${tilt} P${k + 1} ${scoreAt(t.x, t.y).label}→${ev.hit.label} e=${e.toFixed(1)} c${Math.round(ev.conf * 100)} [${ev.reasons}]`);
+        if (ev.model) { r.model.ran++; r.model.ms += ev.model.ms; if (ev.model.pOut >= 0.5) r.model.out++; if (ev.model.used) { r.model.used++; if (ev.hit.label === scoreAt(t.x, t.y).label) r.model.usedRight++; } }
+      } });
       for (const key of ['n', 'auto', 'askOk', 'askWrong', 'wrongConfident', 'missed', 'phantom']) r[key] += s[key];
       r.noTakeout += s.noTakeout || 0; r.errs.push(...s.errsConf);
       for (const key of Object.keys(r.fin)) r.fin[key] += s.fin[key];

@@ -11,10 +11,20 @@
   // pull=sure: wie im Spiel angeleitet zuerst die gezählten Pfeile ziehen, die offenen zuletzt (sonst der zuletzt geworfene zuerst)
   const pull = new URLSearchParams(location.search).get('pull');
   const withOpts = ([l, st]) => [l, { ...st, ...(fine === null ? {} : { fine: true, fineOff: fine === '0' }), ...(pull ? { pull } : {}) }];
+  // modell=1: eigenes Spitzenmodell an (wirkt nur mit feinem Bild, also mit fine=1)
+  let detectorOpts = {};
+  if (new URLSearchParams(location.search).get('modell') === '1') {
+    const { loadTipModel } = await import('../js/vision/tipmodel.js');
+    const net = await loadTipModel('../');
+    if (!net) { out.textContent = 'Spitzenmodell nicht verfügbar'; throw new Error('Spitzenmodell nicht verfügbar'); }
+    detectorOpts = { tipNet: net };
+  }
   for (const seed of seeds) await benchmark(seed, (r) => {
     window.__rows.push(r);
-    lines.push(`[${seed}] ${r.label}: n ${r.n} | ohne Rückfrage richtig ${r.auto} | Rückfrage richtig/falsch ${r.askOk}/${r.askWrong} | FALSCH OHNE RÜCKFRAGE ${r.wrongConfident} | verpasst ${r.missed} | Phantom ${r.phantom} | Takeout fehlt ${r.noTakeout} | Ø ${r.mean.toFixed(2)} mm`, `      nach dem Ziehen${pull === 'sure' ? ' (sichere zuerst)' : ''}: ohne Rückfrage richtig ${r.fin.auto} | Rückfrage richtig/falsch ${r.fin.askOk}/${r.fin.askWrong} (davon Feld als Knopf ${r.fin.askChoice ?? 0}) | FALSCH OHNE RÜCKFRAGE ${r.fin.wrong} | verpasst ${r.fin.missed} | Phantom ${r.fin.phantom} | nachgewertet ${r.fin.revealed}, korrigiert ${r.fin.fixed} (verschlechtert ${r.fin.broken}, sonst geändert ${r.fin.changed}), nachträglich gefunden ${r.fin.late}`, ...r.bad.map((b) => '      ' + b));
+    lines.push(`[${seed}] ${r.label}: n ${r.n} | ohne Rückfrage richtig ${r.auto} | Rückfrage richtig/falsch ${r.askOk}/${r.askWrong} | FALSCH OHNE RÜCKFRAGE ${r.wrongConfident} | verpasst ${r.missed} | Phantom ${r.phantom} | Takeout fehlt ${r.noTakeout} | Ø ${r.mean.toFixed(2)} mm`, `      nach dem Ziehen${pull === 'sure' ? ' (sichere zuerst)' : ''}: ohne Rückfrage richtig ${r.fin.auto} | Rückfrage richtig/falsch ${r.fin.askOk}/${r.fin.askWrong} (davon Feld als Knopf ${r.fin.askChoice ?? 0}) | FALSCH OHNE RÜCKFRAGE ${r.fin.wrong} | verpasst ${r.fin.missed} | Phantom ${r.fin.phantom} | nachgewertet ${r.fin.revealed}, korrigiert ${r.fin.fixed} (verschlechtert ${r.fin.broken}, sonst geändert ${r.fin.changed}), nachträglich gefunden ${r.fin.late}`,
+      ...(r.model && r.model.ran ? [`      Spitzenmodell beim Wurf: gerechnet ${r.model.ran}, Vorschlag geändert ${r.model.used} (davon richtig ${r.model.usedRight}), „nicht hier“ ${r.model.out}, Ø ${(r.model.ms / r.model.ran).toFixed(0)} ms`] : []),
+      ...r.bad.map((b) => '      ' + b));
     out.textContent = lines.join('\n');
-  }, real ? { scenarios: REAL_SCENARIOS.filter((_, i) => real === 'all' || real.includes(String(i))).map(withOpts), cameras: REAL_CAMERAS, ...(fine === null ? {} : { size: { w: 1440, h: 2560 } }) } : { scenarios: SCENARIOS.map(([l, st]) => [l, { ...st, ...(pull ? { pull } : {}) }]), cameras: CAMERAS });
+  }, real ? { scenarios: REAL_SCENARIOS.filter((_, i) => real === 'all' || real.includes(String(i))).map(withOpts), cameras: REAL_CAMERAS, detectorOpts, ...(fine === null ? {} : { size: { w: 1440, h: 2560 } }) } : { scenarios: SCENARIOS.map(([l, st]) => [l, { ...st, ...(pull ? { pull } : {}) }]), cameras: CAMERAS, detectorOpts });
   window.__done = true; lines.push('FERTIG'); out.textContent = lines.join('\n');
 </script></body></html>

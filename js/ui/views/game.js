@@ -17,6 +17,7 @@ import { applyH } from '../../vision/homography.js';
 import { zoomRect, placeVideo, sizeCanvas, drawBoard, drawMarker } from '../../vision/overlay.js';
 import { uid } from '../../core/rng.js';
 import { RoundRecorder } from '../../data/training.js';
+import { loadTipModel } from '../../vision/tipmodel.js';
 
 const spoken = (label) => {
   if (label === 'Bull') return 'Bull';
@@ -48,6 +49,8 @@ export async function render(root, params) {
   let destroyed = false;
   const bots = new Map();
   const detector = new DartDetector();
+  // Eigenes Spitzenmodell (Einstellung, Standard an): lädt im Hintergrund; bis dahin und ohne feines Kamerabild ohne Modell
+  if (settings.get('tipModel') !== false) loadTipModel().then((net) => { if (net && !destroyed) detector.opts.tipNet = net; });
   // Kennung der Kamera-Pfeile in diesem Spiel (für die Nachwertung schon gezählter Pfeile) und ihre erste Wertung
   const camSession = uid(), camKey = (id) => `${camSession}:${id}`, camInfo = new Map();
   let detStatus = '';

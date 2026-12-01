@@ -28,6 +28,12 @@ export const DETECTOR = {
   darkPartWeak: 2, // … und mittlere Differenz unter diesem Vielfachen der Maskenschwelle
 };
 
+/**
+ * Eigenes Spitzenmodell (Gewichte unter models/, Name mit den ersten 12 Zeichen der SHA-256-Prüfsumme; derselbe Name
+ * steht in sw.js, build.ps1 prüft beides). Ein neues Modell bekommt immer einen neuen Namen.
+ */
+export const TIP_MODEL = { name: 'spitze-fein-2026-12-01', url: 'models/spitze-fein-2026-12-01-cc51cb714554', sha256: 'cc51cb7145546cfa90e2db05bedb95fa0fafc2869a65a475d6e757197df8d5d2' };
+
 /** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */
 export const DECISION = {
   confThreshold: 0.6, // Standard der Einstellung „Sicherheitsschwelle“: darunter offen bzw. Rückfrage
@@ -39,4 +45,9 @@ export const DECISION = {
   correctMin: 0.85, // gezählten Pfeil beim Ziehen korrigieren: freie Sicht mindestens so sicher
   correctOverlap: 0.4, // … und mindestens so viel Überlappung mit dem gemerkten Pfeil
   correctDoubtful: 0.8, // … und nur, wenn die erste Wertung darunter lag (oder die Spitze verdeckt war)
+  // Eigenes Spitzenmodell (seit v39, nur mit feinem Kamerabild und eingeschaltetem Modell): Abgleich mit der Erkennung
+  tipMass: 0.8, // so sicher muss das Modell selbst sein (Anteil im Fenster um seine Spitze), sonst zählt es nicht
+  tipDisagreeMm: 3, // erst ab so viel Abstand zur Spitze der Erkennung (bei anderem Feld) gilt es als Widerspruch
+  tipCap: 0.5, // bei Widerspruch oder „Spitze nicht hier“ höchstens so sicher (also Rückfrage bzw. offen)
+  tipOldMm: 4, // neuer Pfeil: Spitze des Modells so nah an der Spitze eines steckenden Pfeils → nicht übernehmen
 };

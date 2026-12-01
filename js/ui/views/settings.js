@@ -3,6 +3,7 @@ import { settings, calibration } from '../../state.js';
 import { db } from '../../data/db.js';
 import { trainingStats, exportTraining, clearTraining, MAX_ROUNDS } from '../../data/training.js';
 import { speechAvailable, say, sfx } from '../../audio/sound.js';
+import { loadTipModel, tipModelState } from '../../vision/tipmodel.js';
 
 export async function render(root) {
   root.append(h('div', { class: 'page-head' }, h('h1', {}, 'Einstellungen')));
@@ -41,12 +42,26 @@ export async function render(root) {
     h('p', { class: 'small muted', style: { marginBottom: 0 } }, 'Sprachbefehle („Aufnahme rückgängig“, „Spiel pausieren“ …) sind noch nicht umgesetzt. Browser-Spracherkennung läuft oft über Online-Dienste des Herstellers; eine rein lokale Lösung ist geplant.')));
 
   // Spiel
+  // Spitzenmodell: Name, Größe und ob es im Gerät geladen ist
+  const modelInfo = h('div', { class: 'small muted', style: { padding: '0 0 8px' } });
+  const showModel = () => {
+    if (settings.get('tipModel') === false) { modelInfo.textContent = `Modell ${tipModelState.name}: aus`; return; }
+    modelInfo.textContent = `Modell ${tipModelState.name}: wird geladen …`;
+    loadTipModel().then(() => {
+      modelInfo.textContent = tipModelState.status === 'geladen'
+        ? `Modell ${tipModelState.name}: geladen (${(tipModelState.bytes / 1048576).toFixed(1).replace('.', ',')} MB, im Gerät gespeichert)`
+        : `Modell ${tipModelState.name}: noch nicht verfügbar${tipModelState.error ? ` (${tipModelState.error})` : ''}`;
+    });
+  };
+  showModel();
   const conf = h('input', { type: 'range', min: 30, max: 95, step: 5, value: Math.round(settings.get('confThreshold') * 100) });
   const confLbl = h('b', { class: 'num' }, `${conf.value} %`);
   conf.oninput = () => { confLbl.textContent = `${conf.value} %`; };
   conf.onchange = () => settings.set('confThreshold', Number(conf.value) / 100);
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Spiel und Erkennung'),
     toggle('cameraHigh', 'Hohe Kameraauflösung', 'Die Spitze der Pfeile wird im vollen Kamerabild nachgemessen. Ausschalten, wenn das Handy zu warm wird oder ruckelt (gilt ab dem nächsten Start der Kamera).'),
+    toggle('tipModel', 'Spitzenmodell (Versuch)', 'Ein eigenes, kleines KI-Modell prüft im vollen Kamerabild, wo die Spitze wirklich steckt (z. B. hinter einem Schatten oder als schwarze Spitze auf schwarzem Feld). Sind sich Modell und Erkennung uneins, wird nachgefragt; beide Felder stehen dann als Knöpfe zur Wahl. Braucht die hohe Kameraauflösung; läuft nur im Gerät; gilt ab dem nächsten Spiel.', () => showModel()),
+    modelInfo,
     toggle('revealLater', 'Unsichere Pfeile beim Ziehen nachwerten', 'Statt nachzufragen bleibt ein unsicherer (z. B. verdeckter) Pfeil offen. Zieh nach der Aufnahme zuerst die Pfeile, die ihn verdecken – dann wird er neu ausgewertet. Gefragt wird nur, wenn das nicht klappt.'),
     toggle('keepAwake', 'Display eingeschaltet lassen', 'Während eines Matches geht der Bildschirm nicht aus (wenn vom Browser unterstützt)'),
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Sicherheitsschwelle der Erkennung ', confLbl), h('div', { class: 'd' }, 'Darunter muss ein erkannter Pfeil bestätigt werden, bevor er zählt.')), h('div', { style: { width: '40%' } }, conf)),

@@ -16,6 +16,7 @@ const DEFAULTS = {
   confThreshold: DECISION.confThreshold,
   revealLater: true,
   collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (mit Rückfrage oder Korrektur) | 'all'
+  tipModel: true, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39)
   mainPlayer: null,
   botDelay: 750,
   defaultBot: { avg: 60, personality: 'constant' },

@@ -51,6 +51,9 @@
   const oldCal = st.calibration.current;
   const oldThr = st.settings.get('confThreshold');
   if (q.get('thr')) st.settings.set('confThreshold', Number(q.get('thr'))); // z. B. 1.1: jeder Pfeil braucht eine Rückfrage
+  // modell=0: Spitzenmodell für diesen Test aus (Vergleich); danach wieder wie vorher
+  const oldModel = st.settings.get('tipModel');
+  if (q.get('modell') === '0') await st.settings.set('tipModel', false);
   // Kalibrierung wie von der App: automatisch aus dem Bild (nicht aus der Wahrheit)
   g.putImageData(frames[0], 0, 0);
   const half = document.createElement('canvas'); half.width = 720; half.height = Math.round(720 * H / W); half.getContext('2d').drawImage(cv, 0, 0, half.width, half.height);
@@ -124,6 +127,7 @@
   log('Hinweise: ' + [...doc.querySelectorAll('.notice')].map((n) => n.textContent).join(' | '));
   w.location.hash = '#/dashboard'; await sleep(300);
   if (q.get('thr')) st.settings.set('confThreshold', oldThr);
+  if (q.get('modell') === '0') await st.settings.set('tipModel', oldModel);
   await repo.matches.remove(m.id); if (oldCal) await st.calibration.save(oldCal); else await st.calibration.clear();
   window.__e2e.done = true; log('FERTIG');
 </script></body></html>

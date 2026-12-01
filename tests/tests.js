@@ -930,6 +930,46 @@ const stressLog = [];
   });
 }
 
+// ---------- Eigenes Spitzenmodell (seit v39) ----------
+{
+  const { loadTipNet, tipFromLogits } = await import('../js/vision/tipnet.js');
+  const { TIP_MODEL } = await import('../js/vision/config.js');
+  const d3 = await import('./darts3d.js');
+  const exact = await (async () => {
+    const net = await loadTipNet(`../${TIP_MODEL.url}`);
+    const buf = new Uint8Array(await (await fetch(`ki/${TIP_MODEL.name}.test.bin`)).arrayBuffer());
+    const [, H, W] = net.meta.eingang, len = H * W + 1, size = 6 * H * W, n = net.meta.test.anzahl;
+    const want = new Float32Array(buf.slice(net.meta.test.eingabeBytes).buffer);
+    let maxDiff = 0, same = 0;
+    for (let k = 0; k < n; k++) {
+      const o = net.run(buf, k * size);
+      for (let p = 0; p < len; p++) maxDiff = Math.max(maxDiff, Math.abs(o[p] - want[k * len + p]));
+      const a = tipFromLogits(o, H, W), b = tipFromLogits(want.subarray(k * len, (k + 1) * len), H, W);
+      if (Math.hypot(a.i - b.i, a.j - b.j) < 0.05) same++;
+    }
+    return { net, maxDiff, same, n };
+  })().catch((e) => ({ err: e.message }));
+  test('Spitzenmodell: eigener JS-Rechenkern rechnet wie PyTorch (simulierte Testvektoren)', () => {
+    ok(!exact.err, exact.err);
+    ok(exact.maxDiff < 1e-3, `größte Abweichung ${exact.maxDiff}`);
+    eq(exact.same, exact.n, 'gleiche Spitze');
+  });
+  // Im Spiel: mit feinem Kamerabild rechnet das Modell für jeden neuen Pfeil mit, ohne grobe Fehler zu erzeugen
+  const runs = exact.net ? [[-23, -8], [25, -5]].map(([deg, tilt]) => {
+    const seen = { n: 0, model: 0, wrong: [] };
+    d3.simulate({ deg, tilt, w: 1440, h: 2560, visits: 1, seed: 77, style: { ...d3.REAL, fine: true }, detectorOpts: { tipNet: exact.net }, log: ({ t, ev, e }) => {
+      seen.n++; if (ev.model) seen.model++;
+      if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label && e > 5) seen.wrong.push(`${scoreAt(t.x, t.y).label} als ${ev.hit.label} (${e.toFixed(0)} mm)`);
+    } });
+    return seen;
+  }) : [];
+  stressLog.push('— Spitzenmodell im Spiel —', ...runs.map((s, k) => `Kamera ${k + 1}: ${s.n} Pfeile, Modell gerechnet ${s.model}, grobe Fehler ${s.wrong.length}`));
+  test('Spitzenmodell im Spiel (feines Bild): rechnet bei den neuen Pfeilen mit, kein grober Fehler ohne Rückfrage', () => {
+    ok(runs.length, 'Modell nicht geladen');
+    for (const s of runs) { ok(s.model >= s.n - 1, `Modell nur bei ${s.model} von ${s.n} Pfeilen`); ok(!s.wrong.length, s.wrong.join(', ')); }
+  });
+}
+
 // ---------- Ausgabe ----------
 const out = document.getElementById('out');
 const failed = results.filter((r) => !r.ok);

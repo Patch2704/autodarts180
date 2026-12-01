@@ -17,8 +17,11 @@
   const { DartDetector } = await import(`${base || '..'}/js/vision/detector.js`);
   const thr = Number(q.get('thr') || 0.6), out = document.getElementById('out');
   const pct = (c) => `${Math.round(c * 100)} %`;
+  // modell=1: eigenes Spitzenmodell an (nur aktueller Stand; wirkt, wo ein feiner Ausschnitt gespeichert ist)
+  const opts = {};
+  if (q.get('modell') === '1') { const { loadTipModel } = await import('../js/vision/tipmodel.js'); opts.tipNet = await loadTipModel('../'); }
   async function run(buffers) {
-    out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}\n`;
+    out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ' · mit Spitzenmodell' : ''}\n`;
     const results = [];
     for (const buf of buffers) {
       let rounds;
@@ -26,9 +29,9 @@
       for (const r of rounds) {
         await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
         let res;
-        try { res = replayRound(r, DartDetector, { thr }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
+        try { res = replayRound(r, DartDetector, { thr, opts }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
         results.push(res);
-        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
+        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
           + (res.extra.length ? `\n  zusätzlich gefunden: ${res.extra.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '');

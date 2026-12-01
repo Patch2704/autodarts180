@@ -7,6 +7,8 @@ import { estimateTransform, warpRef, applyT, luminance, IDENTITY } from './align
 import { fineTip } from './finetip.js';
 import { scoreAt, R } from '../core/board.js';
 import { DETECTOR, DECISION } from './config.js';
+import { TIP_CROP, cropFrame, fromCell, sampleFromImage } from './tipcrop.js';
+import { tipFromLogits } from './tipnet.js';
 
 // Schwellwerte: js/vision/config.js
 const DEFAULTS = DETECTOR;
@@ -834,7 +836,13 @@ export class DartDetector {
     // feines Bild: gegen das feine Bild der leeren Scheibe nachmessen
     this.takeFine();
     const rf = this.refFine; this.refFine = this.emptyFine;
-    for (const det of dets) if (owner.has(det) || fresh.includes(det)) this.refineFine(det);
+    // Spitzenmodell beim Ziehen nur für offene und neu gefundene Pfeile (gezählte werden nur bei sehr klarer freier
+    // Sicht korrigiert); dasselbe Ergebnis wird je Pfeil und Lage gemerkt (die Nachwertung läuft in jedem ruhigen Bild)
+    for (const det of dets) if (owner.has(det) || fresh.includes(det)) {
+      this.refineFine(det);
+      const m = owner.get(det);
+      if (!m || m.open) this.tipNetCheck(det, { memo: m ? m.id : null });
+    }
     this.refFine = rf;
     // frei ist ein Pfeil erst, wenn er keinen anderen verbliebenen mehr berührt (sonst können sie sich noch verdecken
     // oder beim Auswerten vermischen): dann höchstens als Vorschlag, gewertet wird beim nächsten Ziehen
@@ -896,7 +904,7 @@ export class DartDetector {
       let best = null, bo = 0.15;
       for (const det of dets) { const o = overlap(det, m); if (o > bo) { bo = o; best = det; } }
       if (best) {
-        this.takeFine(); this.refFine = this.emptyFine; this.refineFine(best);
+        this.takeFine(); this.refFine = this.emptyFine; this.refineFine(best); this.tipNetCheck(best);
         const others = new Uint8Array(this.w * this.h);
         for (const d2 of dets) if (d2 !== best) for (const p of d2.pixelList) others[p] = 1;
         let touch = false;
@@ -941,7 +949,10 @@ export class DartDetector {
       }
       if (sub > 0) for (const [L, v] of m) { w.set(L, (w.get(L) || 0) + (share * v) / sub); tot += (share * v) / sub; }
     }
-    return [...w.entries()].map(([label, v]) => ({ label, p: v / tot })).filter((e) => e.p >= 0.04).sort((x, y) => y.p - x.p).slice(0, n);
+    const list = [...w.entries()].map(([label, v]) => ({ label, p: v / tot })).filter((e) => e.p >= 0.04).sort((x, y) => y.p - x.p);
+    // Spitzenmodell und Erkennung uneins: das jeweils andere Feld kommt als Knopf direkt nach dem Vorschlag
+    const extra = (ev.extraAlt || []).filter((l) => l !== ev.hit?.label).map((label) => ({ label, p: 1 }));
+    return [...extra, ...list.filter((e) => !extra.some((x) => x.label === e.label))].slice(0, n);
   }
 
   /** Bild der leeren Scheibe (Original) zum Merken über einen Neustart der Kamera hinweg */
@@ -1040,7 +1051,7 @@ export class DartDetector {
     }
     this.movingCount = 0;
     this.takeFine();
-    for (const det of dets) this.refineFine(det);
+    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); }
     this.lastRefBefore = this.ref; this.lastRawBefore = this.refRaw; this.lastFineBefore = this.refFine;
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';
@@ -1066,6 +1077,57 @@ export class DartDetector {
 
   /** Bildpunkt (grobe px) → Scheibe (mm), Verrutschen und Drahtringe eingerechnet */
   boardAt(p) { const c = this.toCalib(p.x, p.y), q = applyH(this.Hinv, c.x + 0.5, c.y + 0.5); return ringAdjust(this.rings, q.x, q.y); }
+
+  /**
+   * Eigenes Spitzenmodell (js/vision/tipnet.js, seit v39): Streifen aus dem feinen Bild jetzt und davor um die gefundene
+   * Spitze (js/vision/tipcrop.js), Abgleich mit der Erkennung. Nur mit feinem Bild und geladenem Modell (opts.tipNet);
+   * sonst bleibt alles wie bisher. Gleiches Feld oder Modell unsicher: keine Änderung. Modell sicher, anderes Feld,
+   * deutlich woanders: Vorschlag des Modells, aber höchstens tipCap (Rückfrage bzw. offen), Feld der Erkennung als
+   * Knopf. „Spitze nicht im Streifen“: höchstens tipCap, Feld am Ort des Modells als Knopf.
+   */
+  tipNetCheck(det, { newDart = false, memo = null } = {}) {
+    const net = this.opts.tipNet, cur = this.curFine, ref = this.refFine;
+    if (!net || !cur || !ref || cur === ref || ref.w !== cur.w || ref.h !== cur.h || !det.far || det.hit.bounce) return;
+    const k = cur.w / this.w;
+    if (!(k > 1.15)) return;
+    const C = TIP_CROP;
+    const f = cropFrame(this.Hpx, { x: det.tipPx.x + 0.5, y: det.tipPx.y + 0.5 }, { x: det.tipPx.x - det.far.x, y: det.tipPx.y - det.far.y });
+    // gemerktes Ergebnis für denselben Pfeil an derselben Stelle (Nachwertung beim Ziehen)
+    const key = memo != null ? `${memo}:${Math.round(det.tipPx.x)}:${Math.round(det.tipPx.y)}:${Math.round(det.far.x / 3)}:${Math.round(det.far.y / 3)}` : null;
+    if (!this.tipNetMemo || this.tipNetMemo.size > 64) this.tipNetMemo = new Map();
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    let r = key ? this.tipNetMemo.get(key) : null;
+    if (!r) {
+      const strip = new Uint8Array(6 * C.along * C.across);
+      // Bild davor: über die Ausrichtung der Erkennung (jetzt → davor, grobe Pixel)
+      const T = this.pair && this.pair.T, toRef = T ? (p) => { const q = applyT(T, p.x - 0.5, p.y - 0.5); return { x: q.x + 0.5, y: q.y + 0.5 }; } : null;
+      if (!sampleFromImage(cur, f, k, strip, 0) || !sampleFromImage(ref, f, k, strip, 3, toRef)) return;
+      r = tipFromLogits(net.run(strip), C.across, C.along);
+      if (key) this.tipNetMemo.set(key, r);
+    }
+    const P = fromCell(f, r.i, r.j), px = { x: P.x - 0.5, y: P.y - 0.5 }, b = this.boardAt(px);
+    if (!Number.isFinite(b.x)) return;
+    const hit = scoreAt(b.x, b.y), dMm = Math.hypot(b.x - det.board.x, b.y - det.board.y);
+    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, used: false };
+    const D = DECISION;
+    if (r.pOut >= 0.5) {
+      det.conf = Math.min(det.conf, D.tipCap);
+      det.reasons.push('Spitzenmodell: Spitze nicht an dieser Stelle');
+      if (hit.label !== det.hit.label) det.extraAlt = [hit.label];
+      return;
+    }
+    if (r.mass < D.tipMass || hit.label === det.hit.label || dMm < D.tipDisagreeMm) return;
+    // Bei einem neuen Pfeil auf der Spitze eines schon steckenden: dann hat das Modell vermutlich den alten erwischt
+    // (Reihe 2501, enge Gruppe: T6 als S6 neben einem steckenden S6)
+    if (newDart && (this.segs || []).some((g) => { const q = this.boardAt(g.tip); return Math.hypot(q.x - b.x, q.y - b.y) < D.tipOldMm; })) { det.model.nearOld = true; return; }
+    det.extraAlt = [det.hit.label];
+    det.detector = { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
+    det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };
+    det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
+    det.conf = Math.min(det.conf, D.tipCap);
+    det.reasons.push(`Spitzenmodell: Spitze ${dMm.toFixed(0)} mm woanders als erkannt`);
+    det.model.used = true;
+  }
 
   /** Spitze im feinen Bild nachmessen */
   refineFine(det) {

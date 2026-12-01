@@ -22,7 +22,8 @@ verwendet oder gesendet. Ergebnis bitte als Screenshot schicken.</p>
 <div id="out"></div>
 <script type="module">
   import { loadTipNet, tipFromLogits } from '../../js/vision/tipnet.js';
-  const NAME = 'spitze-fein-2026-12-01', RUNS = 10;
+  import { TIP_MODEL } from '../../js/vision/config.js';
+  const NAME = TIP_MODEL.name, RUNS = 10;
   const out = document.getElementById('out');
   const log = (s) => { out.textContent += s + '\n'; };
   const pause = () => new Promise((r) => setTimeout(r, 30));
@@ -47,7 +48,7 @@ verwendet oder gesendet. Ergebnis bitte als Screenshot schicken.</p>
     out.textContent = '';
     log(`Gerät: ${navigator.userAgent}`);
     log(`Kerne: ${navigator.hardwareConcurrency || '?'} · crossOriginIsolated: ${self.crossOriginIsolated} · WebGPU vorhanden: ${!!navigator.gpu}`);
-    const net = await loadTipNet(NAME), [, H, W] = net.meta.eingang, len = H * W + 1, size = 6 * H * W;
+    const net = await loadTipNet(`../../${TIP_MODEL.url}`), [, H, W] = net.meta.eingang, len = H * W + 1, size = 6 * H * W;
     const buf = new Uint8Array(await (await fetch(`${NAME}.test.bin`)).arrayBuffer());
     const nIn = net.meta.test.anzahl, inputs = Array.from({ length: nIn }, (_, k) => k * size);
     const expected = new Float32Array(buf.slice(net.meta.test.eingabeBytes).buffer);

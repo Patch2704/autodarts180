@@ -29,11 +29,16 @@ export async function loadRounds(buffer) {
   return rounds.sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
-/** Feines Bild für die Erkennung ({ canvas, w, h }): leer bis auf den gespeicherten Ausschnitt um die Spitze */
-function virtualFine(bmp, f, W, H) {
-  const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+/**
+ * Feines Bild für die Erkennung ({ canvas, w, h }): das Auswertebild hochskaliert (seit v39, vorher schwarz), darüber der
+ * gespeicherte feine Ausschnitt um die Spitze
+ */
+function virtualFine(bmp, f, W, H, coarse = null) {
+  const mk = (w, h) => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h }));
+  const canvas = mk(W, H);
   const g = canvas.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  if (coarse) { const c = mk(coarse.width, coarse.height); c.getContext('2d').putImageData(coarse, 0, 0); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, W, H); }
   g.drawImage(bmp, f.x, f.y, f.s, f.s);
   return { canvas, w: W, h: H };
 }
@@ -70,15 +75,15 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   if (c.model && det.setModel) det.setModel(c.model);
   det.rebase(images.get(info.start));
   const found = [], reveals = [];
-  let thrown = 0;
+  let thrown = 0, prevImg = images.get(info.start);
   for (const st of info.steps) {
     const img = images.get(st.image);
     if (st.type === 'dart' && !st.late) {
       // feines Bild wie damals: gespeicherte Ausschnitte vorher/nachher (sonst ohne feines Nachmessen)
       const fb = useFine && st.fine ? fine.get(st.image) : null;
       if (fb) {
-        const W = Math.round(st.fine.k * c.w), H = Math.round(st.fine.k * c.h), va = virtualFine(fb.after, st.fine, W, H);
-        det.refFine = virtualFine(fb.before, st.fine, W, H); det.fineGrab = () => va;
+        const W = Math.round(st.fine.k * c.w), H = Math.round(st.fine.k * c.h), va = virtualFine(fb.after, st.fine, W, H, img);
+        det.refFine = virtualFine(fb.before, st.fine, W, H, prevImg); det.fineGrab = () => va;
       } else { det.fineGrab = null; det.refFine = null; }
       for (const e of det.evaluate(img.data)) if (e.type === 'dart') { e.step = st; found.push(e); thrown++; }
       if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
@@ -89,6 +94,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
       det.bigMotion = true;
       for (const e of det.evaluate(img.data)) if (e.type === 'reveal' || e.type === 'dart') reveals.push(e);
     }
+    prevImg = img;
   }
   // Zuordnung: zuerst der Pfeil, der im Bild dieses Schritts gefunden wurde (so zählt auch eine jetzt andere, richtige
   // Lage); übrige nach Lage auf der Scheibe (bis 15 mm)
@@ -103,7 +109,8 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     const replay = e ? { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board } : null, live = { label: s.det.label, conf: s.det.conf, reasons: s.det.reasons };
     // Nachwertung beim Ziehen (nachgespielt) zu diesem Pfeil
     const rv = e ? reveals.filter((x) => x.type === 'reveal' && x.id === e.id).pop() : null;
-    return { camId: s.camId, truth, live, replay, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
+    const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm } : null;
+    return { camId: s.camId, truth, live, replay, model, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
   });
   const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
