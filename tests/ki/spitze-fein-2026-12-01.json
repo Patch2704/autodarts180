@@ -1,0 +1,192 @@
+{
+ "format": 1,
+ "name": "spitze-fein-2026-12-01",
+ "eingang": [
+  6,
+  32,
+  128
+ ],
+ "zelleMm": 0.66,
+ "hintenMm": 56,
+ "schichten": [
+  {
+   "name": "e0.0",
+   "ci": 9,
+   "co": 12,
+   "schritt": 1,
+   "w": 0,
+   "b": 972
+  },
+  {
+   "name": "e0.1",
+   "ci": 12,
+   "co": 12,
+   "schritt": 1,
+   "w": 984,
+   "b": 2280
+  },
+  {
+   "name": "e1.0",
+   "ci": 12,
+   "co": 24,
+   "schritt": 2,
+   "w": 2292,
+   "b": 4884
+  },
+  {
+   "name": "e1.1",
+   "ci": 24,
+   "co": 24,
+   "schritt": 1,
+   "w": 4908,
+   "b": 10092
+  },
+  {
+   "name": "e2.0",
+   "ci": 24,
+   "co": 40,
+   "schritt": 2,
+   "w": 10116,
+   "b": 18756
+  },
+  {
+   "name": "e2.1",
+   "ci": 40,
+   "co": 40,
+   "schritt": 1,
+   "w": 18796,
+   "b": 33196
+  },
+  {
+   "name": "e3.0",
+   "ci": 40,
+   "co": 56,
+   "schritt": 2,
+   "w": 33236,
+   "b": 53396
+  },
+  {
+   "name": "e3.1",
+   "ci": 56,
+   "co": 56,
+   "schritt": 1,
+   "w": 53452,
+   "b": 81676
+  },
+  {
+   "name": "e4.0",
+   "ci": 56,
+   "co": 64,
+   "schritt": 2,
+   "w": 81732,
+   "b": 113988
+  },
+  {
+   "name": "e4.1",
+   "ci": 64,
+   "co": 64,
+   "schritt": 1,
+   "w": 114052,
+   "b": 150916
+  },
+  {
+   "name": "d3.0",
+   "ci": 120,
+   "co": 56,
+   "schritt": 1,
+   "w": 150980,
+   "b": 211460
+  },
+  {
+   "name": "d3.1",
+   "ci": 56,
+   "co": 56,
+   "schritt": 1,
+   "w": 211516,
+   "b": 239740
+  },
+  {
+   "name": "d2.0",
+   "ci": 96,
+   "co": 40,
+   "schritt": 1,
+   "w": 239796,
+   "b": 274356
+  },
+  {
+   "name": "d2.1",
+   "ci": 40,
+   "co": 40,
+   "schritt": 1,
+   "w": 274396,
+   "b": 288796
+  },
+  {
+   "name": "d1.0",
+   "ci": 64,
+   "co": 24,
+   "schritt": 1,
+   "w": 288836,
+   "b": 302660
+  },
+  {
+   "name": "d1.1",
+   "ci": 24,
+   "co": 24,
+   "schritt": 1,
+   "w": 302684,
+   "b": 307868
+  },
+  {
+   "name": "d0.0",
+   "ci": 36,
+   "co": 12,
+   "schritt": 1,
+   "w": 307892,
+   "b": 311780
+  },
+  {
+   "name": "d0.1",
+   "ci": 12,
+   "co": 12,
+   "schritt": 1,
+   "w": 311792,
+   "b": 313088
+  }
+ ],
+ "kopf": {
+  "ci": 12,
+  "w": 313100,
+  "b": 313112
+ },
+ "aussen": {
+  "ci": 64,
+  "w": 313113,
+  "b": 313177
+ },
+ "gewichte": 313178,
+ "test": {
+  "anzahl": 4,
+  "datei": "spitze-fein-2026-12-01.test.bin",
+  "eingabeBytes": 98304,
+  "ausgabe": [
+   4,
+   4097
+  ]
+ },
+ "training": {
+  "daten": "fein-1,fein-2,fein-3,fein-4",
+  "pruef": "fein-5",
+  "proben": 8000,
+  "ergebnis_sichtbar": {
+   "n": 1848,
+   "median_mm": 0.18,
+   "p90_mm": 0.4,
+   "ueber2mm": 1.6,
+   "ueber5mm": 0.6,
+   "basis_median_mm": 3.61,
+   "basis_ueber5mm": 40.5
+  }
+ },
+ "lizenz": "MIT (wie die App), eigenes Modell, nur mit simulierten Bildern trainiert"
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempo Spitzenmodell – Autodarts180</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 14px; background: #15161a; color: #e6e6e6; font: 15px/1.45 system-ui, sans-serif; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #444; background: #2a2c33; color: #fff; }
+  #out { white-space: pre-wrap; font: 13px ui-monospace, monospace; margin-top: 12px; }
+  .muted { color: #9a9ca3; font-size: 13px; }
+</style>
+</head>
+<body>
+<b>Tempo des eigenen Spitzenmodells</b>
+<p class="muted">Rechnet das Spitzenmodell (eigenes Modell, MIT-Lizenz, nur mit simulierten Bildern trainiert) auf drei Wegen:
+eigener Rechenkern in JavaScript (ohne Bibliothek), ONNX Runtime Web mit WASM und mit WebGPU (onnxruntime-web 1.31.1 von
+cdn.jsdelivr.net, MIT-Lizenz, nur für diesen Test). Eingaben sind simulierte Streifen; es werden keine Kamerabilder
+verwendet oder gesendet. Ergebnis bitte als Screenshot schicken.</p>
+<button id="go">Messen</button>
+<div id="out"></div>
+<script type="module">
+  import { loadTipNet, tipFromLogits } from '../../js/vision/tipnet.js';
+  const NAME = 'spitze-fein-2026-12-01', RUNS = 10;
+  const out = document.getElementById('out');
+  const log = (s) => { out.textContent += s + '\n'; };
+  const pause = () => new Promise((r) => setTimeout(r, 30));
+  const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+
+  async function measure(label, runOne, inputs, expected, n, len) {
+    // Gleichheit mit PyTorch
+    let maxDiff = 0, same = 0;
+    for (let k = 0; k < inputs.length; k++) {
+      const o = await runOne(k);
+      for (let p = 0; p < len; p++) maxDiff = Math.max(maxDiff, Math.abs(o[p] - expected[k * len + p]));
+      const a = tipFromLogits(o, n.h, n.w), b = tipFromLogits(expected.subarray(k * len, (k + 1) * len), n.h, n.w);
+      if (Math.hypot(a.i - b.i, a.j - b.j) < 0.05) same++;
+    }
+    const t = [];
+    for (let r = 0; r < RUNS; r++) { await pause(); const t0 = performance.now(); await runOne(r % inputs.length); t.push(performance.now() - t0); }
+    log(`${label.padEnd(24)} Median ${median(t).toFixed(1).padStart(6)} ms · schnellster ${Math.min(...t).toFixed(1).padStart(6)} ms · gleich wie PyTorch: Spitze ${same}/${inputs.length}, größte Abweichung ${maxDiff.toExponential(1)}`);
+  }
+
+  async function run() {
+    document.getElementById('go').disabled = true;
+    out.textContent = '';
+    log(`Gerät: ${navigator.userAgent}`);
+    log(`Kerne: ${navigator.hardwareConcurrency || '?'} · crossOriginIsolated: ${self.crossOriginIsolated} · WebGPU vorhanden: ${!!navigator.gpu}`);
+    const net = await loadTipNet(NAME), [, H, W] = net.meta.eingang, len = H * W + 1, size = 6 * H * W;
+    const buf = new Uint8Array(await (await fetch(`${NAME}.test.bin`)).arrayBuffer());
+    const nIn = net.meta.test.anzahl, inputs = Array.from({ length: nIn }, (_, k) => k * size);
+    const expected = new Float32Array(buf.slice(net.meta.test.eingabeBytes).buffer);
+    log(`Modell: ${NAME}, ${net.meta.gewichte} Gewichte, Streifen 6 × ${H} × ${W}\n`);
+    await pause();
+    // 1. eigener Rechenkern
+    await net.run(buf, 0); // aufwärmen
+    await measure('eigener JS-Rechenkern', async (k) => net.run(buf, inputs[k]), inputs, expected, { h: H, w: W }, len);
+    // 2./3. ONNX Runtime Web
+    let ort = null;
+    try { ort = await import('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs'); ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/'; }
+    catch (e) { log(`ONNX Runtime Web: nicht verfügbar (${e.message})`); }
+    if (ort) {
+      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+      const model = new Uint8Array(await (await fetch(`${NAME}.onnx`)).arrayBuffer());
+      const tensor = (k) => { const f = new Float32Array(size); for (let p = 0; p < size; p++) f[p] = buf[inputs[k] + p] / 255; return new ort.Tensor('float32', f, [1, 6, H, W]); };
+      for (const ep of ['wasm', 'webgpu']) {
+        if (ep === 'webgpu' && !navigator.gpu) { log('ORT WebGPU: nicht verfügbar (kein WebGPU)'); continue; }
+        try {
+          const t0 = performance.now();
+          const sess = await ort.InferenceSession.create(model, { executionProviders: [ep], graphOptimizationLevel: 'all' });
+          const tLoad = performance.now() - t0;
+          const runOne = async (k) => (await sess.run({ streifen: tensor(k) })).werte.data;
+          await runOne(0);
+          await measure(`ORT ${ep === 'wasm' ? `WASM (${ort.env.wasm.numThreads} Thread)` : 'WebGPU'}`, runOne, inputs, expected, { h: H, w: W }, len);
+          log(`${''.padEnd(24)} Laden ${tLoad.toFixed(0)} ms`);
+        } catch (e) { log(`ORT ${ep}: Fehler (${e.message})`); }
+      }
+    }
+    log('\nFERTIG');
+    window.__done = true;
+    document.getElementById('go').disabled = false;
+  }
+  document.getElementById('go').onclick = () => run().catch((e) => log(`Fehler: ${e.stack || e.message}`));
+  if (new URLSearchParams(location.search).get('auto') === '1') run().catch((e) => log(`Fehler: ${e.stack || e.message}`));
+</script>
+</body>
+</html>

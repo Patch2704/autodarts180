@@ -131,25 +131,29 @@ export function drawDarts(base, cam, darts, { shadow = null, shadowStrength = 0.
     [e1, e2] = [e1.map((v, i) => c * v + s * e2[i]), e2.map((v, i) => -s * e1[i] + c * v)];
     return { a, e1, e2 };
   };
+  // dt.tipLen (sichtbare Länge der Spitze, Standard 20 mm), dt.tipRad (1,15 mm), dt.knurl (Stärke der Rändelung, 0,12):
+  // nur der Datensatz fürs Spitzenmodell setzt sie; ohne sie bleibt jedes Bild genau wie bisher
+  const TL = (dt) => dt.tipLen ?? 20;
   const cyl = [
     // [t0, t1, Radius mm, Farbe]
-    (dt) => [0, 20, 1.15, dt.tip || [178, 180, 186]], // Spitze (sichtbarer Teil)
-    (dt) => [20, 68, 3.4, dt.barrel], // Barrel
-    (dt) => [68, 104, 2.6, dt.shaft], // Schaft
+    (dt) => [0, TL(dt), dt.tipRad ?? 1.15, dt.tip || [178, 180, 186]], // Spitze (sichtbarer Teil)
+    (dt) => [TL(dt), TL(dt) + 48, 3.4, dt.barrel], // Barrel
+    (dt) => [TL(dt) + 48, TL(dt) + 84, 2.6, dt.shaft], // Schaft
   ];
   const pt = (dt, t, u = 0, v = 0, ax) => [dt.x + ax.a[0] * t + ax.e1[0] * u + ax.e2[0] * v, dt.y + ax.a[1] * t + ax.e1[1] * u + ax.e2[1] * v, ax.a[2] * t + ax.e1[2] * u + ax.e2[2] * v];
   const flightHalf = (u) => (u < 0.45 ? 4 + (13 * u) / 0.45 : 17);
   const forEachSample = (dt, ax, fn) => {
+    const tl = TL(dt), fo = tl - 20, kn = dt.knurl;
     for (const mk of cyl) {
       const [t0, t1, rad, col] = mk(dt);
       for (let t = t0; t <= t1; t += 0.35) {
         // Rändelung des Barrels: leichte Helligkeitsstreifen
-        const k = t >= 20 && t < 68 ? (Math.floor(t / 1.5) % 2 ? 1.12 : 0.88) : 1;
+        const k = t >= tl && t < tl + 48 ? (Math.floor(t / 1.5) % 2 ? (kn == null ? 1.12 : 1 + kn) : (kn == null ? 0.88 : 1 - kn)) : 1;
         fn(pt(dt, t, 0, 0, ax), rad, col.map((v) => Math.min(255, v * k)));
       }
     }
-    for (let t = 100; t <= 138; t += 0.6) {
-      const uu = (t - 100) / 38, hw = flightHalf(uu);
+    for (let t = 100 + fo; t <= 138 + fo; t += 0.6) {
+      const uu = (t - 100 - fo) / 38, hw = flightHalf(uu);
       for (const e of [1, 2]) for (let s = -hw; s <= hw; s += 0.8) {
         fn(e === 1 ? pt(dt, t, s, 0, ax) : pt(dt, t, 0, s, ax), 0.7, dt.flight);
       }
@@ -211,7 +215,7 @@ export function grabCrop(img, crop, maxW = 640, ox = 0, oy = 0) {
 }
 
 /** 3x3-Gauß (Optik einer Kamera) */
-function soften(img) {
+export function soften(img) {
   const { width: w, height: h } = img, out = new ImageData(new Uint8ClampedArray(img.data), w, h), s = img.data, d = out.data, W4 = w * 4;
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) for (let c = 0; c < 3; c++) {
     const i = (y * w + x) * 4 + c;
@@ -225,12 +229,12 @@ function soften(img) {
  * Bruchteile eines Pixels (Rolling Shutter, Bildstabilisator) und schwankende Schärfe (Autofokus,
  * Rauschminderung). st = { warp: px, sharp: ±Anteil }
  */
-function disturbField(rng, st) {
+export function disturbField(rng, st) {
   const G = 5, fx = [], fy = [];
   for (let k = 0; k < (G + 1) * (G + 1); k++) { fx.push((rng() - 0.5) * 2 * st.warp); fy.push((rng() - 0.5) * 2 * st.warp); }
   return { G, fx, fy, k: (rng() - 0.5) * 2 * st.sharp }; // k > 0 schärfer, < 0 weicher
 }
-function disturb(img, f) {
+export function disturb(img, f) {
   const { width: w, height: h } = img, s = img.data, out = new ImageData(w, h), d = out.data;
   const { G, fx, fy, k } = f;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -248,10 +252,10 @@ function disturb(img, f) {
   return out;
 }
 
-const REAL_COLORS = { red: [205, 52, 48], green: [38, 205, 55], black: [44, 44, 48], cream: [212, 207, 192], surround: [40, 40, 46], wall: [62, 10, 34], wire: [190, 190, 188] };
+export const REAL_COLORS = { red: [205, 52, 48], green: [38, 205, 55], black: [44, 44, 48], cream: [212, 207, 192], surround: [40, 40, 46], wall: [62, 10, 34], wire: [190, 190, 188] };
 
 /** Zufällige Einstichstelle: gemischt aus Triple/Double/Single/Bull, gleichmäßig über die Scheibe */
-function randomTarget(rng) {
+export function randomTarget(rng) {
   const u = rng();
   const a = rng() * 2 * Math.PI;
   let r;
