@@ -937,6 +937,20 @@ export class DartDetector {
       const sa = a < 0 ? 1.5 : hidden ? 9 : 4;
       tot += sample(ev.tipPx.x + (fx * a - fy * p) * s, ev.tipPx.y + (fy * a + fx * p) * s, Math.exp(-(a * a) / (2 * sa * sa)) * Math.exp(-(p * p) / (2 * 2.25)));
     }
+    // Verdeckte Spitze: dort, wo sie nach der gelernten Pfeillänge stecken müsste (seit v41; echte Aufnahmen v40: hinter
+    // dem Flight eines vorderen Pfeils 10–32 mm weiter, bis 24 mm reichte nicht)
+    const est = hidden ? this.hiddenTipEstimate(ev) : null;
+    if (est) {
+      const share = this.opts.lenButtonShare * tot, sig = this.opts.lenButtonSigmaMm, m = new Map();
+      let sub = 0;
+      for (let a = Math.max(0, est.mm - 2 * sig); a <= est.mm + 2 * sig; a += 1) for (let p = -3; p <= 3; p += 1) {
+        const q = this.boardAt({ x: ev.tipPx.x + (fx * a - fy * p) * s, y: ev.tipPx.y + (fy * a + fx * p) * s });
+        if (!Number.isFinite(q.x)) continue;
+        const L = scoreAt(q.x, q.y).label, wt = Math.exp(-((a - est.mm) ** 2) / (2 * sig * sig)) * Math.exp(-(p * p) / (2 * 2.25));
+        m.set(L, (m.get(L) || 0) + wt); sub += wt;
+      }
+      if (sub > 0) for (const [L, v] of m) { w.set(L, (w.get(L) || 0) + (share * v) / sub); tot += (share * v) / sub; }
+    }
     // Spitze und Flight evtl. vertauscht: dann steckt der Pfeil am anderen Ende (dort liegt es auf der Scheibe)
     if (ev.far && /Richtung|Flight|Form widerspricht|breiteren Ende|wenig länglich/.test(rs)) {
       const share = 0.2 * tot;
@@ -1346,13 +1360,42 @@ export class DartDetector {
     if (l < 10) return;
     const d = this.dirPrior || (this.dirPrior = { x: 0, y: 0, n: 0 });
     d.x = d.x * 0.8 + vx / l; d.y = d.y * 0.8 + vy / l; d.n++;
+    // Länge der Pfeile (Spitze bis Flight-Ende) im Verhältnis zu einem senkrecht steckenden 100-mm-Pfeil an dieser Stelle,
+    // nur aus sicheren, ganz sichtbaren Pfeilen (seit v41; für die Knöpfe bei verdeckter Spitze)
+    if (det.conf >= 0.85 && !/anderen Pfeil|verdeckt|teilweise sichtbar|kurzes Stück|Pfeilgruppe|kaum vom Untergrund|Flight|Richtung/.test((det.reasons || []).join('|'))) {
+      const e = this.expectedDir(det.tipPx.x, det.tipPx.y);
+      if (e && e.len > 1) {
+        const r = this.lenPrior || (this.lenPrior = { v: 0, list: [] });
+        r.list = [...r.list, (100 * l) / e.len].slice(-15);
+        const sl = [...r.list].sort((p, q) => p - q);
+        r.v = sl.length % 2 ? sl[sl.length >> 1] : (sl[sl.length / 2 - 1] + sl[sl.length / 2]) / 2;
+      }
+    }
   }
 
-  getModel() { return { dir: this.dirPrior ? { ...this.dirPrior } : null, rho: this.tipRho ? { ...this.tipRho } : null }; }
+  getModel() { return { dir: this.dirPrior ? { ...this.dirPrior } : null, rho: this.tipRho ? { ...this.tipRho } : null, len: this.lenPrior ? { v: this.lenPrior.v, list: [...this.lenPrior.list] } : null }; }
   setModel(m) {
     // bis v22 wurde die Spitzenlänge als Mittel gelernt (eher zu lang): nur das Aussehen des Barrels übernehmen
     if (m && m.rho && m.rho.v > 0.04 && m.rho.v < 0.28) this.tipRho = m.rho.list ? { ...m.rho, list: [...m.rho.list], n: Math.min(m.rho.n, 10) } : { v: 0.08, n: 2, lum: m.rho.lum, w: m.rho.w };
     if (m && m.dir && m.dir.n >= 2) this.dirPrior = { ...m.dir, n: Math.min(m.dir.n, 10) };
+    if (m && m.len && Array.isArray(m.len.list) && m.len.list.length) this.lenPrior = { v: m.len.v, list: [...m.len.list] };
+  }
+
+  /**
+   * Verdeckte Spitze aus der gelernten Pfeillänge schätzen: entlang der Achse über das sichtbare Ende hinaus, bis der
+   * Abstand zum Flight-Ende der gelernten Länge entspricht (mindestens DETECTOR.lenMinDarts sichere Pfeile gelernt).
+   * Streut je nach Neigung des Pfeils stark (gemessen ±20 %), daher nur für die Knöpfe. Liefert { px, mm } oder null.
+   */
+  hiddenTipEstimate(ev) {
+    const r = this.lenPrior, need = this.opts.lenMinDarts;
+    if (!r || r.list.length < need || !ev.far || !ev.tipPx || !ev.axis || !ev.axis.dir) return null;
+    const fx = ev.axis.dir.x, fy = ev.axis.dir.y, maxS = 80 * this.pxPerMm;
+    for (let s = 0; s <= maxS; s += 0.5) {
+      const P = { x: ev.tipPx.x + fx * s, y: ev.tipPx.y + fy * s }, e = this.expectedDir(P.x, P.y);
+      if (!e) return null;
+      if (Math.hypot(ev.far.x - P.x, ev.far.y - P.y) >= (r.v / 100) * e.len) return s / this.pxPerMm > 3 ? { px: P, mm: s / this.pxPerMm } : null;
+    }
+    return null;
   }
 
   /** Gelernte Pfeilrichtung (Spitze → Flight) oder null */

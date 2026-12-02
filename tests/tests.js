@@ -731,6 +731,48 @@ const stressLog = [];
     ok(n >= 28, `nur ${n} von 32 Pfeilen erkannt`);
     ok(!bad.length, bad.join(' · '));
   });
+  test('Verdeckte Spitze: Knöpfe auch dort, wo die Spitze nach der gelernten Pfeillänge steckt (seit v41)', () => {
+    // echte Aufnahmen v40: sichtbares Ende am Flight eines vorderen Pfeils, echte Spitze 10–32 mm dahinter
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const { det, dart, hand } = flow(), evs = [];
+    let seed = 900;
+    const go = (darts) => { for (let k = 0; k < 10; k++) evs.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, darts), 4, seed++))); };
+    // zwei Aufnahmen wie im Spiel (gelernt wird nur aus sicheren, ganz sichtbaren Pfeilen)
+    const ds = [dart(-40, 60), dart(55, -35), dart(-75, -85), dart(20, 110), dart(-100, 10), dart(80, 60)];
+    go([ds[0]]); go(ds.slice(0, 2)); go(ds.slice(0, 3));
+    det.awaitTakeout(); hand(); go([]);
+    go([ds[3]]); go(ds.slice(3, 5)); go(ds.slice(3, 6));
+    ok(det.lenPrior && det.lenPrior.list.length >= 3, `Länge nur aus ${det.lenPrior?.list.length ?? 0} Pfeilen gelernt`);
+    const found = evs.filter((x) => x.type === 'dart' && x.conf >= 0.85);
+    ok(found.length >= 3, `nur ${found.length} sichere Pfeile`);
+    // dasselbe Ereignis, aber das sichtbare Ende mm vor der Spitze (wie verdeckt); Knöpfe mit und ohne Schätzung
+    const look = (mm) => {
+      const r = { err: [], anders: 0, mit: 0, ohne: 0, verloren: [] };
+      for (const e of found) {
+        const s = mm * det.pxPerMm, tip = { x: e.tipPx.x - e.axis.dir.x * s, y: e.tipPx.y - e.axis.dir.y * s }, b = det.boardAt(tip), hit = scoreAt(b.x, b.y);
+        const fake = { ...e, tipPx: tip, board: b, hit, conf: 0.4, reasons: ['Spitze evtl. von anderem Pfeil verdeckt'] };
+        const est = det.hiddenTipEstimate(fake);
+        if (est) r.err.push(Math.abs(est.mm - mm));
+        if (hit.label === e.hit.label) continue;
+        const mit = choiceLabels(hit.label, det.alternatives(fake));
+        const sh = det.opts.lenButtonShare; det.opts.lenButtonShare = 0; const ohne = choiceLabels(hit.label, det.alternatives(fake)); det.opts.lenButtonShare = sh;
+        r.anders++; if (mit.includes(e.hit.label)) r.mit++; if (ohne.includes(e.hit.label)) r.ohne++;
+        if (ohne.includes(e.hit.label) && !mit.includes(e.hit.label)) r.verloren.push(`${e.hit.label}: [${mit}] statt [${ohne}]`);
+      }
+      return r;
+    };
+    // Die Länge streut je Pfeil um etwa ±20 % (Schräglage, wie bei den echten Aufnahmen v34/v40): geprüft wird die mittlere
+    // Abweichung der Schätzung, nicht jeder Pfeil einzeln
+    const kurz = look(12), lang = look(32), med = (a) => [...a].sort((p, q) => p - q)[a.length >> 1];
+    ok(lang.err.length >= found.length / 2, `nur für ${lang.err.length} von ${found.length} Pfeilen eine Schätzung`);
+    ok(med(lang.err) < 12, `Schätzung im Mittel ${med(lang.err).toFixed(1)} mm daneben`);
+    // 32 mm verdeckt: weiter, als die Suche direkt hinter dem sichtbaren Ende reicht → erst die Schätzung bringt das Feld
+    ok(lang.anders >= 2, `nur ${lang.anders} Pfeile mit anderem Feld am verkürzten Ende`);
+    ok(lang.mit > lang.ohne && lang.mit * 2 >= lang.anders, `richtiges Feld unter den Knöpfen: mit Schätzung ${lang.mit}, ohne ${lang.ohne} von ${lang.anders}`);
+    // 12 mm verdeckt: das fand die Suche schon vorher; die Schätzung darf dort kein richtiges Feld verdrängen
+    ok(!kurz.verloren.length, `richtiges Feld verdrängt: ${kurz.verloren.join('; ')}`);
+    stressLog.push('— Verdeckte Spitze, Länge gelernt —', `${found.length} Pfeile; 32 mm verdeckt: richtiges Feld unter den Knöpfen ${lang.mit} von ${lang.anders} (ohne Schätzung ${lang.ohne}), Schätzung im Mittel ${med(lang.err).toFixed(1)} mm daneben; 12 mm: ${kurz.mit} von ${kurz.anders}`);
+  });
   // Gesammelte Aufnahme (wie „Aufnahmen exportieren“) → ZIP → Abspieltest: Format und Nachspielen passen zusammen
   const replayCheck = await (async () => {
     const { zipFiles, unzipFiles } = await import('../js/data/zip.js');
