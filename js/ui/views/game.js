@@ -2,7 +2,7 @@
 import { h, icon, clear, toast, modal, confirmDialog, avatar, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
-import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart } from '../../core/x01.js';
+import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, confirmDart } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
 import { makeDart, parseLabel } from '../../core/board.js';
@@ -49,8 +49,8 @@ export async function render(root, params) {
   let destroyed = false;
   const bots = new Map();
   const detector = new DartDetector();
-  // Eigenes Spitzenmodell (Einstellung, Standard an): lädt im Hintergrund; bis dahin und ohne feines Kamerabild ohne Modell
-  if (settings.get('tipModel') !== false) loadTipModel().then((net) => { if (net && !destroyed) detector.opts.tipNet = net; });
+  // Eigenes Spitzenmodell (Einstellung, seit v43 Standard aus): lädt im Hintergrund; bis dahin und ohne feines Kamerabild ohne Modell
+  if (settings.get('tipModel') === true) loadTipModel().then((net) => { if (net && !destroyed) detector.opts.tipNet = net; });
   // Kennung der Kamera-Pfeile in diesem Spiel (für die Nachwertung schon gezählter Pfeile) und ihre erste Wertung
   const camSession = uid(), camKey = (id) => `${camSession}:${id}`, camInfo = new Map();
   let detStatus = '';
@@ -171,6 +171,15 @@ export async function render(root, params) {
     }
     if (st.currentPlayer != null && isBot(st.currentPlayer)) { deferred.push({ dart, round }); draw(); scheduleBot(); return; }
     commit(dart, round);
+  }
+
+  /** Würde dieser Pfeil das Leg beenden oder überwerfen? (Probelauf auf einer Kopie des Matches) */
+  function decides(dart) {
+    if (match.status !== 'running') return false;
+    try {
+      const res = addDart(structuredClone(match), dart);
+      return res.legWon != null || !!res.visit?.bust;
+    } catch { return false; }
   }
 
   function commit(dart, round = detector.round) {
@@ -294,9 +303,23 @@ export async function render(root, params) {
         toast(`Neu erkannt: ${raw.label} → ${nd.label}`, 'ok');
       },
     }, icon('refresh'), 'Neu erkennen (Pfeil steckt noch)') : null;
+    // unsicher gezählt (seit v43): die wahrscheinlichsten Felder als Knöpfe, der gezählte zuerst („passt“)
+    const alts = raw.unsure && camNum != null ? camInfo.get(camNum)?.alts : null;
+    const pickField = (label) => {
+      close();
+      noteTruth(raw, label);
+      if (label === raw.label) { confirmDart(match, li, vi, di); save(); draw(); toast(`Bestätigt: ${label}`, 'ok'); return; }
+      replaceDart(match, li, vi, di, { ...parseLabel(label), camId: raw.camId });
+      save(); draw(); scheduleBot();
+      toast(`Korrigiert: ${raw.label} → ${label}`, 'ok');
+    };
+    const quick = raw.unsure ? h('div', {},
+      h('p', { class: 'small muted' }, `Unsicher gezählt (Sicherheit ${Math.round((raw.conf ?? 0) * 100)} %). Richtiges Feld antippen:`),
+      h('div', { class: 'row', style: { flexWrap: 'wrap' } },
+        ...choiceLabels(raw.label, alts || []).map((l, i) => h('button', { class: `btn ${i === 0 ? 'primary' : ''}`, onclick: () => pickField(l) }, i === 0 ? `${l} passt` : l)))) : null;
     const close = modal({
-      title: `Dart korrigieren: ${raw.label}`,
-      body: h('div', { class: 'stack' }, info, recap,
+      title: raw.unsure ? `Unsicherer Dart: ${raw.label}` : `Dart korrigieren: ${raw.label}`,
+      body: h('div', { class: 'stack' }, quick, info, recap,
         inputPad((d) => {
           close();
           if (raw.source === 'camera') noteTruth(raw, d.label);
@@ -598,20 +621,25 @@ export async function render(root, params) {
     if (match.status !== 'running' || p == null) return;
     const d = makeDart(ev.hit.seg, ev.hit.mult);
     const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: camKey(ev.id) };
-    camInfo.set(ev.id, { conf: ev.conf, reasons: ev.reasons || [] });
-    if (ev.late) toast(`Verdeckter Pfeil nachträglich erkannt: ${d.label}`, 'ok');
     const thr = settings.get('confThreshold') ?? DECISION.confThreshold;
     const sure = ev.conf >= thr;
-    if (sure && !pending.length) {
+    camInfo.set(ev.id, { conf: ev.conf, reasons: ev.reasons || [], alts: sure ? null : detector.alternatives(ev) });
+    if (ev.late) toast(`Verdeckter Pfeil nachträglich erkannt: ${d.label}`, 'ok');
+    // Unsichere Pfeile automatisch zählen (seit v43, Standard): sofort mit dem wahrscheinlichsten Feld, markiert mit „?“,
+    // per Antippen korrigierbar, beim Ziehen still nachgewertet. Gefragt wird nur noch, wenn der Pfeil das Leg beenden
+    // oder überwerfen würde (sonst könnte ein falscher Treffer still ein Leg entscheiden).
+    const auto = !sure && settings.get('uncertain') !== 'ask' && !decides(dart);
+    if (auto) dart.unsure = true;
+    if (!sure) rounds.problem(dart.camId);
+    if ((sure || auto) && !pending.length) {
       commitCamera(dart, detector.round);
     } else {
       // Unsicher: nicht nachfragen, solange die Pfeile stecken. Der Pfeil bleibt offen und wird nachgewertet, sobald
-      // die Pfeile, die ihn verdecken, gezogen sind (sichere Pfeile danach warten nur wegen der Reihenfolge)
-      const later = !sure && settings.get('revealLater') !== false;
-      pending.push({ dart, ev, round: detector.round, sure, open: later, first: { label: dart.label, conf: ev.conf, reasons: ev.reasons || [] }, alts: sure ? [] : detector.alternatives(ev) });
+      // die Pfeile, die ihn verdecken, gezogen sind (feststehende Pfeile danach warten nur wegen der Reihenfolge)
+      const counted = sure || auto, later = !counted && settings.get('revealLater') !== false;
+      pending.push({ dart, ev, round: detector.round, sure: counted, open: later, first: { label: dart.label, conf: ev.conf, reasons: ev.reasons || [] }, alts: counted ? [] : camInfo.get(ev.id).alts });
       if (later) detector.setOpen(ev.id, true);
-      else if (!sure) sfx('miss');
-      if (!sure) rounds.problem(dart.camId);
+      else if (!counted) sfx('miss');
       // drei Pfeile geworfen (gezählt + offen): Die Aufnahme ist vorbei, es geht ans Ziehen
       if (!isBot(p) && (st.openVisit ? st.openVisit.dartCount : 0) + pending.length >= 3) detector.awaitTakeout();
       draw();
@@ -665,7 +693,11 @@ export async function render(root, params) {
       const old = visits[vi].darts[di], info = camInfo.get(ev.id) || { conf: old.conf, reasons: [] };
       // vom Spieler bestätigt oder gewählt: nie automatisch überschreiben
       if (old.confirmed || old.corrected) return;
-      if (!shouldCorrect({ label: old.label, conf: info.conf, reasons: info.reasons }, ev, settings.get('confThreshold') ?? DECISION.confThreshold)) return;
+      if (!shouldCorrect({ label: old.label, conf: info.conf, reasons: info.reasons }, ev, settings.get('confThreshold') ?? DECISION.confThreshold)) {
+        // unsicher gezählt, die freie Sicht zeigt klar dasselbe Feld: Markierung „?“ entfällt
+        if (old.unsure && ev.conf >= DECISION.correctMin && makeDart(ev.hit.seg, ev.hit.mult).label === old.label) { delete old.unsure; save(); draw(); }
+        return;
+      }
       const d = makeDart(ev.hit.seg, ev.hit.mult);
       try { replaceDart(match, li, vi, di, { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true }); } catch { return; }
       camInfo.set(ev.id, { conf: ev.conf, reasons: [] });
@@ -689,7 +721,8 @@ export async function render(root, params) {
     for (const [i, d] of (v?.darts || []).entries()) {
       if (i < skip || !Number.isFinite(d.x)) continue;
       const q = applyH(cal.H, d.x, d.y);
-      drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
+      if (d.unsure) drawMarker(ctx, rect, q.x, q.y, `${d.label}? – ${d.score}`, '#f5b83d');
+      else drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
     }
     for (const pd of pending) if (pd.round === undefined || pd.round === detector.round) drawMarker(ctx, rect, pd.ev.tip.x, pd.ev.tip.y, `${pd.dart.label}?`, '#f5b83d');
     camStatus.textContent = `Erkennung: ${detStatus || '…'}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
@@ -760,8 +793,8 @@ export async function render(root, params) {
       if (q) {
         visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : 'Wartet auf die Pfeile davor' }, `${q.dart.label}${q.sure ? '' : '?'}`, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
       } else if (d) {
-        visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''}`, title: 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
-          d.source === 'camera' ? icon('camera', 'cam') : null, d.label, h('small', {}, d.points)));
+        visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''} ${d.unsure ? 'unsure' : ''}`, title: d.unsure ? 'Unsicher gezählt – antippen zum Bestätigen oder Korrigieren' : 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
+          d.source === 'camera' ? icon('camera', 'cam') : null, `${d.label}${d.unsure ? '?' : ''}`, h('small', {}, d.unsure ? `${d.points} · prüfen` : d.points)));
       } else if (t) {
         visitEl.append(h('div', { class: 'dslot empty target', title: 'Vorgeschlagenes Feld' }, t.label, h('small', {}, t.note || `Dart ${k + 1} · Ziel`)));
       } else {

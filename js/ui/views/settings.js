@@ -45,7 +45,7 @@ export async function render(root) {
   // Spitzenmodell: Name, Größe und ob es im Gerät geladen ist
   const modelInfo = h('div', { class: 'small muted', style: { padding: '0 0 8px' } });
   const showModel = () => {
-    if (settings.get('tipModel') === false) { modelInfo.textContent = `Modell ${tipModelState.name}: aus`; return; }
+    if (settings.get('tipModel') !== true) { modelInfo.textContent = `Modell ${tipModelState.name}: aus`; return; }
     modelInfo.textContent = `Modell ${tipModelState.name}: wird geladen …`;
     loadTipModel().then(() => {
       modelInfo.textContent = tipModelState.status === 'geladen'
@@ -59,12 +59,15 @@ export async function render(root) {
   conf.oninput = () => { confLbl.textContent = `${conf.value} %`; };
   conf.onchange = () => settings.set('confThreshold', Number(conf.value) / 100);
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Spiel und Erkennung'),
+    h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Unsichere Pfeile'),
+      h('div', { class: 'd' }, '„Automatisch zählen“: Jeder erkannte Pfeil zählt sofort mit dem wahrscheinlichsten Feld, ohne Rückfrage. Unsichere stehen mit „?“ in der Aufnahme und lassen sich durch Antippen bestätigen oder korrigieren; zieht man zuerst andere Pfeile, werden sie still nachgewertet. Gefragt wird nur, wenn ein unsicherer Pfeil das Leg beenden oder überwerfen würde. „Nachfragen“: wie bis v42, ein unsicherer Pfeil zählt erst nach Bestätigung.')),
+      segControl([{ value: 'auto', label: 'Automatisch zählen' }, { value: 'ask', label: 'Nachfragen' }], settings.get('uncertain') || 'auto', (v) => settings.set('uncertain', v))),
     toggle('cameraHigh', 'Hohe Kameraauflösung', 'Die Spitze der Pfeile wird im vollen Kamerabild nachgemessen. Ausschalten, wenn das Handy zu warm wird oder ruckelt (gilt ab dem nächsten Start der Kamera).'),
-    toggle('tipModel', 'Spitzenmodell (Versuch)', 'Ein eigenes, kleines KI-Modell prüft im vollen Kamerabild, wo die Spitze wirklich steckt (z. B. hinter einem Schatten oder als schwarze Spitze auf schwarzem Feld). Sind sich Modell und Erkennung uneins, wird nachgefragt; beide Felder stehen dann als Knöpfe zur Wahl. Braucht die hohe Kameraauflösung; läuft nur im Gerät; gilt ab dem nächsten Spiel.', () => showModel()),
+    toggle('tipModel', 'Spitzenmodell (Versuch, Standard aus)', 'Ein eigenes, kleines KI-Modell prüft im vollen Kamerabild, wo die Spitze wirklich steckt (z. B. hinter einem Schatten oder als schwarze Spitze auf schwarzem Feld). Bisher nur mit simulierten Bildern trainiert und an echten Aufnahmen ohne messbaren Nutzen; deshalb aus, bis es mit echten Bildern nachtrainiert ist. Braucht die hohe Kameraauflösung; läuft nur im Gerät; gilt ab dem nächsten Spiel.', () => showModel()),
     modelInfo,
-    toggle('revealLater', 'Unsichere Pfeile beim Ziehen nachwerten', 'Statt nachzufragen bleibt ein unsicherer (z. B. verdeckter) Pfeil offen. Zieh nach der Aufnahme zuerst die Pfeile, die ihn verdecken – dann wird er neu ausgewertet. Gefragt wird nur, wenn das nicht klappt.'),
+    toggle('revealLater', 'Unsichere Pfeile beim Ziehen nachwerten', 'Gilt für Pfeile, bei denen gefragt wird („Nachfragen“ oder Checkout/Bust): Statt sofort zu fragen, bleibt der Pfeil offen. Zieh nach der Aufnahme zuerst die Pfeile, die ihn verdecken – dann wird er neu ausgewertet. Gefragt wird nur, wenn das nicht klappt.'),
     toggle('keepAwake', 'Display eingeschaltet lassen', 'Während eines Matches geht der Bildschirm nicht aus (wenn vom Browser unterstützt)'),
-    h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Sicherheitsschwelle der Erkennung ', confLbl), h('div', { class: 'd' }, 'Darunter muss ein erkannter Pfeil bestätigt werden, bevor er zählt.')), h('div', { style: { width: '40%' } }, conf)),
+    h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Sicherheitsschwelle der Erkennung ', confLbl), h('div', { class: 'd' }, 'Darunter gilt ein erkannter Pfeil als unsicher: Er steht mit „?“ in der Aufnahme (bzw. muss bei „Nachfragen“ bestätigt werden).')), h('div', { style: { width: '40%' } }, conf)),
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Kamerakalibrierung'), h('div', { class: 'd' }, calibration.current ? `Gespeichert am ${fmt.dateTime(calibration.current.createdAt)}` : 'Nicht kalibriert')),
       h('div', { class: 'row' }, h('a', { class: 'btn sm', href: '#/camera' }, 'Öffnen'),
         calibration.current ? h('button', { class: 'btn sm danger', onclick: async () => { await calibration.clear(); toast('Kalibrierung gelöscht'); location.reload(); } }, 'Löschen') : null))));
@@ -91,7 +94,7 @@ export async function render(root) {
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Datenschutz und Daten'),
     h('p', { class: 'small muted' }, 'Autodarts180 speichert alles lokal in diesem Browser (IndexedDB). Es gibt kein Benutzerkonto und keine Übertragung an Server. Kamerabilder werden im Arbeitsspeicher ausgewertet; gespeichert werden sie nur, wenn „Aufnahmen sammeln“ an ist – dann nur in diesem Gerät, bis du sie exportierst.'),
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Aufnahmen sammeln'),
-      h('div', { class: 'd' }, `Speichert lokal die Bilder einer Aufnahme (vor dem ersten Pfeil, nach jedem Pfeil, beim Ziehen) mit Erkennung und dem Feld, das am Ende zählt – für den Abspieltest und späteres Training. „Problemfälle“: nur Aufnahmen mit Rückfrage oder Korrektur. Höchstens ${MAX_ROUNDS} Aufnahmen, die ältesten werden gelöscht. Die Bilder verlassen das Gerät nur über „Aufnahmen exportieren“.`)),
+      h('div', { class: 'd' }, `Speichert lokal die Bilder einer Aufnahme (vor dem ersten Pfeil, nach jedem Pfeil, beim Ziehen) mit Erkennung und dem Feld, das am Ende zählt – für den Abspieltest und späteres Training. „Problemfälle“: nur Aufnahmen mit unsicherem Pfeil, Rückfrage oder Korrektur. Höchstens ${MAX_ROUNDS} Aufnahmen, die ältesten werden gelöscht. Die Bilder verlassen das Gerät nur über „Aufnahmen exportieren“.`)),
       segControl([{ value: 'off', label: 'Aus' }, { value: 'problem', label: 'Problemfälle' }, { value: 'all', label: 'Alle' }], settings.get('collectRounds') || 'problem', (v) => settings.set('collectRounds', v))),
     h('div', { class: 'row', style: { marginTop: '10px' } },
       h('button', { class: 'btn', onclick: async () => download(`autodarts180-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await db.exportAll())) }, icon('download'), 'Datensicherung exportieren'),

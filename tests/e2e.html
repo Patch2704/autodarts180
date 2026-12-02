@@ -54,6 +54,10 @@
   // modell=0: Spitzenmodell für diesen Test aus (Vergleich); danach wieder wie vorher
   const oldModel = st.settings.get('tipModel');
   if (q.get('modell') === '0') await st.settings.set('tipModel', false);
+  if (q.get('modell') === '1') await st.settings.set('tipModel', true);
+  // unsicher=auto|ask: Verhalten bei unsicheren Pfeilen für diesen Test (seit v43, Standard auto); danach wieder wie vorher
+  const oldUnsure = st.settings.get('uncertain');
+  if (q.get('unsicher')) await st.settings.set('uncertain', q.get('unsicher'));
   // Kalibrierung wie von der App: automatisch aus dem Bild (nicht aus der Wahrheit)
   g.putImageData(frames[0], 0, 0);
   const half = document.createElement('canvas'); half.width = 720; half.height = Math.round(720 * H / W); half.getContext('2d').drawImage(cv, 0, 0, half.width, half.height);
@@ -62,7 +66,8 @@
   if (!auto?.H) { log('Auto-Kalibrierung fehlgeschlagen'); window.__e2e.done = true; throw new Error('kal'); }
   const bc = cal.boardCrop(auto.H), cimg = D.grabCrop(frames[0], bc, 640);
   await st.calibration.save({ H: auto.H, points: auto.points, quality: auto.quality ?? 1, cropQuality: cal.calibrationQuality(cimg, cal.cropH(auto.H, bc)).score, brightness: cal.frameMetrics(cimg).brightness, aspect: W / H, createdAt: Date.now(), version: 3 });
-  const m = x01.createMatch({ settings: { startScore: 1001, legsToWin: 1 }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
+  // start=…: Startpunkte (klein, z. B. 60: Checkout und Bust kommen vor; dort wird auch im Modus „auto“ gefragt)
+  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? 1001), legsToWin: Number(q.get('legs') ?? 1) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
   m.inputMode = 'camera';
   await repo.matches.save(m);
   w.location.hash = `#/game/${m.id}`;
@@ -114,6 +119,8 @@
   const mm = await repo.matches.get(m.id);
   const got = mm.legs.flatMap((l) => l.visits.flatMap((x) => x.darts.map((d) => d.label)));
   log(`Wahrheit: ${truth.join(' ')}`); log(`Erkannt:  ${got.join(' ')}`); log(`Rückfragen bei Pfeil: ${asked.join(', ') || 'keine'}`);
+  const allDarts = mm.legs.flatMap((l) => l.visits.flatMap((x) => x.darts));
+  log(`Unsicher gezählt (ohne Rückfrage, mit „?“): ${allDarts.filter((d) => d.unsure).length} · Modus ${st.settings.get('uncertain')} · Aufnahmen ${mm.legs.flatMap((l) => l.visits).map((x) => `${x.darts.map((d) => d.label + (d.unsure ? '?' : '')).join(' ')}${x.closed ? '' : ''}`).join(' | ')}`);
   log(`Wahre Lagen: ${truthPos.join(" · ")}`);
   log(`Treffer: ${hitLog.join(" · ")}`);
   log(`Aufnahmen: ${mm.legs.flatMap((l) => l.visits).map((x) => x.darts.length).join(', ')} | Ereignisse: ${evLog.join(',')}`);
@@ -127,7 +134,8 @@
   log('Hinweise: ' + [...doc.querySelectorAll('.notice')].map((n) => n.textContent).join(' | '));
   w.location.hash = '#/dashboard'; await sleep(300);
   if (q.get('thr')) st.settings.set('confThreshold', oldThr);
-  if (q.get('modell') === '0') await st.settings.set('tipModel', oldModel);
+  if (q.get('modell')) await st.settings.set('tipModel', oldModel);
+  if (q.get('unsicher')) await st.settings.set('uncertain', oldUnsure);
   await repo.matches.remove(m.id); if (oldCal) await st.calibration.save(oldCal); else await st.calibration.clear();
   window.__e2e.done = true; log('FERTIG');
 </script></body></html>

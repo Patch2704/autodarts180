@@ -1,6 +1,6 @@
 import { makeDart, parseLabel, scoreAt, targetPoint, SEGMENTS } from '../js/core/board.js';
 import { findCheckouts, checkoutInfo, isOneDartFinish } from '../js/core/checkout.js';
-import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit } from '../js/core/x01.js';
+import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit, confirmDart } from '../js/core/x01.js';
 import { matchStats } from '../js/core/stats.js';
 import { simulateAverage, calibrateSigma, PERSONALITIES, Bot } from '../js/core/bot.js';
 import { solveHomography, applyH, invertH } from '../js/vision/homography.js';
@@ -195,6 +195,20 @@ test('X01: Korrektur mit Protokoll und Bust-Neubewertung', () => {
   replaceDart(m2, 0, 0, 0, D('T20'));
   ok(replay(m2).current.visits[0].bust, 'Bust nach Korrektur');
   eq(m2.legs[0].visits[0].darts.length, 1, 'Darts nach Bust entfernt');
+});
+test('X01: unsicher gezählter Dart: Markierung bleibt gespeichert, Bestätigen und Korrigieren nehmen sie weg (seit v43)', () => {
+  const m = createMatch({ players: P2 });
+  addDart(m, { ...D('S20'), source: 'camera', conf: 0.42, unsure: true, camId: 'k:1' });
+  addDart(m, { ...D('T5'), source: 'camera', conf: 0.38, unsure: true, camId: 'k:2' });
+  const v = m.legs[0].visits[0];
+  ok(v.darts[0].unsure && v.darts[1].unsure, 'Markierung nicht gespeichert');
+  ok(replay(m).current.visits[0].darts[0].unsure, 'Markierung fehlt in der Auswertung (Anzeige)');
+  eq(replay(m).current.rem, [501 - 35, 501], 'unsicher gezählt zählt normal');
+  confirmDart(m, 0, 0, 0);
+  ok(v.darts[0].confirmed && !v.darts[0].unsure, 'Bestätigen');
+  replaceDart(m, 0, 0, 1, { ...D('T1'), camId: 'k:2' });
+  ok(!v.darts[1].unsure && v.darts[1].corrected && v.darts[1].original.label === 'T5', 'Korrigieren');
+  eq(replay(m).current.rem, [501 - 23, 501]);
 });
 test('X01: Dart löschen', () => {
   const m = createMatch({ players: P2 });

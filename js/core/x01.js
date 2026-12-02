@@ -122,6 +122,7 @@ function cleanDart(d) {
   if (d.confirmed) out.confirmed = true;
   if (d.camId) out.camId = String(d.camId);
   if (d.revealed) out.revealed = true;
+  if (d.unsure) out.unsure = true; // Kamera-Pfeil ohne Rückfrage gezählt, obwohl unsicher (seit v43; Anzeige „?“)
   return out;
 }
 
@@ -258,6 +259,16 @@ export function replaceDart(match, li, vi, di, newDart) {
   v.darts[di] = cleanDart({ ...newDart, source: old.source, original, corrected: true, t: old.t });
   match.corrections.push({ at: Date.now(), action: 'replace', leg: li, visit: vi, dart: di, from: old.label, to: newDart.label });
   return normalize(match);
+}
+
+/** Unsicher gezählten Dart als richtig bestätigen (Feld bleibt, die Markierung „?“ entfällt) */
+export function confirmDart(match, li, vi, di) {
+  assertEditable(match, li);
+  const d = match.legs[li].visits[vi]?.darts[di];
+  if (!d) throw new Error('Dart nicht gefunden');
+  d.confirmed = true;
+  delete d.unsure;
+  match.updatedAt = Date.now();
 }
 
 /** Einzelnen Dart löschen */

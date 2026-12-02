@@ -14,9 +14,11 @@ const DEFAULTS = {
   keepAwake: true,
   cameraHigh: true,
   confThreshold: DECISION.confThreshold,
+  uncertain: 'auto', // unsichere Pfeile: 'auto' (sofort zählen, markiert; gefragt nur bei Checkout/Bust; seit v43) | 'ask'
   revealLater: true,
-  collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (mit Rückfrage oder Korrektur) | 'all'
-  tipModel: true, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39)
+  collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (unsicher oder korrigiert) | 'all'
+  tipModel: false, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39; seit v43 Standard aus)
+  settingsVersion: 43,
   mainPlayer: null,
   botDelay: 750,
   defaultBot: { avg: 60, personality: 'constant' },
@@ -30,6 +32,13 @@ export const settings = {
   async load() {
     const stored = await db.getKV('settings', {});
     this.values = { ...DEFAULTS, ...stored };
+    // v43: Spitzenmodell standardmäßig aus (an echten Aufnahmen bisher kein messbarer Nutzen). Gespeichert werden immer
+    // alle Werte, ein gespeichertes „an“ stammt bis dahin also meist nur vom alten Standard: einmal umstellen
+    if ((stored.settingsVersion ?? 0) < 43) {
+      this.values.tipModel = false;
+      this.values.settingsVersion = 43;
+      if (Object.keys(stored).length) await db.setKV('settings', this.values);
+    }
   },
   get(key) {
     return this.values[key];

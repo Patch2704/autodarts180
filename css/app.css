@@ -220,6 +220,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .dslot.target small { color: var(--accent); }
 .dslot.pending { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
 .dslot.bust { color: var(--red); }
+.dslot.unsure { border-color: var(--warn); color: var(--warn); }
+.dslot.unsure small { color: var(--warn); }
 .dslot .cam { position: absolute; top: 4px; right: 6px; width: 12px; height: 12px; color: var(--muted); }
 .vsum { min-width: 84px; background: var(--surface-2); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 900; font-size: 26px; font-variant-numeric: tabular-nums; }
 .vsum small { font-size: 11px; color: var(--muted); font-weight: 600; }
