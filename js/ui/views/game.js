@@ -2,7 +2,7 @@
 import { h, icon, clear, toast, modal, confirmDialog, avatar, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
-import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, confirmDart } from '../../core/x01.js';
+import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
 import { makeDart, parseLabel } from '../../core/board.js';
@@ -94,10 +94,11 @@ export async function render(root, params) {
   const padWrap = h('div', {}, pad);
   const actionsEl = h('div', { class: 'actions' });
   const logEl = h('div', { class: 'card' });
-  const left = h('div', { class: 'stack' }, visitEl, checkoutEl, pendingEl, warnEl);
-  const right = h('div', { class: 'stack' }, camStage, padWrap, actionsEl);
+  const left = h('div', { class: 'stack game-left' }, visitEl, checkoutEl, pendingEl, warnEl);
+  const right = h('div', { class: 'stack game-right' }, camStage, padWrap, actionsEl);
   const game = h('div', { class: 'game has-side' }, top, playersEl, left, right);
-  root.append(game, h('div', { style: { marginTop: '12px' } }, logEl));
+  // Verlauf der Aufnahmen: auf großen Bildschirmen unter dem Spiel, auf dem Handy unter „Mehr“ (alles auf einer Seite)
+  root.append(game, h('div', { class: 'game-log', style: { marginTop: '12px' } }, logEl));
 
   // ---------- Hilfen ----------
   const save = () => M.save(match).catch((e) => toast(`Speichern fehlgeschlagen: ${e.message}`, 'err'));
@@ -303,22 +304,20 @@ export async function render(root, params) {
         toast(`Neu erkannt: ${raw.label} → ${nd.label}`, 'ok');
       },
     }, icon('refresh'), 'Neu erkennen (Pfeil steckt noch)') : null;
-    // unsicher gezählt (seit v43): die wahrscheinlichsten Felder als Knöpfe, der gezählte zuerst („passt“)
+    // war der Pfeil unsicher: die wahrscheinlichsten anderen Felder als Knöpfe (ein Tipp statt Tastenfeld)
     const alts = raw.unsure && camNum != null ? camInfo.get(camNum)?.alts : null;
     const pickField = (label) => {
       close();
       noteTruth(raw, label);
-      if (label === raw.label) { confirmDart(match, li, vi, di); save(); draw(); toast(`Bestätigt: ${label}`, 'ok'); return; }
       replaceDart(match, li, vi, di, { ...parseLabel(label), camId: raw.camId });
       save(); draw(); scheduleBot();
       toast(`Korrigiert: ${raw.label} → ${label}`, 'ok');
     };
-    const quick = raw.unsure ? h('div', {},
-      h('p', { class: 'small muted' }, `Unsicher gezählt (Sicherheit ${Math.round((raw.conf ?? 0) * 100)} %). Richtiges Feld antippen:`),
-      h('div', { class: 'row', style: { flexWrap: 'wrap' } },
-        ...choiceLabels(raw.label, alts || []).map((l, i) => h('button', { class: `btn ${i === 0 ? 'primary' : ''}`, onclick: () => pickField(l) }, i === 0 ? `${l} passt` : l)))) : null;
+    const others = alts ? choiceLabels(raw.label, alts).filter((l) => l !== raw.label) : [];
+    const quick = others.length ? h('div', { class: 'row', style: { flexWrap: 'wrap' } },
+      h('span', { class: 'small muted' }, 'Oft gemeint:'), ...others.map((l) => h('button', { class: 'btn', onclick: () => pickField(l) }, l))) : null;
     const close = modal({
-      title: raw.unsure ? `Unsicherer Dart: ${raw.label}` : `Dart korrigieren: ${raw.label}`,
+      title: `Dart ${di + 1} korrigieren: ${raw.label}`,
       body: h('div', { class: 'stack' }, quick, info, recap,
         inputPad((d) => {
           close();
@@ -721,8 +720,7 @@ export async function render(root, params) {
     for (const [i, d] of (v?.darts || []).entries()) {
       if (i < skip || !Number.isFinite(d.x)) continue;
       const q = applyH(cal.H, d.x, d.y);
-      if (d.unsure) drawMarker(ctx, rect, q.x, q.y, `${d.label}? – ${d.score}`, '#f5b83d');
-      else drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
+      drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
     }
     for (const pd of pending) if (pd.round === undefined || pd.round === detector.round) drawMarker(ctx, rect, pd.ev.tip.x, pd.ev.tip.y, `${pd.dart.label}?`, '#f5b83d');
     camStatus.textContent = `Erkennung: ${detStatus || '…'}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
@@ -788,17 +786,21 @@ export async function render(root, params) {
     const thrown = sv?.darts.length || 0;
     // noch nicht verbuchte Kamera-Pfeile dieser Aufnahme (offen oder in der Reihe wartend)
     const pend = !hv && p != null && !isBot(p) && !pending.some((q) => q.replaces) ? pending : [];
+    // freie Felder antippen: Dart von Hand nachtragen (im Kameramodus gibt es kein Tastenfeld darunter)
+    const canAdd = inputMode === 'camera' && !hv && match.status === 'running' && p != null && !isBot(p) && !paused;
     for (let k = 0; k < 3; k++) {
       const d = sv?.darts[k], q = !d && pend[k - thrown], t = plan[k - thrown - pend.length];
+      const add = canAdd && !q ? () => addManual(thrown + pend.length + 1) : null;
       if (q) {
-        visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : 'Wartet auf die Pfeile davor' }, `${q.dart.label}${q.sure ? '' : '?'}`, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
+        visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : q.sure ? 'Wartet auf die Pfeile davor' : 'Antippen, um das Feld zu wählen', onclick: q.sure ? null : () => resolvePending('correct', q) }, q.dart.label, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
       } else if (d) {
-        visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''} ${d.unsure ? 'unsure' : ''}`, title: d.unsure ? 'Unsicher gezählt – antippen zum Bestätigen oder Korrigieren' : 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
-          d.source === 'camera' ? icon('camera', 'cam') : null, `${d.label}${d.unsure ? '?' : ''}`, h('small', {}, d.unsure ? `${d.points} · prüfen` : d.points)));
+        // unsicher gezählte Pfeile sehen aus wie alle anderen (Wunsch des Nutzers 02.12.2026); Antippen korrigiert
+        visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''}`, title: 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
+          d.source === 'camera' ? icon('camera', 'cam') : null, d.label, h('small', {}, d.points)));
       } else if (t) {
-        visitEl.append(h('div', { class: 'dslot empty target', title: 'Vorgeschlagenes Feld' }, t.label, h('small', {}, t.note || `Dart ${k + 1} · Ziel`)));
+        visitEl.append(h('div', { class: 'dslot empty target', title: add ? 'Vorgeschlagenes Feld – antippen, um einen Dart von Hand einzutragen' : 'Vorgeschlagenes Feld', onclick: add }, t.label, h('small', {}, t.note || `Dart ${k + 1} · Ziel`)));
       } else {
-        visitEl.append(h('div', { class: 'dslot empty' }, '–', h('small', {}, `Dart ${k + 1}`)));
+        visitEl.append(h('div', { class: `dslot empty ${add ? 'addable' : ''}`, title: add ? 'Antippen, um einen Dart von Hand einzutragen' : null, onclick: add }, '–', h('small', {}, `Dart ${k + 1}`)));
       }
     }
     visitEl.append(h('div', { class: 'vsum' }, sv ? (sv.bust ? 'Bust' : sv.scored) : 0, h('small', {}, hv ? `Aufnahme ${match.players[hv.p].name}` : 'Aufnahme')));
@@ -812,33 +814,54 @@ export async function render(root, params) {
     drawPending();
     drawWarnings();
 
-    // Eingabe
+    // Eingabe: im Kameramodus kein Tastenfeld (eingetragen und korrigiert wird über Dart 1–3)
     const botTurn = p != null && isBot(p);
+    game.classList.toggle('cam-mode', inputMode === 'camera');
     camStage.classList.toggle('hidden', inputMode !== 'camera');
+    padWrap.classList.toggle('hidden', inputMode === 'camera');
     pad.style.pointerEvents = botTurn || paused ? 'none' : '';
     pad.style.opacity = botTurn || paused ? '0.4' : '';
 
+    // Knöpfe: die drei wichtigsten in einer Reihe, der Rest unter „Mehr“
     clear(actionsEl);
     const waitingTakeout = inputMode === 'camera' && detector.awaitingTakeout;
-    actionsEl.append(...[
+    actionsEl.append(
       h('button', { class: 'btn', onclick: undo, disabled: paused }, icon('undo'), 'Rückgängig'),
-      h('button', { class: 'btn', disabled: !ov || !ov.dartCount || botTurn || paused, onclick: () => { endVisit(match); if (inputMode === 'camera') { detector.awaitTakeout(); holdVisit(0); } save(); draw(); scheduleBot(); } }, icon('check'), 'Aufnahme beenden'),
-      h('button', { class: 'btn', disabled: !ov || botTurn || paused, onclick: () => { clearOpenVisit(match); clearPending(); detector.cancelWait(); save(); draw(); } }, icon('refresh'), 'Aufnahme wiederholen'),
-      h('button', { class: 'btn', disabled: botTurn || paused, onclick: async () => { if (!(await confirmDialog('Die komplette letzte Aufnahme entfernen?'))) return; clearTimeout(botTimer); undoVisit(match); clearPending(); detector.cancelWait(); save(); draw(); scheduleBot(); } }, icon('undo'), 'Aufnahme löschen'),
-      calibration.current ? h('button', { class: 'btn', onclick: () => { held = null; inputMode = inputMode === 'camera' ? 'manual' : 'camera'; match.inputMode = inputMode; save(); if (inputMode === 'camera') startCamera(); else stopCamera(); draw(); } }, icon(inputMode === 'camera' ? 'hand' : 'camera'), inputMode === 'camera' ? 'Nur Tastenfeld' : 'Kamera an') : null,
-      inputMode === 'camera' ? h('button', { class: `btn ${waitingTakeout ? 'primary' : ''}`, onclick: resetReference }, icon('hand'), waitingTakeout ? 'Pfeile entfernt' : 'Referenz neu') : null,
-      inputMode === 'camera' ? h('button', { class: 'btn', disabled: !lastImg || botTurn, onclick: redetect }, icon('refresh'), 'Erneut erkennen') : null,
-      inputMode === 'camera' ? h('button', { class: 'btn', onclick: exportDetections, title: 'Bilder der letzten erkannten Pfeile (vorher/nachher mit erkannter Spitze) speichern, z. B. zur Fehleranalyse' }, icon('download'), 'Erkennung speichern') : null,
-    ].filter(Boolean));
-    if (waitingTakeout && botTurn && match.status === 'running') {
-      actionsEl.append(h('div', { class: 'notice', style: { gridColumn: '1 / -1' } }, 'Der Bot wirft, sobald deine Pfeile aus der Scheibe gezogen sind.'));
-    } else if (waitingTakeout && !botTurn && match.status === 'running') {
-      actionsEl.append(h('div', { class: 'notice', style: { gridColumn: '1 / -1' } }, 'Bitte Pfeile aus der Scheibe ziehen – die Kamera erkennt das automatisch.'));
-    }
-    if (paused) actionsEl.append(h('div', { class: 'notice warn', style: { gridColumn: '1 / -1' } }, 'Match pausiert.'));
+      waitingTakeout && !botTurn
+        ? h('button', { class: 'btn primary', onclick: resetReference, title: 'Die Kamera erkennt das Herausziehen meist selbst' }, icon('hand'), 'Pfeile entfernt')
+        : h('button', { class: 'btn', disabled: !ov || !ov.dartCount || botTurn || paused, onclick: () => { endVisit(match); if (inputMode === 'camera') { detector.awaitTakeout(); holdVisit(0); } save(); draw(); scheduleBot(); } }, icon('check'), 'Aufnahme beenden'),
+      h('button', { class: 'btn', onclick: () => showMore(st) }, icon('more'), 'Mehr'));
+    const note = paused ? ['warn', 'Match pausiert.']
+      : waitingTakeout && botTurn && match.status === 'running' ? ['', 'Der Bot wirft, sobald deine Pfeile aus der Scheibe gezogen sind.']
+        : waitingTakeout && match.status === 'running' ? ['', 'Bitte Pfeile aus der Scheibe ziehen – die Kamera erkennt das automatisch.'] : null;
+    if (note) actionsEl.append(h('div', { class: `notice slim ${note[0]}` }, note[1]));
 
     drawLog(st);
     drawOverlay();
+  }
+
+  /** Dart von Hand nachtragen (Tipp auf ein freies Feld der Aufnahme) */
+  function addManual(n) {
+    const close = modal({
+      title: `Dart ${n} eintragen`,
+      body: inputPad((d) => { close(); commit({ ...d, source: 'manual' }); }),
+    });
+  }
+
+  /** Weitere Aktionen und der Verlauf (auf dem Handy statt einer langen Seite) */
+  function showMore(st) {
+    const p = st.currentPlayer, botTurn = p != null && isBot(p), ov = st.openVisit;
+    const act = (label, ic, fn, { disabled = false, kind = '' } = {}) => h('button', { class: `btn ${kind}`, disabled, onclick: () => { close(); fn(); } }, icon(ic), label);
+    const list = h('div', { class: 'more-actions' },
+      act('Aufnahme wiederholen', 'refresh', () => { clearOpenVisit(match); clearPending(); detector.cancelWait(); save(); draw(); }, { disabled: !ov || botTurn || paused }),
+      act('Aufnahme löschen', 'undo', async () => { if (!(await confirmDialog('Die komplette letzte Aufnahme entfernen?'))) return; clearTimeout(botTimer); undoVisit(match); clearPending(); detector.cancelWait(); save(); draw(); scheduleBot(); }, { disabled: botTurn || paused }),
+      inputMode === 'camera' ? act(detector.awaitingTakeout ? 'Pfeile entfernt' : 'Referenzbild neu', 'hand', resetReference) : null,
+      inputMode === 'camera' ? act('Letzten Pfeil neu erkennen', 'refresh', redetect, { disabled: !lastImg || botTurn }) : null,
+      inputMode === 'camera' ? act('Erkennung speichern', 'download', exportDetections) : null,
+      calibration.current ? act(inputMode === 'camera' ? 'Nur Tastenfeld (Kamera aus)' : 'Kamera an', inputMode === 'camera' ? 'hand' : 'camera', () => { held = null; inputMode = inputMode === 'camera' ? 'manual' : 'camera'; match.inputMode = inputMode; save(); if (inputMode === 'camera') startCamera(); else stopCamera(); draw(); }) : null);
+    const log = h('div', {});
+    drawLog(st, log, () => close());
+    const close = modal({ title: 'Mehr', body: h('div', { class: 'stack' }, list, log) });
   }
 
   // Diagnosebilder der letzten (bis zu 3) erkannten Pfeile und des aktuellen Zustands, je ein Bild (2048 px breit):
@@ -1039,18 +1062,18 @@ export async function render(root, params) {
         h('a', { class: 'btn sm', href: '#/camera' }, icon('camera'), 'Neu kalibrieren'))));
   }
 
-  function drawLog(st) {
-    clear(logEl);
+  function drawLog(st, el = logEl, before = null) {
+    clear(el);
     const cur = st.current;
-    logEl.append(h('h3', {}, `Aufnahmen ${match.settings.setsToWin > 1 ? `Set ${cur.set} · ` : ''}Leg ${cur.leg}`));
-    if (!cur.visits.length) { logEl.append(h('div', { class: 'small muted' }, 'Noch keine Würfe in diesem Leg.')); return; }
+    el.append(h('h3', {}, `Aufnahmen ${match.settings.setsToWin > 1 ? `Set ${cur.set} · ` : ''}Leg ${cur.leg}`));
+    if (!cur.visits.length) { el.append(h('div', { class: 'small muted' }, 'Noch keine Würfe in diesem Leg.')); return; }
     const li = match.legs.length - 1;
     const rows = cur.visits.map((v, vi) => h('tr', {},
       h('td', {}, match.players[v.p].name),
-      h('td', {}, v.darts.map((d, di) => h('button', { class: 'btn sm ghost', style: { minHeight: '28px', padding: '0 6px' }, title: d.original ? `korrigiert (vorher ${d.original.label})` : 'Korrigieren', onclick: () => editDart(li, vi, di) }, d.label, d.corrected ? '*' : ''))),
+      h('td', {}, v.darts.map((d, di) => h('button', { class: 'btn sm ghost', style: { minHeight: '28px', padding: '0 6px' }, title: d.original ? `korrigiert (vorher ${d.original.label})` : 'Korrigieren', onclick: () => { before?.(); editDart(li, vi, di); } }, d.label, d.corrected ? '*' : ''))),
       h('td', { class: 'r num' }, v.bust ? h('span', { class: 'badge red' }, 'Bust') : v.scored),
       h('td', { class: 'r num muted' }, v.remAfter))).reverse();
-    logEl.append(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+    el.append(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Spieler'), h('th', {}, 'Darts'), h('th', { class: 'r' }, 'Punkte'), h('th', { class: 'r' }, 'Rest'))),
       h('tbody', {}, rows))),
     h('div', { class: 'small muted', style: { marginTop: '6px' } }, '* = manuell korrigiert. Darts antippen zum Korrigieren.'));

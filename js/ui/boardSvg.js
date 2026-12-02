@@ -81,8 +81,10 @@ function heatColor(v) {
 
 /** Einfaches Liniendiagramm (z. B. Average-Verlauf) */
 export function lineChart(values, { height = 180, color = 'var(--accent)', label = (v) => v.toFixed(1) } = {}) {
-  const w = 600, hgt = height, pad = 28;
-  const svg = svgEl('svg', { viewBox: `0 0 ${w} ${hgt}`, class: 'chart', preserveAspectRatio: 'none' });
+  // in der Breite, in der es angezeigt wird (Seite minus Ränder der Karte), statt fest 600 breit und gestaucht:
+  // auf dem Handy waren Beschriftung und Punkte sonst auf die halbe Breite zusammengedrückt
+  const w = Math.round(Math.min(600, Math.max(260, (globalThis.innerWidth || 600) - 66))), hgt = height, pad = 28;
+  const svg = svgEl('svg', { viewBox: `0 0 ${w} ${hgt}`, class: 'chart' });
   if (!values.length) return svg;
   const min = Math.min(...values), max = Math.max(...values);
   const lo = Math.floor(min - 3), hi = Math.ceil(max + 3);

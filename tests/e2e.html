@@ -2,6 +2,10 @@
 <html lang="de"><head><meta charset="utf-8"><title>E2E Spiel mit simulierter Kamera</title>
 <style>body{font:13px system-ui;background:#15171a;color:#e8eaed;margin:8px} iframe{width:390px;height:700px;border:1px solid #333} canvas{height:300px} pre{white-space:pre-wrap}</style></head>
 <body><h1>Spiel mit simulierter Kamera</h1><pre id="out">startet …</pre><iframe id="app" src="../index.html#/dashboard"></iframe>
+<script>
+  // handy=390x844: Größe des App-Fensters wie ein Handy (Breite × Höhe in CSS-Pixeln)
+  { const m = /^(\d+)x(\d+)$/.exec(new URLSearchParams(location.search).get('handy') || ''); if (m) { const f = document.getElementById('app'); f.style.width = m[1] + 'px'; f.style.height = m[2] + 'px'; } }
+</script>
 <script type="module">
   // Spielt die echte App (iframe) mit einem künstlichen Kamerastream durch: Pfeile landen, Hand zieht sie heraus.
   import * as D from './darts3d.js';
@@ -96,6 +100,8 @@
       if (mode !== 'late') for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
     }
     if (v === 0) {
+      // seit v44 unter „Mehr“
+      const more = [...doc.querySelectorAll('.actions button')].find((x) => x.textContent.includes('Mehr')); if (more) { more.click(); await sleep(300); }
       const b = btn('Erkennung speichern');
       if (b && !b.disabled) { b.click(); await sleep(1500); if (exported) { const im = new Image(); await new Promise((r) => { im.onload = r; im.onerror = r; exported.blob.then((bl) => { im.src = URL.createObjectURL(bl); }); }); log(`Erkennung speichern: ${exported.name} ${im.naturalWidth}×${im.naturalHeight}`); im.style.width = '500px'; document.body.append(im); } else log('Erkennung speichern: KEIN BILD'); } else log('Erkennung speichern: Knopf fehlt/gesperrt');
     }
@@ -105,7 +111,9 @@
     const s0 = shown();
     const botBefore = q.get('bot') ? (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 1).length : 0;
     // pull=partial: erst die sicheren Pfeile ziehen, die offenen (mit „?“) stecken noch (Nachwertung)
-    const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (/\?$/.test([...e.childNodes].find((n) => n.nodeType === 3)?.textContent || '') ? i : -1)).filter((i) => i >= 0);
+    // (unsicher gezählte Pfeile sehen seit v44 normal aus: erkannt am gespeicherten Merkmal; offene an „offen“/„bestätigen“)
+    const lastVisit = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 0).pop();
+    const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
     hand = true; await sleep(1500); doSlip(); setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
     markLog.push(`${m0}→${marks()}`); shownLog.push(`[${s0}] → [${shown()}]`); blocks.push(`${tk ? Math.round(tk[1] - tFree) : '–'}/${Math.round(worst)}`);
@@ -120,7 +128,7 @@
   const got = mm.legs.flatMap((l) => l.visits.flatMap((x) => x.darts.map((d) => d.label)));
   log(`Wahrheit: ${truth.join(' ')}`); log(`Erkannt:  ${got.join(' ')}`); log(`Rückfragen bei Pfeil: ${asked.join(', ') || 'keine'}`);
   const allDarts = mm.legs.flatMap((l) => l.visits.flatMap((x) => x.darts));
-  log(`Unsicher gezählt (ohne Rückfrage, mit „?“): ${allDarts.filter((d) => d.unsure).length} · Modus ${st.settings.get('uncertain')} · Aufnahmen ${mm.legs.flatMap((l) => l.visits).map((x) => `${x.darts.map((d) => d.label + (d.unsure ? '?' : '')).join(' ')}${x.closed ? '' : ''}`).join(' | ')}`);
+  log(`Unsicher gezählt (ohne Rückfrage, sieht normal aus): ${allDarts.filter((d) => d.unsure).length} · Modus ${st.settings.get('uncertain')} · Aufnahmen ${mm.legs.flatMap((l) => l.visits).map((x) => `${x.darts.map((d) => d.label + (d.unsure ? '?' : '')).join(' ')}${x.closed ? '' : ''}`).join(' | ')}`);
   log(`Wahre Lagen: ${truthPos.join(" · ")}`);
   log(`Treffer: ${hitLog.join(" · ")}`);
   log(`Aufnahmen: ${mm.legs.flatMap((l) => l.visits).map((x) => x.darts.length).join(', ')} | Ereignisse: ${evLog.join(',')}`);
@@ -132,6 +140,8 @@
   log(`Anzeige vor dem Ziehen → danach: ${shownLog.join(' · ')}`);
   if (q.get('bot')) log(`Bot-Aufnahmen vor dem Ziehen / danach: ${botLog.join(', ')} (Folge der Spieler: ${(await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).map((x) => (x.p ? 'B' : 'T') + x.darts.length).join(' ')})`);
   log('Hinweise: ' + [...doc.querySelectorAll('.notice')].map((n) => n.textContent).join(' | '));
+  // bleib=1: Spiel bleibt offen (zum Ansehen des Layouts); Match und Kalibrierung bleiben dann im Testbrowser
+  if (q.get('bleib')) { window.__e2e.done = true; log('FERTIG (Spiel bleibt offen)'); throw new Error('bleib'); }
   w.location.hash = '#/dashboard'; await sleep(300);
   if (q.get('thr')) st.settings.set('confThreshold', oldThr);
   if (q.get('modell')) await st.settings.set('tipModel', oldModel);
