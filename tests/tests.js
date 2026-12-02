@@ -894,6 +894,38 @@ const stressLog = [];
     }
     ok(!bad.length, bad.join(' · '));
   });
+  // Echter Fall im Export v41 (ozy08): zwei Pfeile auf einmal, der zweite steckt weiter hinten und daneben, die Flights
+  // berühren sich; bis v41 als ein Pfeil gezählt (sicher, der zweite fehlte). Die Lücke ist nicht geschlossen: In der
+  // Simulation (106 solcher Paare) zählt v42 noch 29 sicher falsch (v41: 34), meist liegt der zweite fast auf der Achse.
+  test('Zwei Pfeile auf einmal, der zweite steckt weiter hinten und daneben: beide gemeldet, mit Rückfrage (seit v42)', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    // je Startpunkt zwölf Paare: zweite Spitze im Bild 10/25/40 px weiter hinten und ±9/±14 px seitlich, nie ganz parallel
+    const pairsAt = (x, y, rs) => {
+      const rng = (() => { let s = rs; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+      const a = d3.randomDart(rng, x, y, { preset: 'user', up: 20 });
+      const p0 = cam.proj(x, y, 0), p1 = cam.proj(x + a.dir[0] * 100, y + a.dir[1] * 100, a.dir[2] * 100), L = Math.hypot(p1.x - p0.x, p1.y - p0.y), ux = (p1.x - p0.x) / L, uy = (p1.y - p0.y) / L;
+      const out = {};
+      for (const back of [10, 25, 40]) for (const side of [9, 14, -9, -14]) {
+        let o = null;
+        for (let ox = -35; ox <= 35; ox++) for (let oy = -15; oy <= 55; oy++) { const q = cam.proj(x + ox, y + oy, 0), dx = q.x - p0.x, dy = q.y - p0.y, sc = Math.abs(dx * ux + dy * uy - back) + Math.abs(dx * uy - dy * ux - side); if (!o || sc < o.sc) o = { ox, oy, sc }; }
+        if (o.sc <= 3) out[`${back}/${side}`] = [a, { ...a, x: x + o.ox, y: y + o.oy, dir: d3.randomDart(rng, 0, 0, { preset: 'user', up: 20 }).dir }];
+      }
+      return out;
+    };
+    const bad = [];
+    // Paare, bei denen v41 nur einen Pfeil meldete (dreimal davon sicher falsch)
+    for (const [x, y, rs, tag] of [[0, 120, 9, '40/-9'], [40, 60, 10, '40/9'], [70, -80, 13, '10/-14'], [-30, 30, 15, '25/9'], [130, -20, 16, '25/14'], [130, -20, 16, '40/9']]) {
+      const [a, b] = pairsAt(x, y, rs)[tag] || [];
+      if (!a) { bad.push(`(${x}, ${y}) ${tag}: Paar nicht erzeugt`); continue; }
+      const det = new DartDetector(); det.setCalibration(cam.H, w, h);
+      let seed = 1;
+      for (let k = 0; k < 10; k++) det.process(d3.addNoiseFast(base, 4, seed++));
+      const evs = []; for (let k = 0; k < 10; k++) evs.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, [a, b]), 4, seed++)).filter((e) => e.type === 'dart'));
+      const want = [scoreAt(a.x, a.y).label, scoreAt(b.x, b.y).label].sort().join('+'), got = evs.map((e) => e.hit.label).sort().join('+');
+      if (evs.length !== 2 || evs.some((e) => e.conf >= 0.6) || got !== want) bad.push(`(${x}, ${y}) ${tag} px: ${evs.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'nichts'} statt ${want}`);
+    }
+    ok(!bad.length, bad.join(' · '));
+  });
   test('Abpraller: ein angestoßener steckender Pfeil zählt nie ohne Rückfrage, ein neuer Pfeil daneben gilt nicht als Abpraller', () => {
     for (const [ax, ay] of [[40, 60], [-60, -90]]) {
       const { det, run, dart } = flow(), a = dart(ax, ay);

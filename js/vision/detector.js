@@ -1572,35 +1572,72 @@ export class DartDetector {
   /**
    * Zwei neue Pfeile auf einmal, die sich berühren: Im vorderen Teil (Barrel) liegt neben der Achse des
    * gefundenen Pfeils ein zweiter schmaler, gleich gerichteter Streifen.
+   * Findet die Suche wie bis v41 nichts, wird seit v42 noch entlang des vorderen Barrels und über einen längeren Teil
+   * des Pfeils gesucht (findet auch einen zweiten Pfeil, der weiter hinten steckt und dessen Flight den ersten berührt).
+   * In dieser Reihenfolge, weil die alte Suche das Feld des zweiten Pfeils öfter richtig trifft, wenn beide etwas finden.
    */
   parallelDart(pixels, det) {
+    return this.parallelSearch(pixels, det, false) || this.parallelSearch(pixels, det, true);
+  }
+
+  parallelSearch(pixels, det, barrel) {
     const { w } = this, s = this.pxPerMm;
     const tx = det.tipPx.x, ty = det.tipPx.y, fx = det.far.x - tx, fy = det.far.y - ty, L = Math.hypot(fx, fy);
     if (L < 60 * s * 0.6 || det.axis.elong < 2.5) return null;
-    const ux = fx / L, uy = fy / L;
-    // Querprofil im vorderen Teil: zwei klar getrennte Streifen (Tal dazwischen) = zwei Barrels
-    const R0 = Math.ceil(30 * s), prof = new Float32Array(2 * R0 + 1);
-    const front = [];
+    let ux = fx / L, uy = fy / L;
     // nur deutlich veränderte Pixel: Die Glättung füllt sonst den schmalen Spalt zwischen zwei Barrels
     const strong = this.lowThr * 2.2;
+    // Querprofil entlang des vorderen Barrels, nicht entlang Spitze → Flight-Ende: Hängen die Flights zweier Pfeile
+    // zusammen, liegt das gemeinsame Ende schief, und im Profil verschwimmen beide Barrels (echter Fall im Export v41:
+    // 6° Abweichung, Miss und S4 als ein Pfeil gezählt)
+    if (barrel) {
+      const near = [];
+      for (const p of pixels) {
+        if (this.diff[p] < strong) continue;
+        const dx = (p % w) - tx, dy = ((p / w) | 0) - ty, al = dx * ux + dy * uy, pe = dx * uy - dy * ux;
+        if (al > 0.02 * L && al < 0.25 * L && Math.abs(pe) < 6 * s) near.push(dx, dy);
+      }
+      const n = near.length / 2;
+      if (n >= 30) {
+        let mx = 0, my = 0, cxx = 0, cxy = 0, cyy = 0;
+        for (let i = 0; i < near.length; i += 2) { mx += near[i]; my += near[i + 1]; }
+        mx /= n; my /= n;
+        for (let i = 0; i < near.length; i += 2) { const a = near[i] - mx, b = near[i + 1] - my; cxx += a * a; cxy += a * b; cyy += b * b; }
+        const th = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+        let bx = Math.cos(th), by = Math.sin(th);
+        if (bx * ux + by * uy < 0) { bx = -bx; by = -by; }
+        if (bx * ux + by * uy > Math.cos((this.opts.parallelBarrelMaxDeg * Math.PI) / 180)) { ux = bx; uy = by; }
+      }
+    }
+    // Querprofil im vorderen Teil: zwei klar getrennte Streifen (Tal dazwischen) = zwei Barrels
+    // (das Profil reicht bis parallelWindow der Länge: Ein weiter hinten steckender zweiter Pfeil beginnt oft erst bei
+    // einem Drittel; die Breitenprüfungen unten nutzen weiter nur die vorderen 45 %)
+    const R0 = Math.ceil(30 * s), prof = new Float32Array(2 * R0 + 1), win = barrel ? this.opts.parallelWindow : 0.45;
+    const front = [], front1 = [];
     for (const p of pixels) {
       if (this.diff[p] < strong) continue;
       const dx = (p % w) - tx, dy = ((p / w) | 0) - ty, al = dx * ux + dy * uy, pe = dx * uy - dy * ux;
-      if (al < 0.05 * L || al > 0.45 * L || Math.abs(pe) > R0) continue;
-      front.push([p, al, pe]); prof[Math.round(pe) + R0]++;
+      if (al < 0.05 * L || al > Math.max(0.45, win) * L || Math.abs(pe) > R0) continue;
+      if (al <= win * L) { front1.push([p, al, pe]); prof[Math.round(pe) + R0]++; }
+      if (al <= 0.45 * L) front.push([p, al, pe]);
     }
     const sm = prof.map((v, i) => (v + (prof[i - 1] || 0) + (prof[i + 1] || 0)) / 3);
     let m = 0; for (let i = 0; i < sm.length; i++) if (sm[i] > sm[m]) m = i;
     let m2 = -1;
     for (let i = 0; i < sm.length; i++) if (Math.abs(i - m) >= 6 * s && (m2 < 0 || sm[i] > sm[m2])) m2 = i;
-    let best = null;
+    let best = null, twoStripes = false;
     if (m2 >= 0 && sm[m2] >= 0.35 * sm[m] && sm[m2] >= 14 * s) {
       let valley = Infinity, vi = m;
       for (let i = Math.min(m, m2); i <= Math.max(m, m2); i++) if (sm[i] < valley) { valley = sm[i]; vi = i; }
       const lo = vi - R0;
-      if (valley <= 0.6 * sm[m2]) best = front.filter(([, , pe]) => (m2 > m ? pe > lo : pe < lo)).map(([p]) => p);
+      if (valley <= 0.6 * sm[m2]) {
+        best = front1.filter(([, , pe]) => (m2 > m ? pe > lo : pe < lo)).map(([p]) => p);
+        twoStripes = barrel;
+      }
     }
     if (!best) {
+      // (entlang des Barrels nur die zwei Streifen; die Breitenprüfungen laufen danach wie bis v41)
+      if (barrel) return null;
       // … oder der vordere Teil ist durchgehend viel breiter als ein Barrel (ca. 7 mm): zwei berühren sich
       const widths = [];
       const bins = new Map();
@@ -1629,8 +1666,11 @@ export class DartDetector {
     let x0 = w, y0 = this.h, x1 = 0, y1 = 0;
     for (const p of best) { const x = p % w, y = (p / w) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     const d2 = this.locateTip(best, { minX: x0, minY: y0, maxX: x1, maxY: y1 }, 0, { x: ux, y: uy });
-    // ein unsicherer zweiter Pfeil ist eher ein Glanzlicht oder Rand des ersten
-    return d2 && d2.conf >= 0.3 && Math.hypot(d2.board.x, d2.board.y) < 190 ? d2 : null;
+    // ein unsicherer zweiter Pfeil ist eher ein Glanzlicht oder Rand des ersten; zeigt das Querprofil zwei klar getrennte
+    // Streifen, reicht weniger (steckt er weiter hinten, ist von ihm vorn nur ein kurzes Stück zu sehen; seit v42)
+    // (… und er darf auch neben der Wertungsfläche im Zahlenring stecken: echter Fall im Export v41, 201 mm)
+    const minConf = twoStripes ? this.opts.parallelMinConf : 0.3, maxR = twoStripes ? 225 : 190;
+    return d2 && d2.conf >= minConf && Math.hypot(d2.board.x, d2.board.y) < maxR ? d2 : null;
   }
 
   /**

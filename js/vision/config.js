@@ -30,6 +30,11 @@ export const DETECTOR = {
   lenMinDarts: 3, // so viele sichere Pfeile müssen die Länge schon gezeigt haben
   lenButtonShare: 0.3, // Gewicht der geschätzten Stelle gegenüber der Suche direkt hinter dem sichtbaren Ende (0,8 verdrängte öfter das richtige Feld bei kurzer Verdeckung)
   lenButtonSigmaMm: 8, // Streuung um die geschätzte Stelle (mm entlang der Achse)
+  // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
+  // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …
+  parallelBarrelMaxDeg: 12,
+  parallelWindow: 0.6, // … über diesen vorderen Anteil der Länge (bis v41 0,45; ein weiter hinten steckender Pfeil beginnt oft erst bei einem Drittel) …
+  parallelMinConf: 0.15, // … und bei zwei klar getrennten Streifen genügt für den zweiten Pfeil diese Sicherheit (sonst 0,3; er kommt immer mit Rückfrage)
 };
 
 /**
