@@ -1114,6 +1114,7 @@ export class DartDetector {
     if (!this.tipNetMemo || this.tipNetMemo.size > 64) this.tipNetMemo = new Map();
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     let r = key ? this.tipNetMemo.get(key) : null;
+    const cached = !!r;
     if (!r) {
       const strip = new Uint8Array(6 * C.along * C.across);
       // Bild davor: über die Ausrichtung der Erkennung (jetzt → davor, grobe Pixel)
@@ -1125,7 +1126,7 @@ export class DartDetector {
     const P = fromCell(f, r.i, r.j), px = { x: P.x - 0.5, y: P.y - 0.5 }, b = this.boardAt(px);
     if (!Number.isFinite(b.x)) return;
     const hit = scoreAt(b.x, b.y), dMm = Math.hypot(b.x - det.board.x, b.y - det.board.y);
-    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, used: false };
+    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, cached, used: false };
     const D = DECISION;
     if (r.pOut >= 0.5) {
       det.conf = Math.min(det.conf, D.tipCap);

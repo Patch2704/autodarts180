@@ -106,7 +106,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   for (const p of pairs) if (!ri.has(p.i) && !used.has(p.j)) { ri.set(p.i, p.j); used.add(p.j); }
   const rows = recorded.map((s, i) => {
     const truth = (info.truth || []).find((t) => t.camId === s.camId) || null, e = ri.has(i) ? found[ri.get(i)] : null;
-    const replay = e ? { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board } : null, live = { label: s.det.label, conf: s.det.conf, reasons: s.det.reasons };
+    const replay = e ? { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board } : null, live = { label: s.det.label, conf: s.det.conf, reasons: s.det.reasons, tipModel: s.det.tipModel, model: s.det.model };
     // Nachwertung beim Ziehen (nachgespielt) zu diesem Pfeil
     const rv = e ? reveals.filter((x) => x.type === 'reveal' && x.id === e.id).pop() : null;
     const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm } : null;
@@ -122,5 +122,20 @@ export function summarize(results) {
   const count = (key) => { const o = {}; for (const r of results) for (const row of r.rows) o[row[key]] = (o[row[key]] || 0) + 1; return o; };
   const n = results.reduce((s, r) => s + r.rows.length, 0), checked = results.reduce((s, r) => s + r.rows.filter((x) => x.truth?.checked).length, 0);
   return { aufnahmen: results.length, pfeile: n, bestaetigt: checked, damals: count('liveCat'), jetzt: count('replayCat'),
-    zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0) };
+    zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0),
+    modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))) };
+}
+
+/**
+ * Spitzenmodell im Gerät (Exporte ab v46; ältere haben die Felder nicht → null): bei wie vielen Pfeilen geladen, wie oft
+ * es rechnete, das Feld übernahm, „nicht hier“ meldete; Rechenzeit (ohne wiederverwendete Ergebnisse) Mittel und Maximum
+ */
+export function liveModelStats(lives) {
+  const withField = lives.filter((l) => l && l.tipModel !== undefined);
+  if (!withField.length) return null;
+  const loaded = withField.filter((l) => l.tipModel), ran = loaded.filter((l) => l.model);
+  const ms = ran.filter((l) => !l.model.cached && Number.isFinite(l.model.ms)).map((l) => l.model.ms);
+  return { geladen: loaded.length, von: withField.length, gerechnet: ran.length, uebernommen: ran.filter((l) => l.model.used).length,
+    nichtHier: ran.filter((l) => l.model.pOut >= 0.5).length, msMittel: ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : null,
+    msMax: ms.length ? Math.max(...ms) : null, namen: [...new Set(loaded.map((l) => l.tipModel))] };
 }

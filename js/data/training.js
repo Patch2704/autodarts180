@@ -17,11 +17,27 @@ export async function jpegOf(data, w, h, quality = 0.92) {
   return new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
 }
 
-const pick = (ev) => ({
+const xy = (p) => (p ? { x: p.x, y: p.y } : null);
+const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+
+/**
+ * Erkennung eines Pfeils für den Export. Seit v46 auch das Spitzenmodell: tipModel = Name des geladenen Modells (null:
+ * aus oder noch nicht geladen); model = sein Ergebnis für diesen Pfeil (null: hat nicht gerechnet, z. B. ohne feines Bild,
+ * Abpraller) mit Rechenzeit ms (cached: Ergebnis vom selben Pfeil an derselben Stelle wiederverwendet, ms dann ohne
+ * Bedeutung); detector = Wertung der Erkennung, wenn das Modell sie ersetzt hat.
+ * @param {any} ev Ereignis der Erkennung ('dart' oder 'reveal')
+ * @param {string | null} [tipModel]
+ */
+export const detRecord = (ev, tipModel = null) => ({
   label: ev.hit.label, conf: ev.conf, reasons: [...(ev.reasons || [])],
-  tip: ev.tip ? { x: ev.tip.x, y: ev.tip.y } : null, tipPx: ev.tipPx ? { x: ev.tipPx.x, y: ev.tipPx.y } : null,
-  far: ev.far ? { x: ev.far.x, y: ev.far.y } : null, board: ev.board ? { x: ev.board.x, y: ev.board.y } : null,
+  tip: xy(ev.tip), tipPx: xy(ev.tipPx), far: xy(ev.far), board: xy(ev.board),
   overlap: ev.overlap ?? null, moved: !!ev.moved,
+  tipModel,
+  model: ev.model ? {
+    label: ev.model.label, board: xy(ev.model.board), tipPx: xy(ev.model.tipPx), pOut: r2(ev.model.pOut), mass: r2(ev.model.mass),
+    mm: r2(ev.model.mm), ms: r2(ev.model.ms), cached: !!ev.model.cached, used: !!ev.model.used, nearOld: !!ev.model.nearOld,
+  } : null,
+  detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
 });
 
 /**
@@ -31,8 +47,11 @@ const pick = (ev) => ({
 export class RoundRecorder {
   constructor({ mode = 'problem', version = '' } = {}) { this.mode = mode; this.version = version; this.cur = null; this.last = null; }
 
-  /** Ereignis 'dart' oder 'reveal' mit dem Bild, in dem es erkannt wurde. img: { data, width, height } (Auswerteausschnitt) */
-  step(ev, img, { round, before, fine, calib, camId }) {
+  /**
+   * Ereignis 'dart' oder 'reveal' mit dem Bild, in dem es erkannt wurde. img: { data, width, height } (Auswerteausschnitt);
+   * tipModel: Name des Spitzenmodells, mit dem die Erkennung gerade rechnet (null: keins)
+   */
+  step(ev, img, { round, before, fine, calib, camId, tipModel = null }) {
     if (this.mode === 'off') return;
     if (this.cur && this.cur.round !== round) this.close();
     if (!this.cur) {
@@ -40,7 +59,7 @@ export class RoundRecorder {
       this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(),
         start: jpegOf(before, img.width, img.height) };
     }
-    const s = { type: ev.type, camId, late: !!ev.late, at: Date.now(), det: pick(ev), after: jpegOf(img.data, img.width, img.height) };
+    const s = { type: ev.type, camId, late: !!ev.late, at: Date.now(), det: detRecord(ev, tipModel), after: jpegOf(img.data, img.width, img.height) };
     if (fine) { s.fine = { k: fine.k, s: fine.s, x: fine.x, y: fine.y }; s.fineBefore = jpegOf(fine.before.data, fine.s, fine.s, 0.9); s.fineAfter = jpegOf(fine.after.data, fine.s, fine.s, 0.9); }
     this.cur.steps.push(s);
   }
@@ -150,7 +169,7 @@ export async function roundFiles(rounds, old = []) {
     files.push({ name: `aufnahmen/${dir}/info.json`, data: JSON.stringify(info, null, 1) });
   }
   if (old.length) files.push({ name: 'alt/einzelbilder.json', data: JSON.stringify(old) });
-  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert).\nAbspielen: tests/replay.html\n' });
+  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert).\nAbspielen: tests/replay.html\n' });
   return files;
 }
 

@@ -790,8 +790,8 @@ const stressLog = [];
   // Gesammelte Aufnahme (wie „Aufnahmen exportieren“) → ZIP → Abspieltest: Format und Nachspielen passen zusammen
   const replayCheck = await (async () => {
     const { zipFiles, unzipFiles } = await import('../js/data/zip.js');
-    const { roundFiles, jpegOf } = await import('../js/data/training.js');
-    const { loadRounds, replayRound } = await import('./replay.js');
+    const { roundFiles, jpegOf, detRecord } = await import('../js/data/training.js');
+    const { loadRounds, replayRound, summarize } = await import('./replay.js');
     const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
     const { dart } = flow(), darts = [dart(20, 70), dart(-60, -40), dart(70, -95)]; // Feldmitten: am Draht kann JPEG die Spitze verschieben
     const det = new DartDetector(); det.setCalibration(cam.H, w, h);
@@ -801,13 +801,16 @@ const stressLog = [];
     for (let k = 0; k < 3; k++) {
       const a = img(darts.slice(0, k + 1), 901 + k), e = det.evaluate(a.data).find((x) => x.type === 'dart');
       if (!e) continue;
-      steps.push({ type: 'dart', camId: `t:${k}`, late: false, at: k, det: { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board }, after: await jpegOf(a.data, w, h, 0.92) });
+      // Spitzenmodell im Export (seit v46): beim zweiten Pfeil ein vorgegebenes Ergebnis, beim dritten kein Modell geladen
+      if (k === 1) e.model = { label: e.hit.label, board: e.board, tipPx: e.tipPx, pOut: 0.01, mass: 0.93, mm: 0.4, ms: 123.456, cached: false, used: false };
+      steps.push({ type: 'dart', camId: `t:${k}`, late: false, at: k, det: detRecord(e, k < 2 ? 'testmodell' : null), after: await jpegOf(a.data, w, h, 0.92) });
     }
     const truth = darts.map((d, k) => ({ camId: `t:${k}`, label: scoreAt(d.x, d.y).label, checked: true }));
     const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [] };
     const files = await roundFiles([rec]), zip = await zipFiles(files).arrayBuffer();
     const back = unzipFiles(zip), rounds = await loadRounds(zip);
-    return { steps, truth, names: back.map((f) => f.name), rounds, res: rounds[0] ? replayRound(rounds[0], DartDetector) : null };
+    const res = rounds[0] ? replayRound(rounds[0], DartDetector) : null;
+    return { steps, truth, names: back.map((f) => f.name), rounds, res, sum: res ? summarize([res]) : null };
   })().catch((e) => ({ err: e.message }));
   test('Abspieltest: gesammelte Aufnahme (ZIP wie aus der App) wird nachgespielt und mit der Soll-Liste verglichen', () => {
     ok(!replayCheck.err, replayCheck.err);
@@ -823,6 +826,12 @@ const stressLog = [];
       eq(row.replay.label, row.live.label, `${row.truth.label}: Feld nachgespielt gegen damals`);
     }
     eq(res.extra.length, 0, 'zusätzliche Pfeile');
+    // Modellwerte aus dem Gerät kommen unverändert durch ZIP und Abspieltest (Rechenzeit auf 0,01 ms gerundet)
+    const m = rounds[0].info.steps[1].det.model;
+    ok(m && m.ms === 123.46 && m.mass === 0.93 && m.used === false && rounds[0].info.steps[1].det.tipModel === 'testmodell', `Modell im Export: ${JSON.stringify(rounds[0].info.steps[1].det)}`);
+    eq(rounds[0].info.steps[2].det.tipModel, null, 'dritter Pfeil: kein Modell geladen');
+    const s = replayCheck.sum.modellDamals;
+    ok(s && s.geladen === 2 && s.von === 3 && s.gerechnet === 1 && s.uebernommen === 0 && Math.abs(s.msMittel - 123.46) < 1e-9, `Modell damals: ${JSON.stringify(s)}`);
   });
   test('Rückfrage: Knöpfe ohne Doppelte, Vorschlag zuerst; bei verdeckter Spitze ist das richtige Feld meist ein Knopf', () => {
     eq(choiceLabels('S20', [{ label: 'S20' }, { label: 'S1' }, { label: 'S5' }, { label: 'T20' }]).join(','), 'S20,S1,S5', 'Knöpfe');

@@ -36,7 +36,7 @@
         let res;
         try { res = replayRound(r, DartDetector, { thr, opts }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
         results.push(res);
-        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
+        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.live.model ? ` · Modell damals ${x.live.model.pOut >= 0.5 ? 'nicht hier' : x.live.model.label}${x.live.model.used ? ' (übernommen)' : ''}${x.live.model.cached ? '' : ` ${Math.round(x.live.model.ms)} ms`}` : x.live.tipModel === null ? ' · Modell damals aus' : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
           + (res.extra.length ? `\n  zusätzlich gefunden: ${res.extra.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '');
@@ -45,7 +45,9 @@
     const s = summarize(results);
     window.__summary = s; window.__results = results;
     const line = (o) => ['ohne Rückfrage richtig', 'Rückfrage richtig', 'Rückfrage falsch', 'falsch ohne Rückfrage', 'verpasst', 'Phantom', 'kein Pfeil, richtig', 'ohne Soll'].filter((k) => o[k]).map((k) => `${k} ${o[k]}`).join(' | ') || '–';
-    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}\nFERTIG`;
+    const m = s.modellDamals;
+    const mLine = m ? `\n  Spitzenmodell damals (im Gerät): geladen bei ${m.geladen} von ${m.von} Pfeilen${m.namen.length ? ` (${m.namen.join(', ')})` : ''}, gerechnet ${m.gerechnet}, übernommen ${m.uebernommen}, „nicht hier“ ${m.nichtHier}${m.msMittel != null ? `, Rechenzeit Ø ${Math.round(m.msMittel)} ms, höchstens ${Math.round(m.msMax)} ms` : ''}` : '\n  Spitzenmodell damals: nicht im Export (erst ab v46)';
+    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${mLine}\nFERTIG`;
     window.__done = true;
   }
   document.getElementById('f').onchange = async (e) => run(await Promise.all([...e.target.files].map((f) => f.arrayBuffer())));
