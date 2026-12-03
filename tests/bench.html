@@ -13,16 +13,22 @@
   const withOpts = ([l, st]) => [l, { ...st, ...(fine === null ? {} : { fine: true, fineOff: fine === '0' }), ...(pull ? { pull } : {}) }];
   // modell=1: eigenes Spitzenmodell an (wirkt nur mit feinem Bild, also mit fine=1)
   let detectorOpts = {};
-  if (new URLSearchParams(location.search).get('modell') === '1') {
+  const q = new URLSearchParams(location.search);
+  if (q.get('modell') === '1') {
     const { loadTipModel } = await import('../js/vision/tipmodel.js');
     const net = await loadTipModel('../');
     if (!net) { out.textContent = 'Spitzenmodell nicht verfügbar'; throw new Error('Spitzenmodell nicht verfügbar'); }
     detectorOpts = { tipNet: net };
   }
+  // modellUrl=/_ki/export/<name>/<name>: ein anderes Spitzenmodell (aus training/exportiere.py), wirkt wie modell=1
+  if (q.get('modellUrl')) { const { loadTipNet } = await import('../js/vision/tipnet.js'); detectorOpts = { tipNet: await loadTipNet(q.get('modellUrl')) }; }
+  // draht=0: Modell wie bis v44 erst ab 3 mm Abstand übernehmen (Vergleich)
+  if (q.get('draht') === '0') { const { DECISION } = await import('../js/vision/config.js'); DECISION.tipDisagreeMm = 3; }
+  if (detectorOpts.tipNet) out.textContent = `läuft … mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ', ohne Drahtfälle (wie bis v44)' : ''}`;
   for (const seed of seeds) await benchmark(seed, (r) => {
     window.__rows.push(r);
     lines.push(`[${seed}] ${r.label}: n ${r.n} | ohne Rückfrage richtig ${r.auto} | Rückfrage richtig/falsch ${r.askOk}/${r.askWrong} | FALSCH OHNE RÜCKFRAGE ${r.wrongConfident} | verpasst ${r.missed} | Phantom ${r.phantom} | Takeout fehlt ${r.noTakeout} | Ø ${r.mean.toFixed(2)} mm`, `      nach dem Ziehen${pull === 'sure' ? ' (sichere zuerst)' : ''}: ohne Rückfrage richtig ${r.fin.auto} | Rückfrage richtig/falsch ${r.fin.askOk}/${r.fin.askWrong} (davon Feld als Knopf ${r.fin.askChoice ?? 0}) | FALSCH OHNE RÜCKFRAGE ${r.fin.wrong} | verpasst ${r.fin.missed} | Phantom ${r.fin.phantom} | nachgewertet ${r.fin.revealed}, korrigiert ${r.fin.fixed} (verschlechtert ${r.fin.broken}, sonst geändert ${r.fin.changed}), nachträglich gefunden ${r.fin.late}`,
-      ...(r.model && r.model.ran ? [`      Spitzenmodell beim Wurf: gerechnet ${r.model.ran}, Vorschlag geändert ${r.model.used} (davon richtig ${r.model.usedRight}), „nicht hier“ ${r.model.out}, Ø ${(r.model.ms / r.model.ran).toFixed(0)} ms`] : []),
+      ...(r.model && r.model.ran ? [`      Spitzenmodell beim Wurf: gerechnet ${r.model.ran}, Vorschlag geändert ${r.model.used} (davon richtig ${r.model.usedRight}, verschlechtert ${r.model.broke}), „nicht hier“ ${r.model.out}, Ø ${(r.model.ms / r.model.ran).toFixed(0)} ms`] : []),
       ...r.bad.map((b) => '      ' + b));
     out.textContent = lines.join('\n');
   }, real ? { scenarios: REAL_SCENARIOS.filter((_, i) => real === 'all' || real.includes(String(i))).map(withOpts), cameras: REAL_CAMERAS, detectorOpts, ...(fine === null ? {} : { size: { w: 1440, h: 2560 } }) } : { scenarios: SCENARIOS.map(([l, st]) => [l, { ...st, ...(pull ? { pull } : {}) }]), cameras: CAMERAS, detectorOpts });

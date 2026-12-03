@@ -17,8 +17,8 @@ const DEFAULTS = {
   uncertain: 'auto', // unsichere Pfeile: 'auto' (sofort zählen, markiert; gefragt nur bei Checkout/Bust; seit v43) | 'ask'
   revealLater: true,
   collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (unsicher oder korrigiert) | 'all'
-  tipModel: false, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39; seit v43 Standard aus)
-  settingsVersion: 43,
+  tipModel: true, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39; v43–v44 Standard aus, seit v45 wieder an)
+  settingsVersion: 45,
   mainPlayer: null,
   botDelay: 750,
   defaultBot: { avg: 60, personality: 'constant' },
@@ -32,11 +32,13 @@ export const settings = {
   async load() {
     const stored = await db.getKV('settings', {});
     this.values = { ...DEFAULTS, ...stored };
-    // v43: Spitzenmodell standardmäßig aus (an echten Aufnahmen bisher kein messbarer Nutzen). Gespeichert werden immer
-    // alle Werte, ein gespeichertes „an“ stammt bis dahin also meist nur vom alten Standard: einmal umstellen
-    if ((stored.settingsVersion ?? 0) < 43) {
-      this.values.tipModel = false;
-      this.values.settingsVersion = 43;
+    // Spitzenmodell: v43–v44 standardmäßig aus (damals an echten Aufnahmen ohne messbaren Nutzen), seit v45 wieder an
+    // (mit echten Aufnahmen nachtrainiert, bestimmt auch am Draht das Feld; an echten Exporten 4 Pfeile mehr richtig,
+    // keiner schlechter). Gespeichert werden immer alle Werte, ein gespeichertes „aus“ stammt bis dahin also meist nur vom
+    // Standard seit v43: einmal umstellen
+    if ((stored.settingsVersion ?? 0) < 45) {
+      this.values.tipModel = true;
+      this.values.settingsVersion = 45;
       if (Object.keys(stored).length) await db.setKV('settings', this.values);
     }
   },

@@ -1,6 +1,6 @@
 {
  "format": 1,
- "name": "spitze-fein-2026-12-01",
+ "name": "spitze-echt-2026-12-03",
  "eingang": [
   6,
   32,
@@ -167,7 +167,7 @@
  "gewichte": 313178,
  "test": {
   "anzahl": 4,
-  "datei": "spitze-fein-2026-12-01.test.bin",
+  "datei": "spitze-echt-2026-12-03.test.bin",
   "eingabeBytes": 98304,
   "ausgabe": [
    4,
@@ -175,18 +175,18 @@
   ]
  },
  "training": {
-  "daten": "fein-1,fein-2,fein-3,fein-4",
+  "daten": "fein-1,fein-2,fein-3,fein-4,echt-v34-1-fein,echt-v41-1-fein,echt-v42-1-fein",
   "pruef": "fein-5",
-  "proben": 8000,
+  "proben": 11120,
   "ergebnis_sichtbar": {
    "n": 1848,
    "median_mm": 0.18,
-   "p90_mm": 0.4,
-   "ueber2mm": 1.6,
+   "p90_mm": 0.42,
+   "ueber2mm": 1.8,
    "ueber5mm": 0.6,
    "basis_median_mm": 3.61,
    "basis_ueber5mm": 40.5
   }
  },
- "lizenz": "MIT (wie die App), eigenes Modell, nur mit simulierten Bildern trainiert"
+ "lizenz": "MIT (wie die App), eigenes Modell, trainiert mit simulierten Bildern und schmalen Ausschnitten (ca. 84 × 21 mm um die Pfeilspitze) aus eigenen Aufnahmen der eigenen Dartscheibe; die Aufnahmen selbst werden nicht veröffentlicht"
 }

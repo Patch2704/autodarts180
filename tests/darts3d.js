@@ -480,12 +480,20 @@ export async function benchmark(seed, onRow = () => {}, { scenarios = SCENARIOS,
     const r = { label, seed, n: 0, auto: 0, askOk: 0, askWrong: 0, wrongConfident: 0, missed: 0, phantom: 0, noTakeout: 0, errs: [], bad: [] };
     r.fin = { auto: 0, askOk: 0, askWrong: 0, askChoice: 0, wrong: 0, missed: 0, phantom: 0, revealed: 0, fixed: 0, broken: 0, changed: 0, late: 0 };
     // Spitzenmodell (falls an): wie oft gerechnet, eingegriffen (Vorschlag geändert), „Spitze nicht hier“, Zeit
-    r.model = { ran: 0, used: 0, out: 0, usedRight: 0, ms: 0 };
+    // broke: Modell übernommen, obwohl das Feld der Erkennung richtig war (Verschlechterung durch das Modell)
+    r.model = { ran: 0, used: 0, out: 0, usedRight: 0, broke: 0, ms: 0 };
     for (const [deg, tilt] of cameras) {
       await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
       const s = simulate({ deg, tilt, visits, seed, style, detectorOpts, ...(size || {}), log: ({ t, ev, e, k }) => {
         if (ev.conf >= 0.6 && ev.hit.label !== scoreAt(t.x, t.y).label) r.bad.push(`${deg}/${tilt} P${k + 1} ${scoreAt(t.x, t.y).label}→${ev.hit.label} e=${e.toFixed(1)} c${Math.round(ev.conf * 100)} [${ev.reasons}]`);
-        if (ev.model) { r.model.ran++; r.model.ms += ev.model.ms; if (ev.model.pOut >= 0.5) r.model.out++; if (ev.model.used) { r.model.used++; if (ev.hit.label === scoreAt(t.x, t.y).label) r.model.usedRight++; } }
+        if (ev.model) {
+          r.model.ran++; r.model.ms += ev.model.ms; if (ev.model.pOut >= 0.5) r.model.out++;
+          if (ev.model.used) {
+            const want = scoreAt(t.x, t.y).label;
+            r.model.used++; if (ev.hit.label === want) r.model.usedRight++;
+            if (ev.detector && ev.detector.label === want) { r.model.broke++; r.bad.push(`${deg}/${tilt} P${k + 1} Modell verschlechtert: ${want}→${ev.hit.label} (Modell ${ev.model.mm.toFixed(1)} mm neben der Erkennung, Masse ${ev.model.mass.toFixed(2)})`); }
+          }
+        }
       } });
       for (const key of ['n', 'auto', 'askOk', 'askWrong', 'wrongConfident', 'missed', 'phantom']) r[key] += s[key];
       r.noTakeout += s.noTakeout || 0; r.errs.push(...s.errsConf);

@@ -836,12 +836,13 @@ export class DartDetector {
     // feines Bild: gegen das feine Bild der leeren Scheibe nachmessen
     this.takeFine();
     const rf = this.refFine; this.refFine = this.emptyFine;
-    // Spitzenmodell beim Ziehen nur für offene und neu gefundene Pfeile (gezählte werden nur bei sehr klarer freier
-    // Sicht korrigiert); dasselbe Ergebnis wird je Pfeil und Lage gemerkt (die Nachwertung läuft in jedem ruhigen Bild)
+    // Spitzenmodell beim Ziehen nur für offene und neu gefundene Pfeile und für solche, deren Feld beim Wurf vom Modell
+    // kam (andere gezählte werden nur bei sehr klarer freier Sicht korrigiert); dasselbe Ergebnis wird je Pfeil und Lage
+    // gemerkt (die Nachwertung läuft in jedem ruhigen Bild)
     for (const det of dets) if (owner.has(det) || fresh.includes(det)) {
       this.refineFine(det);
       const m = owner.get(det);
-      if (!m || m.open) this.tipNetCheck(det, { memo: m ? m.id : null });
+      if (!m || m.open || m.model) this.tipNetCheck(det, { memo: m ? m.id : null });
     }
     this.refFine = rf;
     // frei ist ein Pfeil erst, wenn er keinen anderen verbliebenen mehr berührt (sonst können sie sich noch verdecken
@@ -864,7 +865,7 @@ export class DartDetector {
       if (!m && !isNew) continue;
       const id = m ? m.id : (this.dartId = (this.dartId || 0) + 1);
       this.regions.push(det.bbox); this.segs.push({ tip: det.tipPx, far: det.far, conf: det.conf }); this.dartPx.push(det.pixelList);
-      this.dartMem.push(Object.assign(this.remember(det.pixelList, m ? Math.max(det.conf, m.conf) : det.conf, E.T), { id, open: m ? m.open : false }));
+      this.dartMem.push(Object.assign(this.remember(det.pixelList, m ? Math.max(det.conf, m.conf) : det.conf, E.T), { id, open: m ? m.open : false, model: m ? !!m.model : !!(det.model && det.model.used) }));
       this.markOcc(det.pixelList);
       const { pixelList, ...rest } = det;
       if (m) events.push({ type: 'reveal', ...rest, id, wasOpen: !!m.open, overlap: ov.get(det), moved: !!m.moved });
@@ -1080,7 +1081,9 @@ export class DartDetector {
       this.segs.push({ tip: det.tipPx, far: det.far, conf: det.conf });
       this.dartPx.push(det.pixelList);
       det.id = this.dartId = (this.dartId || 0) + 1;
-      this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id: det.id }));
+      // model: Feld kam vom Spitzenmodell → beim Ziehen rechnet das Modell wieder mit (sonst dreht die freie Sicht ohne
+      // Modell die Korrektur womöglich zurück)
+      this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id: det.id, model: !!(det.model && det.model.used) }));
       this.markOcc(det.pixelList);
       this.learnDirection(det);
       delete det.pixelList;
@@ -1139,7 +1142,7 @@ export class DartDetector {
     det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };
     det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
     det.conf = Math.min(det.conf, D.tipCap);
-    det.reasons.push(`Spitzenmodell: Spitze ${dMm.toFixed(0)} mm woanders als erkannt`);
+    det.reasons.push(dMm < 3 ? `Spitzenmodell: Spitze am Draht, ${dMm.toFixed(1)} mm neben der erkannten, anderes Feld` : `Spitzenmodell: Spitze ${dMm.toFixed(0)} mm woanders als erkannt`);
     det.model.used = true;
   }
 

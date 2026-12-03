@@ -41,7 +41,7 @@ export const DETECTOR = {
  * Eigenes Spitzenmodell (Gewichte unter models/, Name mit den ersten 12 Zeichen der SHA-256-Prüfsumme; derselbe Name
  * steht in sw.js, build.ps1 prüft beides). Ein neues Modell bekommt immer einen neuen Namen.
  */
-export const TIP_MODEL = { name: 'spitze-fein-2026-12-01', url: 'models/spitze-fein-2026-12-01-cc51cb714554', sha256: 'cc51cb7145546cfa90e2db05bedb95fa0fafc2869a65a475d6e757197df8d5d2' };
+export const TIP_MODEL = { name: 'spitze-echt-2026-12-03', url: 'models/spitze-echt-2026-12-03-bf9cb7255603', sha256: 'bf9cb7255603046aa58750c259cd466ccf0c937760e51fbf1b05173dbfd06d31' };
 
 /** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */
 export const DECISION = {
@@ -56,7 +56,9 @@ export const DECISION = {
   correctDoubtful: 0.8, // … und nur, wenn die erste Wertung darunter lag (oder die Spitze verdeckt war)
   // Eigenes Spitzenmodell (seit v39, nur mit feinem Kamerabild und eingeschaltetem Modell): Abgleich mit der Erkennung
   tipMass: 0.8, // so sicher muss das Modell selbst sein (Anteil im Fenster um seine Spitze), sonst zählt es nicht
-  tipDisagreeMm: 3, // erst ab so viel Abstand zur Spitze der Erkennung (bei anderem Feld) gilt es als Widerspruch
+  // erst ab so viel Abstand zur Spitze der Erkennung (bei anderem Feld) gilt es als Widerspruch. Bis v44: 3 mm, das schloss
+  // Drahtfälle aus; seit v45 0 (an echten, markierten Exporten v34–v42: drei Drahtfälle richtig gestellt, keiner verschlechtert)
+  tipDisagreeMm: 0,
   tipCap: 0.5, // bei Widerspruch oder „Spitze nicht hier“ höchstens so sicher (also Rückfrage bzw. offen)
   tipOldMm: 4, // neuer Pfeil: Spitze des Modells so nah an der Spitze eines steckenden Pfeils → nicht übernehmen
 };

@@ -1,6 +1,6 @@
 # Lizenzen und Fremdkomponenten
 
-Stand: 01.12.2026 (v40). Jede neue fremde Bibliothek, jedes fremde Modell und jeder fremde Datensatz wird hier mit
+Stand: 03.12.2026 (v45). Jede neue fremde Bibliothek, jedes fremde Modell und jeder fremde Datensatz wird hier mit
 Lizenz und nötiger Quellenangabe eingetragen, bevor er verwendet wird.
 
 ## Die App (was weitergegeben wird)
@@ -10,7 +10,7 @@ Lizenz und nötiger Quellenangabe eingetragen, bevor er verwendet wird.
 | Programmcode (`js/`, `index.html`, `css/`, `sw.js`) | eigener Code | MIT, siehe [LICENSE](LICENSE) |
 | Icons (`icon.svg`, `icons/`) | selbst gezeichnet | MIT |
 | Schriften | keine eigenen; es werden die Systemschriften des Geräts verwendet | – |
-| Spitzenmodell `models/spitze-fein-2026-12-01-cc51cb714554` | eigenes Netz, von Grund auf trainiert, ohne vortrainierte Gewichte, nur mit selbst erzeugten, simulierten Bildern | MIT |
+| Spitzenmodell `models/spitze-echt-2026-12-03-bf9cb7255603` | eigenes Netz, ohne fremde vortrainierte Gewichte: zuerst mit selbst erzeugten, simulierten Bildern trainiert, dann mit schmalen Ausschnitten (ca. 84 × 21 mm um die Pfeilspitze) aus eigenen Aufnahmen der eigenen Dartscheibe nachtrainiert. Die Aufnahmen selbst werden nicht veröffentlicht (Entscheidung des Nutzers 03.12.2026). | MIT |
 
 Fremde Bibliotheken, fremde Modelle oder fremde Daten enthält die App nicht. Sie lädt zur Laufzeit nichts von
 fremden Servern.
@@ -20,7 +20,7 @@ fremden Servern.
 | Teil | Herkunft | Lizenz |
 |---|---|---|
 | `tests/ki/spitze.html` lädt **onnxruntime-web 1.31.1** von cdn.jsdelivr.net (Vergleich von Tempo und Ergebnis) | Microsoft, https://github.com/microsoft/onnxruntime | MIT |
-| `tests/ki/spitze-fein-2026-12-01.onnx` | dasselbe eigene Spitzenmodell im ONNX-Format | MIT |
+| `tests/ki/spitze-echt-2026-12-03.onnx` | dasselbe eigene Spitzenmodell im ONNX-Format | MIT |
 
 ## Werkzeuge für das Training (werden nicht weitergegeben)
 
