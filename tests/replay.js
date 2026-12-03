@@ -114,7 +114,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   });
   const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
-  return { dir: r.dir, rows, extra, late, missed: info.missed || [] };
+  return { dir: r.dir, rows, extra, late, missed: info.missed || [], camera: (info.calib && info.calib.camera) || null };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */
@@ -123,7 +123,15 @@ export function summarize(results) {
   const n = results.reduce((s, r) => s + r.rows.length, 0), checked = results.reduce((s, r) => s + r.rows.filter((x) => x.truth?.checked).length, 0);
   return { aufnahmen: results.length, pfeile: n, bestaetigt: checked, damals: count('liveCat'), jetzt: count('replayCat'),
     zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0),
-    modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))) };
+    modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))), kameraDamals: liveCameraStats(results.map((r) => r.camera)) };
+}
+
+/** Kamera im Gerät (Exporte ab v47, je Aufnahme seit Kamerastart): Auflösung, Zeit je geholtem Bild, Bilder pro Sekunde */
+export function liveCameraStats(cams) {
+  const c = cams.filter((x) => x && Number.isFinite(x.grabMs));
+  if (!c.length) return null;
+  const avg = (k) => c.reduce((s, x) => s + x[k], 0) / c.length;
+  return { aufnahmen: c.length, aufloesung: [...new Set(c.map((x) => `${x.w}×${x.h}`))], grabMs: avg('grabMs'), proSek: avg('perSec') };
 }
 
 /**

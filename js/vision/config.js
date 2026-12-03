@@ -38,6 +38,18 @@ export const DETECTOR = {
 };
 
 /**
+ * Takt der Kameraschleife im Spiel (seit v47): so viele Bilder pro Sekunde werden geholt und ausgewertet. Das Holen und
+ * Verkleinern eines 4K-Bilds ist der größte Rechenaufwand (am PC ca. 70 ms je Bild, die Ruheprüfung der Erkennung 3 ms);
+ * in Ruhe genügen weniger Bilder, die erste Bewegung schaltet sofort zurück.
+ */
+export const LOOP = {
+  fps: 15, // normal (bis v46 immer)
+  idleFps: 5, // nach idleAfter ruhigen Bildern in Folge (Zähler `stable` der Erkennung) …
+  idleAfter: 30, // … (2 s bei 15 Bildern/s); ein Pfeil erscheint dann höchstens ca. 0,2 s später
+  pausedFps: 2, // Spiel pausiert: Bild nur noch für Anzeige und „neu erkennen“ holen, nicht auswerten
+};
+
+/**
  * Eigenes Spitzenmodell (Gewichte unter models/, Name mit den ersten 12 Zeichen der SHA-256-Prüfsumme; derselbe Name
  * steht in sw.js, build.ps1 prüft beides). Ein neues Modell bekommt immer einen neuen Namen.
  */

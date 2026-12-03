@@ -1,5 +1,16 @@
 // Kameradienst: ein gemeinsamer Videostream für Kalibrierung und Spiel.
 // Die Bilder bleiben auf dem Gerät – es gibt keine Übertragung an Server.
+import { LOOP } from './config.js';
+
+/**
+ * Takt der Kameraschleife im Spiel (seit v47): pausiert → LOOP.pausedFps; nach LOOP.idleAfter ruhigen Bildern in Folge
+ * (Erkennung bereit) → LOOP.idleFps; sonst LOOP.fps.
+ * @param {{ paused?: boolean, ready?: boolean, stable?: number }} [s]
+ */
+export function loopFps({ paused = false, ready = true, stable = 0 } = {}) {
+  if (paused) return LOOP.pausedFps;
+  return ready && stable >= LOOP.idleAfter ? LOOP.idleFps : LOOP.fps;
+}
 
 class CameraService {
   constructor() {
@@ -233,22 +244,25 @@ class CameraService {
     return true;
   }
 
-  /** Ruft fn() periodisch auf, solange die Kamera läuft; die Rechenzeit zählt zum Takt */
+  /** Ruft fn() periodisch auf, solange die Kamera läuft; die Rechenzeit zählt zum Takt (änderbar mit setLoopFps) */
   startLoop(fn, fps = 10) {
     this.stopLoop();
-    this.loopOn = true; this.frameAt = 0;
+    this.loopOn = true; this.frameAt = 0; this.loopFps = fps;
     this.watchFrames();
     const tick = () => {
       const t0 = performance.now();
       let wait = 15;
       if (this.active && this.nextFrame()) {
         try { fn(); } catch (e) { console.error(e); }
-        wait = Math.max(10, 1000 / fps - (performance.now() - t0));
+        wait = Math.max(10, 1000 / this.loopFps - (performance.now() - t0));
       }
       if (this.loopOn) this.loopTimer = setTimeout(tick, wait);
     };
     tick();
   }
+
+  /** Takt der laufenden Schleife ändern (gilt ab dem nächsten Bild) */
+  setLoopFps(fps) { if (fps > 0) this.loopFps = fps; }
 
   stopLoop() {
     this.loopOn = false;

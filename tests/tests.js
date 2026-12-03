@@ -806,7 +806,7 @@ const stressLog = [];
       steps.push({ type: 'dart', camId: `t:${k}`, late: false, at: k, det: detRecord(e, k < 2 ? 'testmodell' : null), after: await jpegOf(a.data, w, h, 0.92) });
     }
     const truth = darts.map((d, k) => ({ camId: `t:${k}`, label: scoreAt(d.x, d.y).label, checked: true }));
-    const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [] };
+    const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null, camera: { w: 2160, h: 3840, grabMs: 42.5, perSec: 7.5 } }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [] };
     const files = await roundFiles([rec]), zip = await zipFiles(files).arrayBuffer();
     const back = unzipFiles(zip), rounds = await loadRounds(zip);
     const res = rounds[0] ? replayRound(rounds[0], DartDetector) : null;
@@ -832,6 +832,21 @@ const stressLog = [];
     eq(rounds[0].info.steps[2].det.tipModel, null, 'dritter Pfeil: kein Modell geladen');
     const s = replayCheck.sum.modellDamals;
     ok(s && s.geladen === 2 && s.von === 3 && s.gerechnet === 1 && s.uebernommen === 0 && Math.abs(s.msMittel - 123.46) < 1e-9, `Modell damals: ${JSON.stringify(s)}`);
+    // Kamera im Gerät (seit v47): Auflösung, Zeit je geholtem Bild, Bilder pro Sekunde
+    const k = replayCheck.sum.kameraDamals;
+    ok(k && k.aufnahmen === 1 && k.aufloesung[0] === '2160×3840' && k.grabMs === 42.5 && k.proSek === 7.5, `Kamera damals: ${JSON.stringify(k)}`);
+  });
+  const { loopFps } = await import('../js/vision/camera.js');
+  const { LOOP } = await import('../js/vision/config.js');
+  test('Kameratakt (seit v47): nach 2 s ohne Bewegung weniger Bilder, erste Bewegung sofort zurück, Pause langsam', () => {
+    eq(loopFps({ ready: true, stable: 0 }), LOOP.fps, 'Bewegung');
+    eq(loopFps({ ready: true, stable: LOOP.idleAfter - 1 }), LOOP.fps, 'kurz ruhig');
+    eq(loopFps({ ready: true, stable: LOOP.idleAfter }), LOOP.idleFps, 'lange ruhig');
+    eq(loopFps({ ready: false, stable: 500 }), LOOP.fps, 'Autofokus noch nicht fertig');
+    eq(loopFps({ paused: true, stable: 0 }), LOOP.pausedFps, 'Pause');
+    ok(LOOP.idleFps < LOOP.fps && LOOP.pausedFps <= LOOP.idleFps, 'Ruhe- und Pausetakt langsamer als normal');
+    // ein Pfeil darf im Ruhetakt höchstens etwa 0,2 s später erscheinen; Ruhe erst nach mindestens 1 s
+    ok(1 / LOOP.idleFps <= 0.21 && LOOP.idleAfter / LOOP.fps >= 1, `Takt: ${JSON.stringify(LOOP)}`);
   });
   test('Rückfrage: Knöpfe ohne Doppelte, Vorschlag zuerst; bei verdeckter Spitze ist das richtige Feld meist ein Knopf', () => {
     eq(choiceLabels('S20', [{ label: 'S20' }, { label: 'S1' }, { label: 'S5' }, { label: 'T20' }]).join(','), 'S20,S1,S5', 'Knöpfe');

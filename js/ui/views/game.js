@@ -9,9 +9,9 @@ import { makeDart, parseLabel } from '../../core/board.js';
 import { Bot, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
 import { sfx, say } from '../../audio/sound.js';
-import { camera } from '../../vision/camera.js';
+import { camera, loopFps } from '../../vision/camera.js';
 import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests, choiceLabels } from '../../vision/detector.js';
-import { DECISION } from '../../vision/config.js';
+import { DECISION, LOOP } from '../../vision/config.js';
 import { healthCheck, boardCrop, cropH, uncropH, uncropPoint, refine, refineOrAuto, calibrationQuality, frameMetrics, pointsFromH, fitScore, boardShiftMm, edgeRefine } from '../../vision/calibration.js';
 import { applyH } from '../../vision/homography.js';
 import { zoomRect, placeVideo, sizeCanvas, drawBoard, drawMarker } from '../../vision/overlay.js';
@@ -378,7 +378,8 @@ export async function render(root, params) {
         needReadjust = true;
       }
       setupCrop(cal);
-      camera.startLoop(onFrame, 15);
+      grabStats = { n: 0, ms: 0, t0: performance.now() };
+      camera.startLoop(onFrame, LOOP.fps);
     } catch (e) {
       toast(`Kamera nicht verfügbar: ${e.message}`, 'err');
       inputMode = 'manual';
@@ -442,7 +443,9 @@ export async function render(root, params) {
     const tGrab = performance.now();
     const img = camera.grab({ crop, maxW: detMaxW });
     lastImg = img;
-    checkSpeed(performance.now() - tGrab);
+    const msGrab = performance.now() - tGrab;
+    grabStats.n++; grabStats.ms += msGrab;
+    checkSpeed(msGrab);
     // Erst anfangen, wenn der Autofokus zur Ruhe gekommen ist: Ein unscharfes Leerbild als Referenz würde
     // später überall Kantenreste ergeben
     if (!focusReady) {
@@ -461,7 +464,9 @@ export async function render(root, params) {
       if (cands.some((c) => c && detector.adoptEmpty(c))) toast('Es stecken schon Pfeile – sie werden gewertet.');
       firstSnap = null;
     }
-    const events = paused ? [] : detector.process(img);
+    // Pause (seit v47): Bild nur noch für Anzeige und „neu erkennen“ holen, nicht auswerten, langsamer Takt
+    if (paused) { camera.setLoopFps(loopFps({ paused: true })); detStatus = 'pausiert'; drawOverlay(); return; }
+    const events = detector.process(img);
     for (const ev of events) {
       // für „Erkennung speichern“: Bild vorher/nachher der letzten Pfeile (bleibt nur im Speicher)
       if ((ev.type === 'dart' || ev.type === 'reveal') && detector.lastRefBefore) {
@@ -471,7 +476,8 @@ export async function render(root, params) {
       if ((ev.type === 'dart' || ev.type === 'reveal') && rounds.mode !== 'off') {
         rounds.step(ev, img, { round: detector.round, before: detector.lastRawBefore || detector.lastRefBefore, fine: detLog.length && detLog[detLog.length - 1].tip?.x === ev.tip?.x ? detLog[detLog.length - 1].fine : null, camId: camKey(ev.id),
           tipModel: detector.opts.tipNet ? tipModelState.name : null,
-          calib: { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null, model: detector.getModel() } });
+          calib: { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null, model: detector.getModel(),
+            camera: { w: camera.resolution.w, h: camera.resolution.h, grabMs: grabStats.n ? Math.round((grabStats.ms / grabStats.n) * 10) / 10 : null, perSec: Math.round((grabStats.n / Math.max(1, (performance.now() - grabStats.t0) / 1000)) * 10) / 10 } } });
         rounds.finish(finalOf).catch((e) => console.warn(e));
       }
       if (ev.type === 'takeout') { saveDartModel(); const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
@@ -487,11 +493,15 @@ export async function render(root, params) {
       if (detector.isClear(img)) checkHealth(img);
     }
     drawOverlay();
+    // Ruhetakt (seit v47): nach 2 s ohne Bewegung weniger Bilder holen, die erste Bewegung schaltet zurück
+    camera.setLoopFps(loopFps({ ready: focusReady, stable: detector.stable }));
   }
 
   // Kommt das Gerät mit der hohen Auflösung nicht mit, auf die normale umstellen. Die ersten Bilder nach dem Start sind oft langsam (Fokus, Speicher anlegen): erst danach messen, und zwar den
   // Median über viele Bilder, damit einzelne Ausreißer nicht umschalten. Umgestellt wird nur für diese Sitzung.
   let grabN = 0, grabMs = 0, highOff = false;
+  // Bildholzeit und Bilder pro Sekunde seit dem Start der Kamera (für den Export, seit v47)
+  let grabStats = { n: 0, ms: 0, t0: performance.now() };
   const grabList = [];
   function checkSpeed(ms) {
     grabN++; grabMs += (ms - grabMs) / Math.min(grabN, 20);

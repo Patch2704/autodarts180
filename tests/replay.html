@@ -47,7 +47,9 @@
     const line = (o) => ['ohne Rückfrage richtig', 'Rückfrage richtig', 'Rückfrage falsch', 'falsch ohne Rückfrage', 'verpasst', 'Phantom', 'kein Pfeil, richtig', 'ohne Soll'].filter((k) => o[k]).map((k) => `${k} ${o[k]}`).join(' | ') || '–';
     const m = s.modellDamals;
     const mLine = m ? `\n  Spitzenmodell damals (im Gerät): geladen bei ${m.geladen} von ${m.von} Pfeilen${m.namen.length ? ` (${m.namen.join(', ')})` : ''}, gerechnet ${m.gerechnet}, übernommen ${m.uebernommen}, „nicht hier“ ${m.nichtHier}${m.msMittel != null ? `, Rechenzeit Ø ${Math.round(m.msMittel)} ms, höchstens ${Math.round(m.msMax)} ms` : ''}` : '\n  Spitzenmodell damals: nicht im Export (erst ab v46)';
-    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${mLine}\nFERTIG`;
+    const k = s.kameraDamals;
+    const kLine = k ? `\n  Kamera damals (im Gerät, je Aufnahme seit Kamerastart): ${k.aufloesung.join(', ')}, Bild holen Ø ${k.grabMs.toFixed(1)} ms, ${k.proSek.toFixed(1)} Bilder/s (${k.aufnahmen} Aufnahmen)` : '\n  Kamera damals: nicht im Export (erst ab v47)';
+    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${mLine}${kLine}\nFERTIG`;
     window.__done = true;
   }
   document.getElementById('f').onchange = async (e) => run(await Promise.all([...e.target.files].map((f) => f.arrayBuffer())));
