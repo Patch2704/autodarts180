@@ -618,7 +618,9 @@ export async function render(root, params) {
       held = null; clearTimeout(heldTimer);
       if (st.openVisit && p != null && !isBot(p) && st.openVisit.dartCount < 3) {
         toast(`Pfeile entfernt, aber nur ${st.openVisit.dartCount} Dart(s) erkannt – fehlenden Dart eintragen oder „Aufnahme beenden“.`, 'err');
-      } else toast(pending.length ? `Pfeile entfernt – noch ${pending.length} Treffer bestätigen` : 'Pfeile entfernt – bereit');
+      }
+      // kein „Pfeile entfernt – bereit“ mehr bei jedem Wechsel (seit v48): die Statuszeile im Kamerabild zeigt „bereit“,
+      // offene Rückfragen stehen ohnehin darüber
       // offene Pfeile, die nicht freigelegt wurden: jetzt doch nachfragen
       if (pending.some((pd) => pd.open)) { for (const pd of pending) pd.open = false; sfx('miss'); }
       draw();
@@ -734,7 +736,9 @@ export async function render(root, params) {
       drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
     }
     for (const pd of pending) if (pd.round === undefined || pd.round === detector.round) drawMarker(ctx, rect, pd.ev.tip.x, pd.ev.tip.y, `${pd.dart.label}?`, '#f5b83d');
-    camStatus.textContent = `Erkennung: ${detStatus || '…'}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
+    // ersetzt die früheren Hinweiszeilen unter dem Bild (seit v48): Pfeile ziehen, danach wirft ggf. der Bot
+    const takeout = detStatus === 'warte auf Entfernen', botNext = takeout && match.status === 'running' && st.currentPlayer != null && isBot(st.currentPlayer);
+    camStatus.textContent = `Erkennung: ${takeout ? 'Pfeile ziehen' : detStatus || '…'}${botNext ? ' · dann wirft der Bot' : ''}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
   }
 
   // ---------- Darstellung ----------
@@ -803,7 +807,7 @@ export async function render(root, params) {
       const d = sv?.darts[k], q = !d && pend[k - thrown], t = plan[k - thrown - pend.length];
       const add = canAdd && !q ? () => addManual(thrown + pend.length + 1) : null;
       if (q) {
-        visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : q.sure ? 'Wartet auf die Pfeile davor' : 'Antippen, um das Feld zu wählen', onclick: q.sure ? null : () => resolvePending('correct', q) }, q.dart.label, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
+        visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : q.sure ? 'Wartet auf die Pfeile davor' : 'Antippen, um das Feld zu wählen', onclick: q.sure ? null : q.open ? () => pendingDialog(q) : () => resolvePending('correct', q) }, q.dart.label, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
       } else if (d) {
         // unsicher gezählte Pfeile sehen aus wie alle anderen (Wunsch des Nutzers 02.12.2026); Antippen korrigiert
         visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''}`, title: 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
@@ -842,10 +846,9 @@ export async function render(root, params) {
         ? h('button', { class: 'btn primary', onclick: resetReference, title: 'Die Kamera erkennt das Herausziehen meist selbst' }, icon('hand'), 'Pfeile entfernt')
         : h('button', { class: 'btn', disabled: !ov || !ov.dartCount || botTurn || paused, onclick: () => { endVisit(match); if (inputMode === 'camera') { detector.awaitTakeout(); holdVisit(0); } save(); draw(); scheduleBot(); } }, icon('check'), 'Aufnahme beenden'),
       h('button', { class: 'btn', onclick: () => showMore(st) }, icon('more'), 'Mehr'));
-    const note = paused ? ['warn', 'Match pausiert.']
-      : waitingTakeout && botTurn && match.status === 'running' ? ['', 'Der Bot wirft, sobald deine Pfeile aus der Scheibe gezogen sind.']
-        : waitingTakeout && match.status === 'running' ? ['', 'Bitte Pfeile aus der Scheibe ziehen – die Kamera erkennt das automatisch.'] : null;
-    if (note) actionsEl.append(h('div', { class: `notice slim ${note[0]}` }, note[1]));
+    // Im Kameramodus keine Hinweiszeilen (Pfeile ziehen, Bot wartet, Pause): sie schoben das Kamerabild hin und her
+    // (Wunsch des Nutzers 03.12.2026, seit v48); den Zustand zeigt die Statuszeile im Kamerabild
+    if (paused && inputMode !== 'camera') actionsEl.append(h('div', { class: 'notice slim warn' }, 'Match pausiert.'));
 
     drawLog(st);
     drawOverlay();
@@ -984,31 +987,39 @@ export async function render(root, params) {
     } else toast('Der letzte Pfeil gehört nicht zur aktuellen Aufnahme');
   }
 
+  // Auswahl statt Tastenfeld: der Vorschlag und die wahrscheinlichsten Nachbarfelder als Knöpfe
+  function pickButtons(pd, cls, before = null) {
+    return choiceLabels(pd.dart.label, pd.alts || []).map((l, i) =>
+      h('button', { class: `btn sm ${i === 0 ? cls : ''}`, onclick: () => { if (before) before(); resolvePending('pick', pd, l); } }, l));
+  }
+
   function drawPending() {
     clear(pendingEl);
-    if (!pending.length) return;
-    const pd = pending.find((q) => !q.sure) || pending[0];
-    // Auswahl statt Tastenfeld: der Vorschlag und die wahrscheinlichsten Nachbarfelder als Knöpfe
-    const choices = choiceLabels(pd.dart.label, pd.alts || []);
-    const pick = (cls) => choices.map((l, i) => h('button', { class: `btn sm ${i === 0 ? cls : ''}`, onclick: () => resolvePending('pick', pd, l) }, l));
-    if (pd.open) {
-      // kein Rückfrage-Fenster: nur ein Hinweis; wer will, wählt schon jetzt
-      pendingEl.append(h('div', { class: 'notice' },
-        h('div', {}, `Pfeil offen (Vorschlag ${pd.dart.label}, ${Math.round(pd.ev.conf * 100)} %): Zieh zuerst die Pfeile, die ihn verdecken – dann wird er automatisch neu erkannt und gezählt.`),
-        h('div', { class: 'row', style: { marginTop: '6px', flexWrap: 'wrap' } },
-          ...pick(''),
-          h('button', { class: 'btn sm', onclick: () => recapturePending(pd) }, icon('refresh'), 'Neu erkennen'),
-          h('button', { class: 'btn sm ghost', onclick: () => resolvePending('correct', pd) }, icon('edit'), 'Anderes Feld'))));
-      return;
-    }
+    // Offene Pfeile (Spitze verdeckt) stehen nur im Feld der Aufnahme („offen“, antippen → pendingDialog); früher stand
+    // hier zusätzlich ein Hinweis, der das Kamerabild verschob (seit v48 nicht mehr). Gefragt wird nur bei echter Rückfrage.
+    const pd = pending.find((q) => !q.sure && !q.open);
+    if (!pd) return;
     const reasons = pd.ev.reasons?.length ? pd.ev.reasons.join(', ') : 'geringe Sicherheit';
     pendingEl.append(h('div', { class: 'pending-box' },
       h('div', { style: { fontWeight: 750 } }, `Welches Feld? Vorschlag ${pd.dart.label} (${pd.dart.score} Punkte)`),
       h('div', { class: 'small muted' }, `Konfidenz ${Math.round(pd.ev.conf * 100)} % – ${reasons}${pending.length > 1 ? ` · ${pending.length - 1} weitere wartend` : ''}`),
       h('div', { class: 'row', style: { marginTop: '8px', flexWrap: 'wrap' } },
-        ...pick('primary'),
-        h('button', { class: 'btn sm', onclick: () => resolvePending('correct') }, icon('edit'), 'Anderes Feld'),
-        h('button', { class: 'btn sm ghost', onclick: () => resolvePending('discard') }, icon('x'), 'Kein Pfeil'))));
+        ...pickButtons(pd, 'primary'),
+        h('button', { class: 'btn sm', onclick: () => resolvePending('correct', pd) }, icon('edit'), 'Anderes Feld'),
+        h('button', { class: 'btn sm ghost', onclick: () => resolvePending('discard', pd) }, icon('x'), 'Kein Pfeil'))));
+  }
+
+  /** Offener Pfeil angetippt: Feld schon jetzt wählen oder neu erkennen (sonst wird er beim Ziehen automatisch gewertet) */
+  function pendingDialog(pd) {
+    const close = modal({
+      title: `Pfeil offen: Vorschlag ${pd.dart.label}`,
+      body: h('div', { class: 'stack' },
+        h('div', { class: 'small muted' }, `Sicherheit ${Math.round(pd.ev.conf * 100)} %. Die Spitze ist verdeckt – sobald die Pfeile davor gezogen sind, wird er automatisch neu erkannt und gezählt. Oder jetzt wählen:`),
+        h('div', { class: 'row', style: { flexWrap: 'wrap' } },
+          ...pickButtons(pd, 'primary', () => close()),
+          h('button', { class: 'btn sm', onclick: () => { close(); recapturePending(pd); } }, icon('refresh'), 'Neu erkennen'),
+          h('button', { class: 'btn sm ghost', onclick: () => { close(); resolvePending('correct', pd); } }, icon('edit'), 'Anderes Feld'))),
+    });
   }
 
   /** „Neu erkennen“: den offenen Pfeil jetzt neu auswerten (z. B. nachdem der Pfeil davor gezogen wurde) */

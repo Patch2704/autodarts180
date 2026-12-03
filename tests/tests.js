@@ -1,5 +1,5 @@
 import { makeDart, parseLabel, scoreAt, targetPoint, SEGMENTS } from '../js/core/board.js';
-import { findCheckouts, checkoutInfo, isOneDartFinish } from '../js/core/checkout.js';
+import { findCheckouts, checkoutInfo, isOneDartFinish, STANDARD_CHECKOUTS, standardCheckout } from '../js/core/checkout.js';
 import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit, confirmDart } from '../js/core/x01.js';
 import { matchStats } from '../js/core/stats.js';
 import { simulateAverage, calibrateSigma, PERSONALITIES, Bot } from '../js/core/bot.js';
@@ -88,6 +88,37 @@ test('Checkout: Setup-Vorschlag wenn kein Finish möglich', () => {
 test('Checkout: Ein-Dart-Finish', () => {
   ok(isOneDartFinish(40) && isOneDartFinish(50) && !isOneDartFinish(41) && !isOneDartFinish(42), 'DO');
   ok(isOneDartFinish(57, { outMode: 'master' }), 'MO T19');
+});
+test('Checkout: Standardwege wie auf der Profi-Tabelle (seit v48)', () => {
+  const bogey = new Set([169, 168, 166, 165, 163, 162, 159]);
+  const lbl = (r) => r.map((d) => d.label).join(' ');
+  for (let r = 2; r <= 170; r++) {
+    const std = STANDARD_CHECKOUTS.get(r);
+    if (bogey.has(r)) { ok(!std, `Bogey ${r} ohne Weg`); continue; }
+    ok(std && std.length >= 1 && std.length <= 3, `Rest ${r}: Weg vorhanden`);
+    eq(std.reduce((a, d) => a + d.score, 0), r, `Rest ${r}: Summe von ${lbl(std)}`);
+    ok(std[std.length - 1].mult === 2, `Rest ${r}: endet auf Doppel (${lbl(std)})`);
+    ok(std.slice(0, -1).every((d) => d.score > 0), `Rest ${r}: keine leeren Würfe`);
+    // mit 3 Darts in der Hand ist der Standardweg die Empfehlung
+    eq(lbl(findCheckouts(r, 3)[0].darts), lbl(std), `Rest ${r} mit 3 Darts`);
+    // mit 2 Darts: der Standardweg, wenn er höchstens 2 Darts braucht; sonst gibt es auch keinen anderen 2-Dart-Weg
+    const two = findCheckouts(r, 2);
+    if (std.length <= 2) eq(lbl(two[0].darts), lbl(std), `Rest ${r} mit 2 Darts`);
+    else eq(two.length, 0, `Rest ${r}: mit 2 Darts nicht zu beenden`);
+    // mit 1 Dart: nur, was direkt geht (50 = Bull)
+    const one = findCheckouts(r, 1);
+    if (r <= 40 && r % 2 === 0) eq(lbl(one[0].darts), `D${r / 2}`, `Rest ${r} mit 1 Dart`);
+    else if (r === 50) eq(lbl(one[0].darts), 'Bull', 'Rest 50 mit 1 Dart');
+    else eq(one.length, 0, `Rest ${r}: mit 1 Dart nicht zu beenden`);
+  }
+  // bekannte Wege als Stichprobe
+  for (const [r, w] of [[170, 'T20 T20 Bull'], [167, 'T20 T19 Bull'], [160, 'T20 T20 D20'], [141, 'T20 T19 D12'], [121, 'T20 T11 D14'],
+    [110, 'T20 Bull'], [100, 'T20 D20'], [99, 'T19 S10 D16'], [81, 'T19 D12'], [60, 'S20 D20'], [41, 'S9 D16'], [36, 'D18'], [3, 'S1 D1']]) eq(lbl(findCheckouts(r, 3)[0].darts), w, `Rest ${r}`);
+  // andere Regeln: kein Standardweg, die Berechnung bleibt
+  ok(!standardCheckout(100, 3, { outMode: 'master' }) && !standardCheckout(170, 3, { bullIsDouble: false }), 'nur Double-Out mit Bull als Doppel');
+  eq(findCheckouts(170, 3, { bullIsDouble: false }).length, 0, '170 ohne Bull als Doppel');
+  // Nach einem Fehlwurf neu: 100 → S20 getroffen → 80 mit 2 Darts → T20 D10
+  eq(lbl(checkoutInfo(80, 2).routes[0].darts), 'T20 D10', 'Neuberechnung');
 });
 
 // ---------- X01 ----------

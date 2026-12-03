@@ -209,7 +209,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pcard.active .rem { color: var(--text); }
 .pcard .meta { display: flex; gap: 10px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
 .pcard .meta b { color: var(--text); font-variant-numeric: tabular-nums; }
-.pcard .last { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.pcard .last { font-size: 12.5px; color: var(--muted); margin-top: 2px; min-height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .visit { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 8px; align-items: stretch; }
 .dslot {
@@ -285,6 +285,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .pcard { padding: 8px 12px; }
   .pcard .rem { font-size: clamp(40px, 12vw, 72px); margin: 2px 0; }
   .pcard .legs { top: 8px; }
+  /* feste Höhe der Spielerkarten: Werte und „Letzte“ dürfen das Kamerabild nicht verschieben (seit v48) */
+  .game.cam-mode .pcard .meta { row-gap: 0; height: 2.9em; overflow: hidden; align-content: flex-start; }
 }
 
 /* ---------- Kamera / Kalibrierung ---------- */
