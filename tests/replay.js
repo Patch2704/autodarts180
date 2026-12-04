@@ -114,7 +114,8 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   });
   const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
-  return { dir: r.dir, rows, extra, late, missed: info.missed || [], camera: (info.calib && info.calib.camera) || null };
+  // bounced: als Abpraller mit 0 gezählte Darts (Exporte ab v50; null = nicht aufgezeichnet)
+  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */
@@ -123,6 +124,8 @@ export function summarize(results) {
   const n = results.reduce((s, r) => s + r.rows.length, 0), checked = results.reduce((s, r) => s + r.rows.filter((x) => x.truth?.checked).length, 0);
   return { aufnahmen: results.length, pfeile: n, bestaetigt: checked, damals: count('liveCat'), jetzt: count('replayCat'),
     zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0),
+    // Abpraller (seit v50 im Export): Darts gesamt, Aufnahmen mit Abpraller, Aufnahmen, in denen es aufgezeichnet ist
+    abpraller: { darts: results.reduce((s, r) => s + (r.bounced || 0), 0), aufnahmen: results.filter((r) => r.bounced > 0).length, bekannt: results.filter((r) => r.bounced != null).length },
     modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))), kameraDamals: liveCameraStats(results.map((r) => r.camera)) };
 }
 

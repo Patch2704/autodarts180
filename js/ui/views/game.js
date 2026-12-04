@@ -63,14 +63,17 @@ export async function render(root, params) {
   /** Was im Spiel zu diesen Kamera-Pfeilen steht (für die Soll-Liste einer gesammelten Aufnahme) */
   function finalOf(camIds) {
     const set = new Set(camIds), darts = [], manual = [];
+    let bounced = 0;
     for (const leg of match.legs) for (const v of leg.visits) {
       if (!v.darts.some((d) => set.has(d.camId))) continue;
       for (const d of v.darts) {
         if (set.has(d.camId)) darts.push({ camId: d.camId, label: d.label, checked: !!(d.confirmed || d.corrected), corrected: !!d.corrected, original: d.original?.label ?? null });
+        // beim Ziehen fehlte der Pfeil, als Abpraller mit 0 gezählt (seit v49; im Export eigenes Feld seit v50, vorher unter „von Hand“)
+        else if (d.bounce) bounced++;
         else if (d.source !== 'camera') manual.push(d.label);
       }
     }
-    return { darts, manual };
+    return { darts, manual, bounced };
   }
   /** Der Spieler hat das Feld eines Kamera-Pfeils festgelegt */
   function noteTruth(dart, label) {

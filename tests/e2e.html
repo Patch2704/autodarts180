@@ -62,6 +62,11 @@
   // unsicher=auto|ask: Verhalten bei unsicheren Pfeilen für diesen Test (seit v43, Standard auto); danach wieder wie vorher
   const oldUnsure = st.settings.get('uncertain');
   if (q.get('unsicher')) await st.settings.set('uncertain', q.get('unsicher'));
+  // sammeln=all: Aufnahmen wie in der App sammeln; am Ende steht im Protokoll, was davon im Export stünde (Soll-Liste, von
+  // Hand, Abpraller), danach werden genau diese Aufnahmen wieder gelöscht
+  const oldCollect = st.settings.get('collectRounds'), dbm = q.get('sammeln') ? await imp('js/data/db.js') : null;
+  const samplesBefore = dbm ? new Set((await dbm.db.all('samples')).map((x) => x.id)) : null;
+  if (q.get('sammeln')) await st.settings.set('collectRounds', q.get('sammeln'));
   // Kalibrierung wie von der App: automatisch aus dem Bild (nicht aus der Wahrheit)
   g.putImageData(frames[0], 0, 0);
   const half = document.createElement('canvas'); half.width = 720; half.height = Math.round(720 * H / W); half.getContext('2d').drawImage(cv, 0, 0, half.width, half.height);
@@ -150,6 +155,13 @@
   // bleib=1: Spiel bleibt offen (zum Ansehen des Layouts); Match und Kalibrierung bleiben dann im Testbrowser
   if (q.get('bleib')) { window.__e2e.done = true; log('FERTIG (Spiel bleibt offen)'); throw new Error('bleib'); }
   w.location.hash = '#/dashboard'; await sleep(300);
+  if (dbm) {
+    await sleep(1500); // die letzte Aufnahme wird beim Verlassen des Spiels gespeichert
+    const neu = (await dbm.db.all('samples')).filter((x) => x.kind === 'aufnahme' && !samplesBefore.has(x.id)).sort((a, b) => a.at - b.at);
+    log(`Gesammelte Aufnahmen (${neu.length}): ${neu.map((r) => `${r.truth.map((t) => t.label).join(' ')}${r.missed.length ? ` | von Hand ${r.missed.join(' ')}` : ''}${r.bounced ? ` | abgeprallt ${r.bounced}` : ''}`).join(' · ')}`);
+    for (const r of neu) await dbm.db.del('samples', r.id);
+    await st.settings.set('collectRounds', oldCollect);
+  }
   if (q.get('thr')) st.settings.set('confThreshold', oldThr);
   if (q.get('modell')) await st.settings.set('tipModel', oldModel);
   if (q.get('unsicher')) await st.settings.set('uncertain', oldUnsure);

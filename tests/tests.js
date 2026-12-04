@@ -853,7 +853,7 @@ const stressLog = [];
       steps.push({ type: 'dart', camId: `t:${k}`, late: false, at: k, det: detRecord(e, k < 2 ? 'testmodell' : null), after: await jpegOf(a.data, w, h, 0.92) });
     }
     const truth = darts.map((d, k) => ({ camId: `t:${k}`, label: scoreAt(d.x, d.y).label, checked: true }));
-    const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null, camera: { w: 2160, h: 3840, grabMs: 42.5, perSec: 7.5 } }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [] };
+    const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null, camera: { w: 2160, h: 3840, grabMs: 42.5, perSec: 7.5 } }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [], bounced: 1 };
     const files = await roundFiles([rec]), zip = await zipFiles(files).arrayBuffer();
     const back = unzipFiles(zip), rounds = await loadRounds(zip);
     const res = rounds[0] ? replayRound(rounds[0], DartDetector) : null;
@@ -882,6 +882,10 @@ const stressLog = [];
     // Kamera im Gerät (seit v47): Auflösung, Zeit je geholtem Bild, Bilder pro Sekunde
     const k = replayCheck.sum.kameraDamals;
     ok(k && k.aufnahmen === 1 && k.aufloesung[0] === '2160×3840' && k.grabMs === 42.5 && k.proSek === 7.5, `Kamera damals: ${JSON.stringify(k)}`);
+    // Abpraller (seit v50): eigenes Feld im Export, Abspieltest zählt sie
+    eq(rounds[0].info.bounced, 1, 'Abpraller im Export'); eq(res.bounced, 1, 'Abpraller im Abspieltest');
+    const a = replayCheck.sum.abpraller;
+    ok(a.darts === 1 && a.aufnahmen === 1 && a.bekannt === 1, `Abpraller zusammen: ${JSON.stringify(a)}`);
   });
   const { loopFps } = await import('../js/vision/camera.js');
   const { LOOP } = await import('../js/vision/config.js');

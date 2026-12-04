@@ -121,7 +121,7 @@ async function saveRound(r, finalOf, version, mode) {
   }
   const rec = {
     id: `aufnahme-${r.id}`, kind: 'aufnahme', format: 2, at: r.at, version, mode, problem: r.problem, calib: r.calib,
-    start: await r.start, steps, truth, missed: f.manual,
+    start: await r.start, steps, truth, missed: f.manual, bounced: f.bounced ?? 0,
   };
   await db.put('samples', rec);
   // älteste Aufnahmen über dem Limit löschen
@@ -152,6 +152,8 @@ export async function roundFiles(rounds, old = []) {
   for (const r of rounds.slice().sort((a, b) => a.at - b.at)) {
     const dir = `${new Date(r.at).toISOString().slice(0, 19).replace(/[:T]/g, '-')}-${r.id.slice(-5)}`;
     const info = { format: 2, at: new Date(r.at).toISOString(), version: r.version, mode: r.mode, problem: r.problem, calib: r.calib, start: '0-start.jpg', steps: [], truth: r.truth, missed: r.missed };
+    // Abpraller (seit v50): so viele Darts dieser Aufnahme fehlten beim Ziehen und zählten mit 0; fehlt bei älteren Aufnahmen
+    if (r.bounced != null) info.bounced = r.bounced;
     files.push({ name: `aufnahmen/${dir}/0-start.jpg`, data: await bytesOf(r.start) });
     let n = 0;
     for (const s of r.steps) {
@@ -169,7 +171,7 @@ export async function roundFiles(rounds, old = []) {
     files.push({ name: `aufnahmen/${dir}/info.json`, data: JSON.stringify(info, null, 1) });
   }
   if (old.length) files.push({ name: 'alt/einzelbilder.json', data: JSON.stringify(old) });
-  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert).\nAbspielen: tests/replay.html\n' });
+  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert); missed = von Hand eingetragene Darts, bounced = so viele Darts fehlten beim Ziehen und zählten als Abpraller mit 0 (seit v50).\nAbspielen: tests/replay.html\n' });
   return files;
 }
 
