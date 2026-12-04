@@ -77,6 +77,9 @@
   w.location.hash = `#/game/${m.id}`;
   await sleep(6000);
   const doc = fr.contentDocument;
+  // alle eingeblendeten Meldungen mitschreiben (Fehlermeldungen mit „FEHLER“)
+  const toastLog = [];
+  new w.MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('toast')) toastLog.push(`${n.classList.contains('err') ? 'FEHLER ' : ''}${n.textContent}`); }).observe(doc.body, { childList: true, subtree: true });
   log(`Kamera ${W}×${H}, Blick ${deg}°/${tilt}°, Status: ${doc.querySelector('.cam-status')?.textContent}`);
   const rng = mulberry32(Number(q.get('seed') ?? 7));
   const truth = [], asked = [], truthPos = [];
@@ -92,7 +95,10 @@
     const darts = [];
     for (let k = 0; k < 3; k++) {
       const a = rng() * 2 * Math.PI, r = 12 + rng() * 150, x = r * Math.cos(a), y = r * Math.sin(a);
-      darts.push(D.randomDart(rng, x, y, q.get('preset') ? { preset: q.get('preset'), maxTilt: 25 } : { preset: 'user', up: 20 }));
+      const dart = D.randomDart(rng, x, y, q.get('preset') ? { preset: q.get('preset'), maxTilt: 25 } : { preset: 'user', up: 20 });
+      // abpraller=N: in der ersten Aufnahme prallen die letzten N Pfeile ab (stecken nicht, zählen 0; seit v49)
+      if (v === 0 && k >= 3 - Number(q.get('abpraller') || 0)) { truth.push('Miss'); truthPos.push('abgeprallt'); await sleep(2500); continue; }
+      darts.push(dart);
       truth.push(scoreAt(x, y).label); truthPos.push(`${x.toFixed(1)},${y.toFixed(1)}`);
       doSlip(); setScene(darts);
       await sleep(2500);
@@ -140,6 +146,7 @@
   log(`Anzeige vor dem Ziehen → danach: ${shownLog.join(' · ')}`);
   if (q.get('bot')) log(`Bot-Aufnahmen vor dem Ziehen / danach: ${botLog.join(', ')} (Folge der Spieler: ${(await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).map((x) => (x.p ? 'B' : 'T') + x.darts.length).join(' ')})`);
   log('Hinweise: ' + [...doc.querySelectorAll('.notice')].map((n) => n.textContent).join(' | '));
+  log('Meldungen: ' + (toastLog.join(' | ') || 'keine'));
   // bleib=1: Spiel bleibt offen (zum Ansehen des Layouts); Match und Kalibrierung bleiben dann im Testbrowser
   if (q.get('bleib')) { window.__e2e.done = true; log('FERTIG (Spiel bleibt offen)'); throw new Error('bleib'); }
   w.location.hash = '#/dashboard'; await sleep(300);

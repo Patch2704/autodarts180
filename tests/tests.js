@@ -241,6 +241,22 @@ test('X01: unsicher gezählter Dart: Markierung bleibt gespeichert, Bestätigen 
   ok(!v.darts[1].unsure && v.darts[1].corrected && v.darts[1].original.label === 'T5', 'Korrigieren');
   eq(replay(m).current.rem, [501 - 23, 501]);
 });
+test('X01: Abpraller zählt als Dart mit 0 Punkten, Aufnahme danach normal beendet (seit v49)', () => {
+  const m = createMatch({ players: P2 });
+  addDart(m, { ...D('S20'), source: 'camera', camId: 'k:1' });
+  addDart(m, { ...D('S13'), source: 'camera', camId: 'k:2' });
+  // beim Ziehen fehlte der dritte Pfeil: die App trägt ihn als abgeprallt ein
+  const res = addDart(m, { ...D('Miss'), source: 'auto', bounce: true });
+  ok(res.visit.closed, 'Aufnahme beendet');
+  ok(m.legs[0].visits[0].darts[2].bounce, 'Kennzeichen „abgeprallt“ gespeichert');
+  eq(replay(m).currentPlayer, 1, 'der nächste Spieler ist dran');
+  eq(replay(m).current.rem, [501 - 33, 501]);
+  const ps = matchStats(m).players[0];
+  eq(ps.darts, 3, 'zählt als geworfener Dart'); eq(ps.cameraDarts, 2, 'nicht als Kamera-Treffer');
+  // Korrigieren (doch ein Treffer) nimmt das Kennzeichen weg
+  replaceDart(m, 0, 0, 2, D('S1'));
+  ok(!m.legs[0].visits[0].darts[2].bounce, 'Korrektur'); eq(replay(m).current.rem, [501 - 34, 501]);
+});
 test('X01: Dart löschen', () => {
   const m = createMatch({ players: P2 });
   throwAll(m, ['T20', 'T19']);

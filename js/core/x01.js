@@ -123,6 +123,7 @@ function cleanDart(d) {
   if (d.camId) out.camId = String(d.camId);
   if (d.revealed) out.revealed = true;
   if (d.unsure) out.unsure = true; // Kamera-Pfeil ohne Rückfrage gezählt, obwohl unsicher (seit v43; Anzeige „?“)
+  if (d.bounce) out.bounce = true; // abgeprallt: beim Ziehen fehlte der Pfeil, zählt 0 (seit v49)
   return out;
 }
 

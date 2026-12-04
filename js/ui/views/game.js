@@ -166,12 +166,35 @@ export async function render(root, params) {
   function commitCamera(dart, round) {
     let st = replay(match);
     if (st.openVisit && !isBot(st.currentPlayer) && st.openVisit.dartCount > 0 && visitRound < round) {
-      endVisit(match); save();
-      toast(`Aufnahme mit ${st.openVisit.dartCount} Dart${st.openVisit.dartCount > 1 ? 's' : ''} beendet – die Pfeile waren schon gezogen.`, 'err');
+      // bis v48 Fehlermeldung „Aufnahme mit n Darts beendet“; jetzt wie beim Ziehen: die fehlenden Darts sind Abpraller
+      fillBounced();
       st = replay(match);
     }
     if (st.currentPlayer != null && isBot(st.currentPlayer)) { deferred.push({ dart, round }); draw(); scheduleBot(); return; }
     commit(dart, round);
+  }
+
+  /**
+   * Abpraller (seit v49, Wunsch des Nutzers 04.12.2026): Ein abgeprallter Pfeil steckt nicht und wird nicht erkannt. Sind
+   * die Pfeile einer Aufnahme mit weniger als 3 Darts gezogen, zählen die fehlenden Darts als 0 („Miss“, abgeprallt) und
+   * die Aufnahme endet ganz normal, ohne Fehlermeldung (bis v48: Meldung „nur n Darts erkannt“, die Aufnahme blieb offen).
+   * Wurde doch ein steckender Pfeil übersehen, korrigiert Antippen von Dart 1–3.
+   */
+  function closeBounced() {
+    const st = replay(match), p = st.currentPlayer;
+    if (inputMode !== 'camera' || paused || match.status !== 'running' || !st.openVisit || p == null || isBot(p)) return false;
+    // nur, wenn die Pfeile dieser Aufnahme schon gezogen sind und kein Treffer mehr auf das Verbuchen wartet
+    // (sonst nach dem Verbuchen erneut, aus flushPending)
+    if (visitRound >= detector.round || pending.some((q) => !q.replaces)) return false;
+    fillBounced();
+    return true;
+  }
+  /** Fehlende Darts der offenen Aufnahme als abgeprallt (0 Punkte) verbuchen; die Pfeile sind schon gezogen */
+  function fillBounced() {
+    const ov = replay(match).openVisit;
+    for (let k = ov ? ov.darts.length : 3; k < 3 && match.status === 'running' && replay(match).openVisit; k++) {
+      commit({ ...makeDart(0), source: 'auto', bounce: true }, visitRound);
+    }
   }
 
   /** Würde dieser Pfeil das Leg beenden oder überwerfen? (Probelauf auf einer Kopie des Matches) */
@@ -616,13 +639,12 @@ export async function render(root, params) {
     if (ev.type === 'takeout') {
       hideMarkers();
       held = null; clearTimeout(heldTimer);
-      if (st.openVisit && p != null && !isBot(p) && st.openVisit.dartCount < 3) {
-        toast(`Pfeile entfernt, aber nur ${st.openVisit.dartCount} Dart(s) erkannt – fehlenden Dart eintragen oder „Aufnahme beenden“.`, 'err');
-      }
       // kein „Pfeile entfernt – bereit“ mehr bei jedem Wechsel (seit v48): die Statuszeile im Kamerabild zeigt „bereit“,
       // offene Rückfragen stehen ohnehin darüber
       // offene Pfeile, die nicht freigelegt wurden: jetzt doch nachfragen
       if (pending.some((pd) => pd.open)) { for (const pd of pending) pd.open = false; sfx('miss'); }
+      // weniger als 3 Darts gezählt und alles gezogen: die übrigen sind abgeprallt (seit v49, keine Fehlermeldung mehr)
+      closeBounced();
       draw();
       scheduleBot();
       return;
@@ -661,6 +683,8 @@ export async function render(root, params) {
   /** Pfeile in der Warteschlange, die feststehen, der Reihe nach verbuchen */
   function flushPending() {
     while (pending.length && pending[0].sure) { const pd = pending.shift(); commitCamera(pd.dart, pd.round); }
+    // nach dem Ziehen bestätigt und noch keine 3 Darts: der Rest ist abgeprallt
+    if (!pending.length) closeBounced();
     draw();
   }
 
@@ -811,7 +835,7 @@ export async function render(root, params) {
       } else if (d) {
         // unsicher gezählte Pfeile sehen aus wie alle anderen (Wunsch des Nutzers 02.12.2026); Antippen korrigiert
         visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''}`, title: 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
-          d.source === 'camera' ? icon('camera', 'cam') : null, d.label, h('small', {}, d.points)));
+          d.source === 'camera' ? icon('camera', 'cam') : null, d.label, h('small', {}, d.bounce ? 'abgeprallt' : d.points)));
       } else if (t) {
         visitEl.append(h('div', { class: 'dslot empty target', title: add ? 'Vorgeschlagenes Feld – antippen, um einen Dart von Hand einzutragen' : 'Vorgeschlagenes Feld', onclick: add }, t.label, h('small', {}, t.note || `Dart ${k + 1} · Ziel`)));
       } else {
