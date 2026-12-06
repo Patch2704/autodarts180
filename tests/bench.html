@@ -24,6 +24,8 @@
   if (q.get('modellUrl')) { const { loadTipNet } = await import('../js/vision/tipnet.js'); detectorOpts = { tipNet: await loadTipNet(q.get('modellUrl')) }; }
   // draht=0: Modell wie bis v44 erst ab 3 mm Abstand übernehmen (Vergleich)
   if (q.get('draht') === '0') { const { DECISION } = await import('../js/vision/config.js'); DECISION.tipDisagreeMm = 3; }
+  // halter=0: verschobene Gegenstände neben der Scheibe wie bis v50 nicht als erklärt werten (Vergleich)
+  if (q.get('halter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.movedMaxMm = 0; }
   if (detectorOpts.tipNet) out.textContent = `läuft … mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ', ohne Drahtfälle (wie bis v44)' : ''}`;
   for (const seed of seeds) await benchmark(seed, (r) => {
     window.__rows.push(r);

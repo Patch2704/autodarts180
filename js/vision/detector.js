@@ -414,7 +414,15 @@ export class DartDetector {
     // Ausrichtung nur an der Scheibenebene (LED-Arme, Wand und Pfeile liegen in anderer Entfernung)
     this.planeIdx = Int32Array.from(roi.filter((p) => { const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 224 * 224; }));
     this.inside = new Uint8Array(w * h);
-    for (const p of roi) { const b = applyH(this.Hinv, p % w, (p / w) | 0); if (Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 222 * 222) this.inside[p] = 1; }
+    // onBoard: Scheibe mit Rand (bis 230 mm); sie verschiebt sich nie gegen die Referenz und erklärt in movedObject nichts
+    this.onBoard = new Uint8Array(w * h);
+    for (const p of roi) {
+      const b = applyH(this.Hinv, p % w, (p / w) | 0);
+      if (!Number.isFinite(b.x)) continue;
+      const r2 = b.x * b.x + b.y * b.y;
+      if (r2 <= 222 * 222) this.inside[p] = 1;
+      if (r2 <= 230 * 230) this.onBoard[p] = 1;
+    }
     // Bewegungskontrolle nur auf der Scheibe selbst (Personen, Monitore daneben stören nicht)
     this.boardIdx = Int32Array.from(roi.filter((p, k) => { if (k % 3) return false; const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 230 * 230; }));
     { const q0 = applyH(this.Hpx, 0, 0), qx = applyH(this.Hpx, 10, 0), qy = applyH(this.Hpx, 0, 10); this.pxPerMm = Math.max(Math.hypot(qx.x - q0.x, qx.y - q0.y), Math.hypot(qy.x - q0.x, qy.y - q0.y)) / 10; }
@@ -1487,6 +1495,44 @@ export class DartDetector {
     return n ? out / n : 0;
   }
 
+  /**
+   * Verschobener Gegenstand neben der Scheibe (seit v51): Lässt sich der Fleck durch eine einzige Verschiebung der
+   * Referenz um bis zu movedMaxMm erklären, ist nichts Neues hinzugekommen. Echter Fall (Export v50): Die Halterung des
+   * LED-Rings verrutschte beim Ziehen um 7 px und zählte als Pfeil (Miss); sie hielt danach auch „Scheibe leer“ auf.
+   * Ein neuer Pfeil, auch sein Flight neben der Scheibe, steht so nirgends in der Referenz. Stellen steckender Pfeile
+   * zählen nicht als Erklärung (ein neuer Flight direkt neben einem gleichen alten bleibt neu), die Scheibe bis 230 mm
+   * auch nicht: Sie bewegt sich nie gegen die Referenz, und ihr schwarzer Rand „erklärte“ sonst jeden gleichförmig
+   * schwarzen Flight knapp neben ihr (Simulation, Reihe 3101; die echte Halterung lag ganz außerhalb, 229–383 mm).
+   */
+  movedObject(px) {
+    const { w, h, cur, refImg, occ, onBoard } = this;
+    if (!this.opts.movedMaxMm || !cur || !refImg || !this.pxPerMm) return false;
+    const S = Math.max(6, Math.min(24, Math.round(this.opts.movedMaxMm * this.pxPerMm)));
+    const step = Math.max(1, Math.floor(px.length / 150)), M = 14;
+    const sx = [], sy = [];
+    for (let k = 0; k < px.length; k += step) { sx.push(px[k] % w); sy.push((px[k] / w) | 0); }
+    const n = sx.length, maxOut = this.opts.movedResidual * n;
+    // Schritt 2: der Vergleich lässt ±1 px zu, so ist jede ganzzahlige Verschiebung abgedeckt
+    for (let dy = -S; dy <= S; dy += 2) for (let dx = -S; dx <= S; dx += 2) {
+      let out = 0;
+      for (let k = 0; k < n && out <= maxOut; k++) {
+        const x = sx[k] + dx, y = sy[k] + dy;
+        if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) { out++; continue; }
+        const q = y * w + x;
+        if ((occ && occ[q]) || (onBoard && onBoard[q])) { out++; continue; }
+        const i = (sy[k] * w + sx[k]) * 4;
+        let hit = false;
+        for (let e = -1; e <= 1 && !hit; e++) for (let f = -1; f <= 1 && !hit; f++) {
+          const j = (q + e * w + f) * 4;
+          if (Math.abs(cur[i] - refImg[j]) <= M && Math.abs(cur[i + 1] - refImg[j + 1]) <= M && Math.abs(cur[i + 2] - refImg[j + 2]) <= M) hit = true;
+        }
+        if (!hit) out++;
+      }
+      if (out <= maxOut) return true;
+    }
+    return false;
+  }
+
   /** Zusammenhängende Regionen der Maske, größte zuerst */
   components() {
     const { mask, w, h } = this;
@@ -1514,7 +1560,7 @@ export class DartDetector {
       // Kamera und verschieben sich beim Wackeln stärker. Herausragende Flights sind klar neu.
       let inside = 0;
       for (const p of px) inside += this.inside[p];
-      if (this.unexplained(px) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut)) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
+      if (this.unexplained(px) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut) && !(inside < 12 && this.movedObject(px))) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
     }
     return comps.sort((a, b) => b.px.length - a.px.length);
   }

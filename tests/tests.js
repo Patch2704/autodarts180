@@ -469,6 +469,83 @@ test('Vision: automatische Erstschätzung liegt nahe an der echten Lage', () => 
   ok(err < 25, `max. Abweichung ${err.toFixed(1)} px`);
 });
 const visionLog = [];
+// Halterung eines LED-Rings (seit v51; echter Fall im Export v50: beim Ziehen um 7 px verrutscht, als Miss gezählt, danach
+// erkannte die Erkennung die leere Scheibe nicht mehr): dunkelgrauer Steg mit Rillen von der Scheibenkante nach außen
+function drawArm(img, H, w, h, off, deg = 40) {
+  const Hpx = [H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]], Hi = invertH(Hpx), d = img.data;
+  const a = (deg * Math.PI) / 180, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const b = applyH(Hi, x + 0.5, y + 0.5), t = b.x * ux + b.y * uy, s = b.x * nx + b.y * ny - off;
+    if (t < 228 || t > 300 || Math.abs(s) > 9) continue;
+    const v = Math.abs(Math.abs(s) - 4.5) < 0.8 || Math.abs(s) < 0.6 ? 38 : 72, i = (y * w + x) * 4;
+    d[i] = v; d[i + 1] = v + 2; d[i + 2] = v + 6;
+  }
+  return img;
+}
+test('Vision: beim Ziehen verrutschte Halterung neben der Scheibe ist kein Pfeil, Entnahme wird erkannt (seit v51)', () => {
+  const W2 = 1280, H2 = 720, pts = scene.SIDE_VIEW;
+  const base = scene.renderScene({ w: W2, h: H2, pts, light: 0.8, noise: 4, seed: 3 });
+  const crop = cal.boardCrop(base.H);
+  const toCrop = (img) => {
+    const c = document.createElement('canvas'); c.width = W2; c.height = H2; c.getContext('2d').putImageData(img, 0, 0);
+    const sw = crop.w * W2, sh = crop.h * H2, s = Math.min(1, 640 / sw);
+    const o = document.createElement('canvas'); o.width = Math.round(sw * s); o.height = Math.round(sh * s);
+    o.getContext('2d').drawImage(c, crop.x * W2, crop.y * H2, sw, sh, 0, 0, o.width, o.height);
+    return o.getContext('2d').getImageData(0, 0, o.width, o.height);
+  };
+  const frame = (darts, off) => { const r = scene.renderScene({ w: W2, h: H2, pts, light: 0.8, noise: 4, seed: 3, darts }); return toCrop(drawArm(r.img, r.H, W2, H2, off)); };
+  const det = new DartDetector();
+  const first = frame([], 0);
+  det.setCalibration(cal.cropH(base.H, crop), first.width, first.height);
+  det.process(first);
+  const run = (img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const d1 = run(frame([{ ...targetPoint(20, 1), len: 0.05 }], 0), 8).filter((e) => e.type === 'dart');
+  ok(d1.length === 1 && d1[0].hit.label === 'S20', `Pfeil vorher: ${d1.map((e) => e.hit.label).join(', ') || 'keiner'}`);
+  det.awaitTakeout();
+  // Ziehen: Hand vor der Scheibe (großes Störbild), dann leere Scheibe, Halterung um 8 mm (≈ 10 px) verrutscht
+  const hand = frame([], 0); for (let i = 0; i < hand.data.length; i += 4) hand.data[i] = 255 - hand.data[i];
+  run(hand, 2);
+  const after = run(frame([], 8), 12), later = run(frame([], 8), 12);
+  visionLog.push(`Halterung verrutscht: beim Ziehen ${after.map((e) => e.type).join(',')}, danach ${later.map((e) => e.type).join(',') || '–'}`);
+  ok(after.some((e) => e.type === 'takeout') && !det.awaitingTakeout, 'Entnahme trotz verrutschter Halterung erkannt');
+  const ph = [...after, ...later].filter((e) => e.type === 'dart');
+  ok(!ph.length, `kein Pfeil aus der Halterung (gefunden: ${ph.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ')})`);
+});
+test('Vision: verschobener Gegenstand gilt als erklärt, ein neuer Flight neben der Scheibe nicht (seit v51)', () => {
+  const w = 120, h = 100, det = new DartDetector();
+  Object.assign(det, { w, h, pxPerMm: 1.2, occ: new Uint8Array(w * h) });
+  const paint = (img, x0, x1, y0, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) img.set(c, (y * w + x) * 4); };
+  const wall = () => { const a = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < a.length; i += 4) a.set([90, 20, 40, 255], i); return a; };
+  const bar = (img, x0) => { paint(img, x0, x0 + 14, 10, 90, [72, 74, 78, 255]); paint(img, x0 + 6, x0 + 8, 10, 90, [38, 40, 44, 255]); };
+  const changed = (a, b) => { const px = []; for (let p = 0; p < w * h; p++) if (Math.abs(a[p * 4] - b[p * 4]) + Math.abs(a[p * 4 + 1] - b[p * 4 + 1]) + Math.abs(a[p * 4 + 2] - b[p * 4 + 2]) > 30) px.push(p); return px; };
+  // Halterung 7 px verschoben (wie im echten Fall)
+  let ref = wall(), cur = wall(); bar(ref, 30); bar(cur, 37);
+  Object.assign(det, { refImg: ref, cur });
+  ok(det.movedObject(changed(cur, ref)), 'verschobene Halterung erklärt');
+  // neuer gelber Flight neben der Halterung
+  cur = wall(); bar(cur, 30); paint(cur, 70, 82, 40, 62, [235, 200, 40, 255]);
+  Object.assign(det, { refImg: ref, cur });
+  ok(!det.movedObject(changed(cur, ref)), 'neuer Flight bleibt neu');
+  // neuer Flight 14 px neben einem gleichen alten (steckender Pfeil): bleibt neu, weil Stellen steckender Pfeile nichts
+  // erklären (ohne diese Markierung wäre er durch eine Verschiebung „erklärt“)
+  ref = wall(); bar(ref, 30); paint(ref, 70, 82, 40, 62, [235, 200, 40, 255]);
+  cur = wall(); bar(cur, 30); paint(cur, 70, 82, 40, 62, [235, 200, 40, 255]); paint(cur, 84, 96, 40, 62, [235, 200, 40, 255]);
+  Object.assign(det, { refImg: ref, cur });
+  det.occ.fill(0);
+  ok(det.movedObject(changed(cur, ref)), 'Probe: ohne steckenden Pfeil gälte der Flight als verschoben');
+  for (let y = 40; y < 62; y++) for (let x = 70; x < 82; x++) det.occ[y * w + x] = 1;
+  ok(!det.movedObject(changed(cur, ref)), 'Flight neben gleichem steckendem bleibt neu');
+  // neuer schwarzer Flight knapp neben dem schwarzen Rand der Scheibe (Simulation, Reihe 3101): Der Rand bewegt sich nie
+  // gegen die Referenz und erklärt ihn nicht
+  det.occ.fill(0);
+  ref = wall(); paint(ref, 0, 40, 0, h, [30, 28, 34, 255]);
+  cur = wall(); paint(cur, 0, 40, 0, h, [30, 28, 34, 255]); paint(cur, 44, 52, 40, 62, [30, 28, 34, 255]);
+  det.onBoard = new Uint8Array(w * h);
+  Object.assign(det, { refImg: ref, cur });
+  ok(det.movedObject(changed(cur, ref)), 'Probe: ohne Scheibenmaske gälte der Flight als verschoben');
+  for (let y = 0; y < h; y++) for (let x = 0; x < 40; x++) det.onBoard[y * w + x] = 1;
+  ok(!det.movedObject(changed(cur, ref)), 'schwarzer Flight neben dem Scheibenrand bleibt neu');
+});
 test('Vision: Pfeile werden per Bildvergleich erkannt, gezählt und entfernt', () => {
   const det = new DartDetector();
   det.setCalibration(Hnorm, W, HH);

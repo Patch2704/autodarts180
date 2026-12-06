@@ -13,6 +13,12 @@ export const DETECTOR = {
   edgeTolerance: 0.3, // so weit (px) dürfen Kanten gegenüber der ausgerichteten Referenz verrutschen
   minUnexplained: 0.1, // so viel einer Veränderung darf kein Kantenrest (minimal verschobene/anders scharfe Kante) sein
   minUnexplainedOut: 0.5, // dasselbe neben der Scheibe
+  // Verschobener Gegenstand neben der Scheibe (Halterung eines LED-Rings beim Ziehen verrutscht, seit v51): Erklärt eine
+  // einzige Verschiebung der Referenz bis movedMaxMm den Fleck bis auf movedResidual, ist nichts Neues hinzugekommen
+  // (echter Fall: Halterung 7 px verschoben, Rest 0,00; echter Flight neben der Scheibe: Rest 0,70). Stellen auf der
+  // Scheibe (bis 230 mm) und auf steckenden Pfeilen erklären nichts.
+  movedMaxMm: 12, // 0 = aus (Vergleichsmessung `halter=0`)
+  movedResidual: 0.2,
   tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
   tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
   tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)
