@@ -352,7 +352,20 @@ export async function render(root, params) {
           save(); draw(); scheduleBot();
           toast(`Korrigiert: ${raw.label} → ${d.label}`, 'ok');
         }),
-        h('button', { class: 'btn danger', onclick: () => { close(); if (raw.source === 'camera') noteTruth(raw, 'Kein Pfeil'); deleteDart(match, li, vi, di); save(); draw(); scheduleBot(); toast('Dart gelöscht'); } }, icon('trash'), 'Dart löschen')),
+        h('button', { class: 'btn danger', onclick: () => {
+          close();
+          if (raw.source === 'camera') noteTruth(raw, 'Kein Pfeil');
+          const leg = match.legs[li], visitPlayer = leg.visits[vi].p, lastVisit = li === match.legs.length - 1 && vi === leg.visits.length - 1;
+          deleteDart(match, li, vi, di);
+          if (inputMode === 'camera') {
+            // seit v52: Die Erkennung vergisst den Pfeil ebenfalls. Sonst hält z. B. ein gelöschtes Phantom (verschobene
+            // Halterung) die Entnahme auf, weil es nie herausgezogen wird.
+            if (camNum != null) detector.forgetId(camNum);
+            // Aufnahme dadurch wieder offen (derselbe Spieler ist dran): nicht länger auf das Ziehen warten
+            if (lastVisit && replay(match).currentPlayer === visitPlayer) detector.cancelWait();
+          }
+          save(); draw(); scheduleBot(); toast('Dart gelöscht');
+        } }, icon('trash'), 'Dart löschen')),
     });
   }
 

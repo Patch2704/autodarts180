@@ -19,6 +19,11 @@ export const DETECTOR = {
   // Scheibe (bis 230 mm) und auf steckenden Pfeilen erklären nichts.
   movedMaxMm: 12, // 0 = aus (Vergleichsmessung `halter=0`)
   movedResidual: 0.2,
+  // Große Veränderung nur neben der Scheibe (LED-Ring stark verschoben, seit v52): Flecken, die höchstens zu
+  // outsideBoardShare auf der Scheibe liegen, ins Referenzbild übernehmen, wenn danach nur noch Pfeilgröße übrig ist;
+  // sonst wie bis v51 nach drei Bildern alles als neue Referenz (echter Fall: Ringfleck 7198 px, davon 85 auf der Scheibe)
+  absorbOutside: true, // false = aus (Vergleichsmessung `umgebung=0`)
+  outsideBoardShare: 0.1,
   tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
   tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
   tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)

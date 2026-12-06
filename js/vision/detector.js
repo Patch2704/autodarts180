@@ -473,9 +473,26 @@ export class DartDetector {
   forget(ev) {
     let k = this.segs.findIndex((s) => ev && ev.tipPx && Math.hypot(s.tip.x - ev.tipPx.x, s.tip.y - ev.tipPx.y) < 2);
     if (k < 0) k = this.segs.length - 1;
+    this.dropDart(k);
+  }
+
+  /**
+   * „Dart löschen“ im Spiel (seit v52): den Pfeil mit dieser Kennung (det.id) vergessen. Sonst bliebe z. B. ein gelöschtes
+   * Phantom in der Erkennung, und die Entnahme käme nie, weil es nicht herausgezogen werden kann. false: nicht (mehr) bekannt.
+   */
+  forgetId(id) {
+    const k = this.dartMem.findIndex((m) => m.id === id);
+    if (k < 0) return false;
+    this.dropDart(k);
+    return true;
+  }
+
+  dropDart(k) {
     if (k >= 0) {
       this.markOcc(this.dartPx[k], -1);
-      for (const l of [this.segs, this.dartPx, this.dartMem, this.regions]) l.splice(k, 1);
+      // regions läuft nach einer Nachwertung nicht immer gleich (dort nur die neu gefundenen), dann nicht anfassen
+      if (this.regions.length === this.dartMem.length) this.regions.splice(k, 1);
+      for (const l of [this.segs, this.dartPx, this.dartMem]) l.splice(k, 1);
     }
     this.dartsOnBoard = Math.max(0, this.dartsOnBoard - 1);
     this.roundDarts = Math.max(0, (this.roundDarts || 0) - 1);
@@ -1033,10 +1050,20 @@ export class DartDetector {
     this.setFrameTransform(data, E);
     this.lastShift = A.T;
     this.pair = { cur: data, ref: this.ref, T: A.T, raw: null };
-    const M = this.matchSharpness(data, A.img);
+    let M = this.matchSharpness(data, A.img);
     if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
-    const count = this.buildMask(M.a, M.b, this.dartsOnBoard > 0 ? E.img : null);
-    const frac = count / roiN;
+    let count = this.buildMask(M.a, M.b, this.dartsOnBoard > 0 ? E.img : null);
+    let frac = count / roiN;
+    // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
+    if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) {
+      const E2 = this.alignTo(data, this.emptyRef), A2 = this.ref === this.emptyRef ? E2 : this.alignTo(data, this.ref);
+      this.pair = { cur: data, ref: this.ref, T: A2.T, raw: null };
+      M = this.matchSharpness(data, A2.img);
+      if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
+      count = this.buildMask(M.a, M.b, this.dartsOnBoard > 0 ? E2.img : null);
+      frac = count / roiN;
+      events.push({ type: 'surroundings' });
+    }
     if (frac < this.opts.minDartFraction || this.looksEmpty()) {
       this.status = 'bereit'; this.needClear = 0;
       // minimale Drift (Licht, leichtes Verrutschen) in die Referenz übernehmen
@@ -1563,6 +1590,54 @@ export class DartDetector {
       if (this.unexplained(px) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut) && !(inside < 12 && this.movedObject(px))) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
     }
     return comps.sort((a, b) => b.px.length - a.px.length);
+  }
+
+  /**
+   * Große Veränderung nur neben der Scheibe (seit v52). Echter Fall (Export v50, Aufnahme f7vq8): Der LED-Ring wurde stark
+   * verschoben, neben der Scheibe änderten sich 11 % der Umgebung, auf der Scheibe ohne Pfeile nur 0,25 %; zusammen über
+   * maxDartFraction. Bis v51 wurde das nach drei Bildern als „Lichtveränderung“ ganz zur neuen Referenz, samt zwei frisch
+   * geworfenen Pfeilen (gingen verloren). Jetzt: Flecken der Maske, die höchstens zu outsideBoardShare auf der Scheibe
+   * liegen, werden aus dem aktuellen Bild in Referenz und Leerbild übernommen (die Scheibe bleibt, wie sie war), wenn der
+   * Rest höchstens so groß ist wie Pfeile sein können. Liefert true, wenn übernommen wurde (Maske dann neu bauen).
+   */
+  absorbSurroundings(data, raw) {
+    if (!this.opts.absorbOutside || !this.ref || !this.emptyRef) return false;
+    const { mask, w, h, inside, roi } = this;
+    const seen = new Uint8Array(w * h), stack = new Int32Array(w * h), take = [];
+    let rest = 0;
+    for (let k = 0; k < roi.length; k++) {
+      const start = roi[k];
+      if (!mask[start] || seen[start]) continue;
+      let sp = 0, ins = 0; stack[sp++] = start; seen[start] = 1;
+      const px = [];
+      while (sp) {
+        const p = stack[--sp];
+        px.push(p); ins += inside[p];
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const q = p + dy * w + dx;
+          if (q >= 0 && q < w * h && mask[q] && !seen[q]) { seen[q] = 1; stack[sp++] = q; }
+        }
+      }
+      if (ins <= this.opts.outsideBoardShare * px.length) take.push(px); else rest += px.length;
+    }
+    if (!take.length || rest > this.opts.maxDartFraction * roi.length) return false;
+    // übernehmen: Fleck plus 2 px Rand daneben (Kantenreste), auf der Scheibe nur die Bildpunkte des Flecks selbst
+    const sel = new Uint8Array(w * h);
+    for (const px of take) for (const p of px) {
+      sel[p] = 1;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const q = p + dy * w + dx; if (q >= 0 && q < w * h && !inside[q]) sel[q] = 1; }
+    }
+    const patch = (soft, rawImg) => {
+      const s = soft.slice(), r = (rawImg || soft).slice();
+      for (let p = 0; p < w * h; p++) if (sel[p]) { const i = p * 4; for (let c = 0; c < 3; c++) { s[i + c] = data[i + c]; r[i + c] = raw[i + c]; } }
+      rawOf.set(s, r);
+      return { s, r };
+    };
+    const same = this.ref === this.emptyRef;
+    const e = patch(this.emptyRef, rawOf.get(this.emptyRef));
+    this.emptyRef = e.s;
+    if (same) { this.ref = e.s; this.refRaw = e.r; } else { const f = patch(this.ref, this.refRaw); this.ref = f.s; this.refRaw = f.r; }
+    return true;
   }
 
   /** Veränderungen → Pfeile (meist einer; mehrere, wenn zwischendurch nicht ausgewertet werden konnte) */

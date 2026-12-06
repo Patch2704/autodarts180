@@ -511,6 +511,96 @@ test('Vision: beim Ziehen verrutschte Halterung neben der Scheibe ist kein Pfeil
   const ph = [...after, ...later].filter((e) => e.type === 'dart');
   ok(!ph.length, `kein Pfeil aus der Halterung (gefunden: ${ph.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ')})`);
 });
+// LED-Ring um die Scheibe (seit v52; echter Fall im Export v50: Ring stark verschoben, die nächsten zwei Pfeile gingen in
+// der neuen Referenz verloren): dunkler Ring 255–280 mm mit hellen LED-Punkten, um dx mm seitlich verschoben
+function drawRing(img, H, w, h, dx) {
+  const Hpx = [H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]], Hi = invertH(Hpx), d = img.data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const b = applyH(Hi, x + 0.5, y + 0.5), bx = b.x - dx, r = Math.hypot(bx, b.y);
+    if (r < 255 || r > 280) continue;
+    const led = Math.abs(r - 267) < 3 && (Math.atan2(b.y, bx) * 180 / Math.PI + 360) % 6 < 2.5, i = (y * w + x) * 4;
+    const v = led ? 235 : 58; d[i] = v; d[i + 1] = v + 2; d[i + 2] = v + 8;
+  }
+  return img;
+}
+function sideScene(extra) {
+  const W2 = 1280, H2 = 720, pts = scene.SIDE_VIEW;
+  const base = scene.renderScene({ w: W2, h: H2, pts, light: 0.8, noise: 4, seed: 3 });
+  const crop = cal.boardCrop(base.H);
+  const toCrop = (img) => {
+    const c = document.createElement('canvas'); c.width = W2; c.height = H2; c.getContext('2d').putImageData(img, 0, 0);
+    const sw = crop.w * W2, sh = crop.h * H2, s = Math.min(1, 640 / sw);
+    const o = document.createElement('canvas'); o.width = Math.round(sw * s); o.height = Math.round(sh * s);
+    o.getContext('2d').drawImage(c, crop.x * W2, crop.y * H2, sw, sh, 0, 0, o.width, o.height);
+    return o.getContext('2d').getImageData(0, 0, o.width, o.height);
+  };
+  const frame = (darts, arg) => { const r = scene.renderScene({ w: W2, h: H2, pts, light: 0.8, noise: 4, seed: 3, darts }); return toCrop(extra(r.img, r.H, W2, H2, arg)); };
+  return { frame, Hc: cal.cropH(base.H, crop) };
+}
+test('Vision: stark verschobener Ring neben der Scheibe verschluckt keine Pfeile, Entnahme klappt (seit v52)', () => {
+  const { frame, Hc } = sideScene(drawRing);
+  const dartA = { ...targetPoint(20, 1), len: 0.05 }, dartB = { ...targetPoint(3, 1), len: 0.05 };
+  const make = (opts) => { const det = new DartDetector(opts); const f = frame([], 0); det.setCalibration(Hc, f.width, f.height); det.process(f); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'keiner';
+  // Probe: wie bis v51 (ohne Übernahme der Umgebung) bleibt es bei „große Veränderung“, der Pfeil wird nicht erkannt (im
+  // Spiel wird das Bild nach drei solchen Auswertungen samt Pfeil zur neuen Referenz; hier sind die Bilder ohne Rauschen
+  // gleich, dann wertet die Erkennung nicht erneut aus)
+  const old = make({ absorbOutside: false });
+  const o1 = run(old, frame([dartA], 25), 20);
+  ok(o1.some((e) => e.type === 'large-change') && !o1.some((e) => e.type === 'dart'), `Probe ohne Übernahme: ${o1.map((e) => e.type).join(',')}`);
+  const det = make({});
+  // Ring 25 mm verschoben und gleichzeitig ein Pfeil (wie im echten Fall: Ring verstellt, dann geworfen)
+  const e1 = run(det, frame([dartA], 25), 12);
+  const d1 = e1.filter((e) => e.type === 'dart');
+  ok(e1.some((e) => e.type === 'surroundings') && !e1.some((e) => e.type === 'lighting'), `Umgebung übernommen, keine Lichtveränderung (${[...new Set(e1.map((e) => e.type))].join(',')})`);
+  ok(d1.length === 1 && d1[0].hit.label === 'S20', `Pfeil trotz verschobenem Ring: ${lbl(e1)}`);
+  const e2 = run(det, frame([dartA, dartB], 25), 10);
+  ok(e2.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S3', `zweiter Pfeil: ${lbl(e2)}`);
+  det.awaitTakeout();
+  const hand = frame([], 25); for (let i = 0; i < hand.data.length; i += 4) hand.data[i] = 255 - hand.data[i];
+  run(det, hand, 2);
+  const e3 = run(det, frame([], 25), 12);
+  ok(e3.some((e) => e.type === 'takeout') && !det.awaitingTakeout, `Entnahme erkannt (${[...new Set(e3.map((e) => e.type))].join(',')})`);
+  ok(!e3.some((e) => e.type === 'dart'), `kein Phantom nach dem Ziehen: ${lbl(e3)}`);
+  // Vergleich: derselbe Pfeil ohne verschobenen Ring (gleiche Sicherheit erwartet)
+  const still = make({}), s1 = run(still, frame([dartA], 0), 12);
+  visionLog.push(`Ring 25 mm verschoben: ohne Übernahme ${[...new Set(o1.map((e) => e.type))].join(',')}; mit: ${lbl(e1)}, dann ${lbl(e2)}, Ziehen ${[...new Set(e3.map((e) => e.type))].join(',')}; derselbe Pfeil ohne Ringverschiebung: ${lbl(s1)}`);
+});
+test('Vision: große Veränderung auf der Scheibe selbst wird nicht als Umgebung übernommen (seit v52)', () => {
+  // halbe Scheibe stark abgedunkelt (z. B. Lampe aus, Schatten): bleibt „große Veränderung“ wie bis v51
+  const shade = (img, H, w, h, on) => { if (!on) return img; const d = img.data; for (let y = 0; y < h; y++) for (let x = 0; x < w / 2; x++) { const i = (y * w + x) * 4; d[i] *= 0.45; d[i + 1] *= 0.45; d[i + 2] *= 0.45; } return img; };
+  const { frame, Hc } = sideScene(shade);
+  const det = new DartDetector(); const f = frame([], false); det.setCalibration(Hc, f.width, f.height); det.process(f);
+  let evs = []; for (let k = 0; k < 14; k++) evs = evs.concat(det.process(frame([], true)));
+  ok(!evs.some((e) => e.type === 'surroundings'), `nicht als Umgebung übernommen (${[...new Set(evs.map((e) => e.type))].join(',')})`);
+  ok(!evs.some((e) => e.type === 'dart'), 'kein Pfeil aus dem Schatten');
+});
+test('Vision: „Dart löschen“ – die Erkennung vergisst den Pfeil, ein gelöschtes Phantom hält die Entnahme nicht auf (seit v52)', () => {
+  const { frame, Hc } = sideScene((img) => img);
+  const dartA = { ...targetPoint(20, 1), len: 0.05 }, stuck = { ...targetPoint(11, 1), len: 0.05 };
+  const make = () => { const det = new DartDetector(); const f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const results = [];
+  for (const del of [false, true]) {
+    const det = make();
+    // „Phantom“: etwas, das erkannt wurde und beim Ziehen stecken bleibt (hier ein Pfeil, der nicht gezogen wird)
+    const p = run(det, frame([stuck]), 8).find((e) => e.type === 'dart');
+    const a = run(det, frame([stuck, dartA]), 8).find((e) => e.type === 'dart');
+    ok(p && a, `beide erkannt (${p?.hit.label}, ${a?.hit.label})`);
+    if (del) {
+      ok(!det.forgetId(9999) && det.dartMem.length === 2, 'unbekannte Kennung ändert nichts');
+      ok(det.forgetId(p.id) && det.dartMem.length === 1 && det.dartMem[0].id === a.id && det.dartsOnBoard === 1, 'gelöschter Pfeil vergessen, der andere bleibt');
+    }
+    det.awaitTakeout();
+    const hand = frame([stuck]); for (let i = 0; i < hand.data.length; i += 4) hand.data[i] = 255 - hand.data[i];
+    run(det, hand, 2);
+    const evs = run(det, frame([stuck]), 12);
+    results.push(evs.some((e) => e.type === 'takeout'));
+  }
+  ok(!results[0], 'Probe: ohne Löschen wartet die Erkennung weiter auf das Phantom');
+  ok(results[1], 'nach „Dart löschen“ gilt die Entnahme, sobald der echte Pfeil gezogen ist');
+});
 test('Vision: verschobener Gegenstand gilt als erklärt, ein neuer Flight neben der Scheibe nicht (seit v51)', () => {
   const w = 120, h = 100, det = new DartDetector();
   Object.assign(det, { w, h, pxPerMm: 1.2, occ: new Uint8Array(w * h) });
