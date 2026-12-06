@@ -601,6 +601,71 @@ test('Vision: „Dart löschen“ – die Erkennung vergisst den Pfeil, ein gel�
   ok(!results[0], 'Probe: ohne Löschen wartet die Erkennung weiter auf das Phantom');
   ok(results[1], 'nach „Dart löschen“ gilt die Entnahme, sobald der echte Pfeil gezogen ist');
 });
+// Pfeil steckt schon, bevor die Erkennung ihr erstes Bild hat (beim Kamerastart oder während „Kamera stellt scharf“):
+// Er ist Teil des Leerbilds. Bis v52 erschien er nach dem Ziehen als Phantom (Spieltest 06.12.2026).
+function pullHand(frame, darts, n = 10) {
+  const out = [];
+  for (let k = 0; k < n; k++) { const f = frame(darts); for (let i = 0; i < f.data.length; i += 4) if ((i >> 2) % f.width < f.width * (0.3 + 0.06 * k)) f.data[i] = 255 - f.data[i]; out.push(f); }
+  return out;
+}
+test('Vision: Pfeil aus dem Leerbild wird mitgezogen – kein Phantom danach, neue Pfeile zählen (seit v53)', () => {
+  const { frame, Hc } = sideScene((img) => img);
+  const old = { ...targetPoint(11, 1), len: 0.05 }, dartA = { ...targetPoint(20, 1), len: 0.05 }, dartB = { ...targetPoint(3, 1), len: 0.05 }, dartC = { ...targetPoint(6, 1), len: 0.05 };
+  const make = (opts) => { const det = new DartDetector(opts); const f = frame([old]); det.setCalibration(Hc, f.width, f.height); det.process(f); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const runAll = (det, imgs) => imgs.flatMap((f) => det.process(f));
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'keiner';
+  const play = (det) => {
+    const a = run(det, frame([old, dartA]), 8), b = run(det, frame([old, dartA, dartB]), 8);
+    det.awaitTakeout(); const hnd = runAll(det, pullHand(frame, []));
+    const t = [...hnd, ...run(det, frame([]), 12)], later = run(det, frame([]), 12);
+    const c = run(det, frame([dartC]), 8), d = run(det, frame([dartC, old]), 8);
+    return { a, b, t, later, c, d, waiting: det.awaitingTakeout };
+  };
+  const p = play(make({ absorbPulled: false }));
+  const r = play(make({}));
+  visionLog.push(`Pfeil im Leerbild mitgezogen: bis v52 nach dem Ziehen ${lbl([...p.t, ...p.later])}; neu ${lbl([...r.t, ...r.later])}, danach ${lbl(r.c)}, ${lbl(r.d)}`);
+  ok([...p.t, ...p.later].some((e) => e.type === 'dart'), `Probe wie bis v52: Phantom nach dem Ziehen (${lbl([...p.t, ...p.later])})`);
+  ok(lbl(r.a) === lbl(p.a) && r.a.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S20', `erster Pfeil: ${lbl(r.a)}`);
+  ok(r.b.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S3', `zweiter Pfeil: ${lbl(r.b)}`);
+  ok(r.t.some((e) => e.type === 'takeout') && !r.waiting, 'Entnahme erkannt');
+  ok(![...r.t, ...r.later].some((e) => e.type === 'dart'), `kein Phantom nach dem Ziehen: ${lbl([...r.t, ...r.later])}`);
+  ok(r.c.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S6', `neuer Pfeil danach: ${lbl(r.c)}`);
+  ok(r.d.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S11', `neuer Pfeil an der Stelle des alten: ${lbl(r.d)}`);
+});
+test('Vision: Pfeile stecken beim Kamerastart und werden vor dem ersten Wurf gezogen – kein Phantom (seit v53)', () => {
+  const { frame, Hc } = sideScene((img) => img);
+  const old1 = { ...targetPoint(11, 1), len: 0.05 }, old2 = { ...targetPoint(14, 3), len: 0.05 }, dartA = { ...targetPoint(20, 1), len: 0.05 };
+  const make = (opts) => { const det = new DartDetector(opts); const f = frame([old1, old2]); det.setCalibration(Hc, f.width, f.height); det.process(f); run(det, f, 30); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'keiner';
+  const play = (det) => {
+    const hnd = pullHand(frame, []).flatMap((f) => det.process(f));
+    const t = [...hnd, ...run(det, frame([]), 12)], later = run(det, frame([]), 12), a = run(det, frame([dartA]), 8);
+    return { t, later, a };
+  };
+  const p = play(make({ absorbPulled: false })), r = play(make({}));
+  visionLog.push(`Pfeile beim Start, vor dem ersten Wurf gezogen: bis v52 ${lbl([...p.t, ...p.later])}; neu ${lbl([...r.t, ...r.later])}, danach ${lbl(r.a)}`);
+  ok(![...r.t, ...r.later].some((e) => e.type === 'dart'), `kein Phantom nach dem Ziehen: ${lbl([...r.t, ...r.later])}`);
+  ok(r.a.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S20', `erster echter Pfeil: ${lbl(r.a)}`);
+});
+test('Vision: normale Aufnahme ohne alten Pfeil – ein gleich nach dem Ziehen geworfener Pfeil zählt (seit v53)', () => {
+  // Fehler der ersten Fassung (Reihe 3401): Das Vergleichsbild wurde erst gemerkt, wenn eine Auswertung etwas fand – nach
+  // dem Ziehen also mit dem nächsten Pfeil, der dann als „gezogener alter Pfeil“ verschluckt wurde
+  const { frame, Hc } = sideScene((img) => img);
+  const dartA = { ...targetPoint(20, 1), len: 0.05 }, dartB = { ...targetPoint(3, 1), len: 0.05 }, dartC = { ...targetPoint(6, 1), len: 0.05 };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  for (const hand of [1, 10]) {
+    const det = new DartDetector(); const f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+    run(det, frame([dartA]), 8); run(det, frame([dartA, dartB]), 8);
+    det.awaitTakeout();
+    const t = [...pullHand(frame, [], hand).flatMap((g) => det.process(g)), ...run(det, frame([]), 8)];
+    const c = run(det, frame([dartC]), 8);
+    ok(t.some((e) => e.type === 'takeout') && lbl(t) === 'keiner', `${hand} Handbild(er): Entnahme ohne Pfeil (${[...new Set(t.map((e) => e.type))].join(',')})`);
+    ok(det.sinceBig <= det.opts.pulledWindow + 8 && lbl(c) === 'S6' && !c.some((e) => e.type === 'pulled-old'), `${hand} Handbild(er): neuer Pfeil kurz danach: ${lbl(c)} (${[...new Set(c.map((e) => e.type))].join(',')})`);
+  }
+});
 test('Vision: verschobener Gegenstand gilt als erklärt, ein neuer Flight neben der Scheibe nicht (seit v51)', () => {
   const w = 120, h = 100, det = new DartDetector();
   Object.assign(det, { w, h, pxPerMm: 1.2, occ: new Uint8Array(w * h) });

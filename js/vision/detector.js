@@ -462,6 +462,7 @@ export class DartDetector {
     this.dartsOnBoard = 0; this.awaitingTakeout = false;
     this.checkNow = false; this.bigMotion = false; this.calm = 0; this.goneFrames = 0; this.needClear = 0; this.round = this.round || 0; // round zählt die Entnahmen (läuft weiter)
     this.regions = []; this.largeChangeCount = 0; this.clearOcc();
+    this.clearPull();
     this.lastRefBefore = null;
     this.status = 'init';
   }
@@ -526,6 +527,7 @@ export class DartDetector {
     this.ref = c; this.refRaw = raw; this.prev = raw; this.refFine = this.curFine;
     this.round = (this.round || 0) + 1; this.bigMotion = false;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.stable = 0; this.clearOcc(); this.needClear = 0;
+    this.clearPull();
     this.roundDarts = 0;
     this.lastRefBefore = null;
     this.status = 'bereit';
@@ -585,7 +587,28 @@ export class DartDetector {
     const before = this.prev;
     this.prev = data.slice();
     this.prevFrame = before;
-    if (motion > 0.02) this.bigMotion = true; // Hand oder Person vor der Scheibe
+    if (motion > 0.02) {
+      this.bigMotion = true; // Hand oder Person vor der Scheibe
+      this.bigRun = (this.bigRun || 0) + 1;
+      // seit v53: Besuch an der Scheibe verfolgen (Bild davor, Zahl der Bilder) für Pfeile, die schon im Leerbild steckten
+      const o = this.opts;
+      if (!this.pullPre || (this.pullT ? this.pullAge > o.pulledWindow : this.sinceBig > o.pulledWindow)) { this.pullPre = this.ref; this.pullT = null; this.pullFrames = 0; this.pullTook = false; }
+      // Bild vor dem Besuch mit allen bekannten Pfeilen: Wird die Entnahme zu früh erkannt (erst ein Teil gezogen), gälte ein
+      // noch steckender Pfeil sonst als verändert und würde übernommen (Messreihe 3401, enge Gruppe)
+      else if (this.dartsOnBoard > 0 || this.awaitingTakeout) this.pullPre = this.ref;
+      // nur Bilder dieses Besuchs zählen (seit der letzten Ruhe): Der Einschlag eines Pfeils, der einen steckenden anstößt,
+      // kann wie eine Entnahme aussehen; mit alten Bildern früherer Besuche würde der neue Pfeil dann übernommen (Reihe 3501)
+      if (this.calmSeen) { this.pullFrames = 0; this.calmSeen = false; }
+      this.pullFrames++;
+      // ruhiges Bild nach dem Besuch schon gemerkt: nur eine Hand (mehrere Bilder in Folge) verwirft es, nicht das kurze
+      // Wackeln beim Einschlag eines neuen Pfeils (sonst wäre der neue Pfeil im neu gemerkten Bild und würde übernommen)
+      if (this.pullT && this.bigRun >= o.pulledHandRun) this.pullT = null;
+      this.sinceBig = 0;
+    } else {
+      this.sinceBig = (this.sinceBig || 0) + 1;
+      if (motion <= this.opts.motionFraction) this.bigRun = 0;
+    }
+    if (this.pullT) this.pullAge++;
     // Nach dem Herausziehen nicht warten, bis das Stativ ganz ruhig steht: schon nach zwei halbwegs ruhigen
     // Bildern prüfen, ob die Pfeile weg sind
     if (this.bigMotion && this.emptyRef && (this.awaitingTakeout || this.dartsOnBoard > 0)) {
@@ -600,6 +623,7 @@ export class DartDetector {
         if (++this.goneFrames >= 1) {
           const soft = softImage(data.slice(), this.w, this.h), E = this.alignTo(soft, this.emptyRef);
           if (E.ok && this.matchShare(soft, E.img) > 0.7 && this.allGone(soft, E, 0.85)) {
+            this.pullTook = true; this.pullT = null; // seit v53, für absorbPulled: ruhiges Bild nach der Entnahme neu merken
             this.ref = this.emptyRef; this.refFine = this.emptyFine; this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
             this.roundDarts = 0;
             this.lastRefBefore = null; this.status = 'bereit'; this.round++; this.bigMotion = false;
@@ -618,6 +642,10 @@ export class DartDetector {
     }
     this.stable++;
     if (this.stable < this.opts.stableFrames) return [];
+    this.calmSeen = true; // seit v53: Besuch an der Scheibe zu Ende (die nächste große Bewegung beginnt einen neuen)
+    // seit v53: erstes ruhiges Bild nach einem Besuch an der Scheibe (keine Pfeile bekannt) merken, unabhängig davon, was die
+    // Auswertung findet: Ein danach geworfener Pfeil ist darin nicht zu sehen (absorbPulled übernimmt ihn dann nicht)
+    if (this.pullPre && !this.pullT && !this.dartsOnBoard && !this.awaitingTakeout && this.sinceBig <= this.opts.pulledWindow) { this.pullT = softImage(data.slice(), this.w, this.h); this.pullAge = 0; }
     // nach Bewegung sofort auswerten, sonst periodisch (falls ein Pfeil ohne messbare Bewegung landete)
     if (!this.hadMotion && !this.checkNow) {
       if (this.stable % 12 !== 0) return [];
@@ -772,7 +800,7 @@ export class DartDetector {
     const manual = !fast && this.awaitingTakeout && !this.dartMem.length && this.bigMotion && frac < 0.02;
     if (!empty && !gone && !manual) return null;
     const done = empty || manual;
-    if (done) { this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine; } else { this.ref = this.emptyRef; this.refFine = this.emptyFine; }
+    if (done) { this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine; this.clearPull(); } else { this.pullTook = true; this.pullT = null; this.ref = this.emptyRef; this.refFine = this.emptyFine; }
     this.roundDarts = 0;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
     this.lastRefBefore = null;
@@ -1017,6 +1045,7 @@ export class DartDetector {
     // ein wenig Licht- oder Schärfeunterschied darf es geben, aber keine großflächige Veränderung
     if (this.matchShare(cur, E.img) < 0.9) return false;
     this.setEmpty(old); this.ref = old; this.refRaw = rawOf.get(old) || old; this.refFine = null; this.emptyFine = null;
+    this.clearPull();
     this.checkNow = true; this.hadMotion = true; this.lastEval = null;
     return true;
   }
@@ -1054,15 +1083,21 @@ export class DartDetector {
     if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
     let count = this.buildMask(M.a, M.b, this.dartsOnBoard > 0 ? E.img : null);
     let frac = count / roiN;
-    // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
-    if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) {
+    // Maske nach einer Änderung an Referenz oder Leerbild neu bilden
+    const remask = () => {
       const E2 = this.alignTo(data, this.emptyRef), A2 = this.ref === this.emptyRef ? E2 : this.alignTo(data, this.ref);
       this.pair = { cur: data, ref: this.ref, T: A2.T, raw: null };
       M = this.matchSharpness(data, A2.img);
       if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
       count = this.buildMask(M.a, M.b, this.dartsOnBoard > 0 ? E2.img : null);
       frac = count / roiN;
-      events.push({ type: 'surroundings' });
+    };
+    // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
+    if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) { remask(); events.push({ type: 'surroundings' }); }
+    // Pfeil, der schon im Leerbild steckte, ist beim Ziehen mit herausgekommen (seit v53): kein neuer Pfeil
+    let pulled = false;
+    if (frac >= this.opts.minDartFraction && frac <= this.opts.maxDartFraction && this.pullCheckDue() && this.absorbPulled(data, raw)) {
+      remask(); pulled = true; events.push({ type: 'pulled-old' });
     }
     if (frac < this.opts.minDartFraction || this.looksEmpty()) {
       this.status = 'bereit'; this.needClear = 0;
@@ -1070,7 +1105,8 @@ export class DartDetector {
       const wasEmptyRef = this.ref === this.emptyRef; // sonst kann ein nicht erkannter Pfeil im Bild sein
       this.takeFine();
       this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
-      if (!this.dartsOnBoard && wasEmptyRef) this.setEmpty(data);
+      // nach dem Übernehmen gezogener alter Pfeile ist die Scheibe sicher leer: ganz neues Leerbild (auch das feine)
+      if (!this.dartsOnBoard && (wasEmptyRef || pulled)) this.setEmpty(data);
       return events;
     }
     if (frac > this.opts.maxDartFraction) {
@@ -1590,6 +1626,72 @@ export class DartDetector {
       if (this.unexplained(px) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut) && !(inside < 12 && this.movedObject(px))) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
     }
     return comps.sort((a, b) => b.px.length - a.px.length);
+  }
+
+  /** Besuch an der Scheibe vergessen (seit v53) */
+  clearPull() { this.pullPre = null; this.pullT = null; this.pullAge = 0; this.pullFrames = 0; this.calmSeen = false; this.pullTook = false; }
+
+  /**
+   * Jetzt prüfen, ob ein Fleck ein gezogener alter Pfeil ist (seit v53)? Nur kurz nach einem Besuch an der Scheibe
+   * (pulledWindow Bilder nach dem ersten ruhigen Bild danach; ein neuer Pfeil braucht länger: zurück zur Wurflinie, werfen)
+   * und nur, solange kein Pfeil bekannt ist. Mit Entnahme reichen pulledMinTake Bilder mit großer Bewegung in diesem Besuch (seit der letzten Ruhe), ohne
+   * (Pfeile steckten schon beim Kamerastart und werden vor dem ersten Wurf gezogen) braucht es pulledMinFree.
+   */
+  pullCheckDue() {
+    const o = this.opts;
+    return !!(o.absorbPulled && this.pullPre && this.pullT && this.emptyRef && !this.dartsOnBoard && !this.awaitingTakeout && this.pullAge <= o.pulledWindow &&
+      this.pullFrames >= (this.pullTook ? o.pulledMinTake : o.pulledMinFree));
+  }
+
+  /**
+   * Steckte ein Pfeil schon, bevor die Erkennung ihr erstes Bild hatte (Kamerastart, „Kamera stellt scharf“), ist er Teil
+   * des Leerbilds. Wird er mitgezogen, fehlt er danach gegenüber dem Leerbild: Bis v52 wurde das als neuer Pfeil gezählt
+   * (Phantom, Spieltest 06.12.2026). Ein solcher Fleck hat sich beim Besuch an der Scheibe verändert (anders als im Bild
+   * davor, pullPre), bewegt sich nicht mehr und sah schon im ersten ruhigen Bild nach dem Besuch so aus (pullT, gemerkt in
+   * process(), egal was die Auswertung findet; ein danach geworfener Pfeil ist darin nicht zu sehen). Dann wird er in
+   * Referenz und Leerbild übernommen. Nicht das Bild der Entnahme: Die wird oft schon erkannt, während die Hand noch vor
+   * den Pfeilen ist. Steckt ein nie erkannter Pfeil noch (nicht gezogen), war er schon vorher da und bleibt wie bisher.
+   */
+  absorbPulled(data, raw) {
+    if (!this.pullT) return false; // noch kein ruhiges Bild nach dem Besuch
+    const { w, h } = this, P = this.alignTo(data, this.pullPre), Q = this.alignTo(data, this.pullT);
+    if (!P.ok || !Q.ok) return false;
+    // Anteil der Fleckpunkte, an denen das aktuelle Bild deutlich vom Bild img abweicht
+    const differs = (img, px) => {
+      let n = 0, k = 0;
+      for (let i = 0; i < px.length; i += 2) { const p = px[i] * 4; k++; if (Math.abs(data[p] - img[p]) + Math.abs(data[p + 1] - img[p + 1]) + Math.abs(data[p + 2] - img[p + 2]) >= 40) n++; }
+      return k ? n / k : 0;
+    };
+    const sel = new Uint8Array(w * h);
+    let any = false;
+    for (const d of this.analyse(3)) {
+      const px = d.pixelList;
+      if (this.prevFrame && !this.settled(px)) continue; // bewegt sich noch (Hand)
+      if (differs(P.img, px) < this.opts.pulledChanged) continue; // schon vor dem Besuch so: steckt noch
+      if (differs(Q.img, px) > this.opts.pulledNewMax) continue; // erst nach dem ersten ruhigen Bild dazugekommen: neuer Pfeil
+      any = true;
+      for (const p of px) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const q = p + dy * w + dx; if (q >= 0 && q < w * h) sel[q] = 1; }
+    }
+    if (!any) return false;
+    this.patchRefs(sel, data, raw);
+    return true;
+  }
+
+  /** Stellen sel (Bildpunkte des aktuellen Bilds) lagerichtig in Leerbild und Referenz übernehmen (seit v53) */
+  patchRefs(sel, data, raw) {
+    const { w, h } = this;
+    const patch = (soft, rawImg) => {
+      // aktuelles Bild in die Lage dieser Referenz bringen (Stativ wackelt); sel ist um 2 px erweitert
+      const A = this.alignTo(soft, data), ws = A.img, wr = A.ok ? warpRef(soft, raw, A.T, w, h, this.roi) : raw;
+      const s = soft.slice(), r = (rawImg || soft).slice();
+      for (let p = 0; p < w * h; p++) if (sel[p]) { const i = p * 4; for (let c = 0; c < 3; c++) { s[i + c] = ws[i + c]; r[i + c] = wr[i + c]; } }
+      rawOf.set(s, r);
+      return { s, r };
+    };
+    const same = this.ref === this.emptyRef;
+    const e = patch(this.emptyRef, rawOf.get(this.emptyRef));
+    this.emptyRef = e.s;
+    if (same) { this.ref = e.s; this.refRaw = e.r; } else { const f = patch(this.ref, this.refRaw); this.ref = f.s; this.refRaw = f.r; }
   }
 
   /**

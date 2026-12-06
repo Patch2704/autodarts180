@@ -28,6 +28,8 @@
   if (q.get('halter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.movedMaxMm = 0; }
   // umgebung=0: große Veränderung neben der Scheibe wie bis v51 nicht ins Referenzbild übernehmen (Vergleich)
   if (q.get('umgebung') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbOutside = false; }
+  // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
+  if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   if (detectorOpts.tipNet) out.textContent = `läuft … mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ', ohne Drahtfälle (wie bis v44)' : ''}`;
   for (const seed of seeds) await benchmark(seed, (r) => {
     window.__rows.push(r);

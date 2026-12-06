@@ -24,6 +24,18 @@ export const DETECTOR = {
   // sonst wie bis v51 nach drei Bildern alles als neue Referenz (echter Fall: Ringfleck 7198 px, davon 85 auf der Scheibe)
   absorbOutside: true, // false = aus (Vergleichsmessung `umgebung=0`)
   outsideBoardShare: 0.1,
+  // Pfeil steckte schon im Leerbild (beim Kamerastart) und wird gezogen (seit v53, `absorbPulled` in detector.js): Fleck,
+  // der sich beim Besuch an der Scheibe verändert hat (an mindestens pulledChanged der Stellen anders als davor) und schon
+  // im ersten ruhigen Bild danach so aussah (höchstens pulledNewMax anders), ins Leerbild übernehmen. Nur bis pulledWindow Bilder
+  // nach diesem ruhigen Bild; mit Entnahme ab pulledMinTake, ohne (noch kein Pfeil bekannt) ab pulledMinFree
+  // Bildern mit großer Bewegung seit der letzten Ruhe (Hand an der Scheibe; ein Wackeln beim Einschlag sind 1–2)
+  absorbPulled: true, // false = aus (Vergleichsmessung `leerbild=0`)
+  pulledWindow: 30, // bei 15 Bildern/s 2 s
+  pulledMinTake: 3,
+  pulledMinFree: 8,
+  pulledHandRun: 3, // so viele Bilder mit großer Bewegung in Folge gelten als Hand (verwerfen das gemerkte ruhige Bild); Einschlag: 1–2
+  pulledChanged: 0.6,
+  pulledNewMax: 0.2,
   tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
   tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
   tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)

@@ -28,7 +28,9 @@
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; document.body.append(cv);
   const g = cv.getContext('2d');
   let frames = [], hand = false, handX = 0, fi = 0;
-  const setScene = (darts) => { const img = darts.length ? D.drawDarts(base, cam, darts, { shadow: q.get('shadow') ? [0.2, 0.7, 1] : null }) : base; frames = [1, 2, 3].map((s) => D.addNoiseFast(img, 4, s + fi)); };
+  // alt=1: ein Pfeil steckt schon vor dem Kamerastart (wird nicht gezählt) und wird beim ersten Ziehen mit herausgezogen (seit v53)
+  let extra = q.get('alt') ? [D.randomDart(mulberry32(99), 80, -70, { preset: 'user', up: 20 })] : [];
+  const setScene = (darts) => { darts = [...extra, ...darts]; const img = darts.length ? D.drawDarts(base, cam, darts, { shadow: q.get('shadow') ? [0.2, 0.7, 1] : null }) : base; frames = [1, 2, 3].map((s) => D.addNoiseFast(img, 4, s + fi)); };
   setScene([]);
   const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const bg = buf.getContext('2d');
   const swayNow = (k) => { if (!sway) return 0; const t = (performance.now() - swayAt) / 1000; return sway * Math.exp(-t / 1.5) * Math.sin(t * (k ? 7 : 5) + k); };
@@ -45,6 +47,8 @@
   w.navigator.mediaDevices.getUserMedia = async () => stream.clone();
   Object.defineProperty(w.navigator, 'canShare', { value: () => false, configurable: true });
   const st = await imp('js/state.js'), repo = await imp('js/data/repo.js'), x01 = await imp('js/core/x01.js'), det = await imp('js/vision/detector.js');
+  // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
+  if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];
@@ -126,7 +130,7 @@
     const lastVisit = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 0).pop();
     const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
-    hand = true; await sleep(1500); doSlip(); setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
+    hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
     markLog.push(`${m0}→${marks()}`); shownLog.push(`[${s0}] → [${shown()}]`); blocks.push(`${tk ? Math.round(tk[1] - tFree) : '–'}/${Math.round(worst)}`);
     if (mode) {
       for (let c; (c = confirmBtn());) { asked.push('spät'); c.click(); await sleep(300); }
