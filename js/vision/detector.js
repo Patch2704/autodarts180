@@ -536,7 +536,20 @@ export class DartDetector {
   /** Neues Bild der leeren Scheibe. Merkt sich, wie weit es gegenüber der Kalibrierung verrutscht ist. */
   setEmpty(c) {
     if (!this.calibRef) { this.calibRef = c; this.T0 = { ...IDENTITY, cx: this.w / 2, cy: this.h / 2 }; } else {
-      const T = estimateTransform(c, this.calibRef, this.w, this.h, this.planeIdx, this.T0);
+      let T = estimateTransform(c, this.calibRef, this.w, this.h, this.planeIdx, this.T0);
+      // Ein großer Sprung (Stativ angestoßen; echter Export v52: 7 px) braucht mehrere Durchläufe. Der erste bleibt auf
+      // halbem Weg stehen und gleicht den Rest mit falschem Maßstab aus (4 statt 7 px, ein Pfeil 4 mm daneben gewertet:
+      // T20 statt S20). Hat sich die Lage deutlich bewegt, vom Ergebnis aus weiterrechnen, bis sie steht (seit v55).
+      const R = 170 * this.pxPerMm, moved = (p, q) => Math.hypot(p.tx - q.tx, p.ty - q.ty) + Math.hypot(p.a - q.a, p.b - q.b) * R;
+      if (T.ok && this.T0 && moved(T, this.T0) > 1) {
+        for (let k = 0; k < (this.opts.trackRepeat || 0); k++) {
+          const T2 = estimateTransform(c, this.calibRef, this.w, this.h, this.planeIdx, T);
+          if (!T2.ok) break;
+          const d = moved(T2, T);
+          T = T2;
+          if (d < 0.2) break;
+        }
+      }
       if (T.ok) this.T0 = T;
     }
     this.emptyRef = c; this.emptyFine = this.curFine;
@@ -1771,11 +1784,17 @@ export class DartDetector {
     }
     const dets = [];
     const first = groups[0];
+    let firstDet = null;
     for (const g of groups) {
       // weitere Gruppen nur, wenn sie wirklich wie ein eigener Pfeil aussehen
       if (g !== first && g.pixels.length < 0.3 * first.pixels.length) continue;
       const atOld = this.occ && this.dartsOnBoard > 0 ? g.pixels.filter((p) => this.occ[p]).length / g.pixels.length : 0;
-      if (g !== first && atOld > 0.08) continue; // eher ein angestoßener alter Pfeil
+      // eher ein angestoßener alter Pfeil. Ausnahme seit v55: Der erste Fund liegt neben der Scheibe (dort kostet ein
+      // verlorener Pfeil nichts, er zählt beim Ziehen als 0), dann darf ein weiterer Pfeil auf der Scheibe einen alten
+      // etwas berühren (echter Export v52: Miss im Rand und D20, dessen Flight am ersten Pfeil lag, Anteil 0,13; der D20
+      // ging verloren)
+      const firstOff = firstDet && Math.hypot(firstDet.board.x, firstDet.board.y) > 190;
+      if (g !== first && atOld > (firstOff ? (this.opts.oldTouchOff ?? 0.08) : 0.08)) continue;
       const extra = rest.filter((c) => c.px.length > 0.04 * g.pixels.length).length;
       // wie viel Neues gibt es insgesamt (ohne angestoßene alte Pfeile)?
       const fresh = g.pixels.length + rest.reduce((n, c) => n + (this.occ && c.px.filter((p) => this.occ[p]).length > 0.08 * c.px.length ? 0 : c.px.length), 0);
@@ -1787,6 +1806,7 @@ export class DartDetector {
         det.conf = Math.min(det.conf, 0.55); det.reasons.push('mehrere neue Pfeile auf einmal');
       }
       dets.push(det);
+      if (g === first) firstDet = det;
       if (dets.length < maxDarts && atOld < 0.02) {
         const second = this.parallelDart(g.pixels, det);
         if (second) {

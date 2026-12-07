@@ -8,7 +8,7 @@
 </style></head>
 <body>
 <h1>Abspieltest: gesammelte Aufnahmen</h1>
-<p>ZIP aus der App („Einstellungen → Aufnahmen exportieren“) wählen. Jede Aufnahme wird mit dem aktuellen Stand der Erkennung nachgespielt und mit dem verglichen, was am Ende im Spiel stand. <code>?base=dist</code> spielt mit dem veröffentlichten Stand, <code>?zip=…</code> lädt ein ZIP von dieser Adresse (z. B. aus <code>testbilder/</code>), <code>?thr=0.6</code> setzt die Sicherheitsschwelle. Die Bilder bleiben im Browser.</p>
+<p>ZIP aus der App („Einstellungen → Aufnahmen exportieren“) wählen. Jede Aufnahme wird mit dem aktuellen Stand der Erkennung nachgespielt und mit dem verglichen, was am Ende im Spiel stand. <code>?base=dist</code> spielt mit dem veröffentlichten Stand, <code>?zip=…</code> lädt ein ZIP von dieser Adresse (z. B. aus <code>testbilder/</code>), <code>?thr=0.6</code> setzt die Sicherheitsschwelle, <code>?kette=1</code> spielt alle Aufnahmen mit einer Erkennung nacheinander wie in der App (Nachführung bei verschobener Kamera läuft mit). Die Bilder bleiben im Browser.</p>
 <input type="file" id="f" accept=".zip,application/zip" multiple>
 <pre id="out">bereit</pre>
 <script type="module">
@@ -25,18 +25,25 @@
   if (q.get('modellUrl')) { const { loadTipNet } = await import('../js/vision/tipnet.js'); opts.tipNet = await loadTipNet(q.get('modellUrl')); }
   // draht=0: Modell wie bis v44 erst ab 3 mm Abstand übernehmen (Vergleich)
   if (q.get('draht') === '0') { const { DECISION } = await import(`${base || '..'}/js/vision/config.js`); DECISION.tipDisagreeMm = 3; }
+  // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, wirkt nur mit kette=1)
+  if (q.get('nachfuehren') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.trackRepeat = 0; }
+  // rand=0: zweiter neuer Pfeil wie bis v54 schon ab 8 % an steckenden Pfeilen verworfen (Vergleich)
+  if (q.get('rand') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.oldTouchOff = 0.08; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];
+    // kette=1: eine Erkennung über alle Aufnahmen wie in der App (Nachführung zwischen den Aufnahmen läuft mit)
+    const chain = q.get('kette') === '1' ? {} : null;
+    if (chain) out.textContent += 'Kette: eine Erkennung über alle Aufnahmen, Startbilder als Leerbilder nach dem Ziehen\n';
     for (const buf of buffers) {
       let rounds;
       try { rounds = await loadRounds(buf); } catch (e) { out.textContent += `Fehler beim Lesen: ${e.message}\n`; continue; }
       for (const r of rounds) {
         await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
         let res;
-        try { res = replayRound(r, DartDetector, { thr, opts }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
+        try { res = replayRound(r, DartDetector, { thr, opts, chain }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
         results.push(res);
-        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}\n` + res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.live.model ? ` · Modell damals ${x.live.model.pOut >= 0.5 ? 'nicht hier' : x.live.model.label}${x.live.model.used ? ' (übernommen)' : ''}${x.live.model.cached ? '' : ` ${Math.round(x.live.model.ms)} ms`}` : x.live.tipModel === null ? ' · Modell damals aus' : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
+        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}${res.drift != null ? ` · Startbild ${res.drift.toFixed(1)} px gegenüber dem ersten Leerbild verschoben` : ''}\n` +res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.shift > 1 ? ` · ${x.shift.toFixed(1)} mm neben damals` : ''}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.live.model ? ` · Modell damals ${x.live.model.pOut >= 0.5 ? 'nicht hier' : x.live.model.label}${x.live.model.used ? ' (übernommen)' : ''}${x.live.model.cached ? '' : ` ${Math.round(x.live.model.ms)} ms`}` : x.live.tipModel === null ? ' · Modell damals aus' : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
           + (res.extra.length ? `\n  zusätzlich gefunden: ${res.extra.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '')

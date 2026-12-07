@@ -56,6 +56,10 @@
   const st = await imp('js/state.js'), repo = await imp('js/data/repo.js'), x01 = await imp('js/core/x01.js'), det = await imp('js/vision/detector.js');
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
+  // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
+  if (q.get('nachfuehren') === '0') (await imp('js/vision/config.js')).DETECTOR.trackRepeat = 0;
+  // rand=0: zweiter neuer Pfeil wie bis v54 schon ab 8 % an steckenden Pfeilen verworfen (Vergleich, seit v55)
+  if (q.get('rand') === '0') (await imp('js/vision/config.js')).DETECTOR.oldTouchOff = 0.08;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];

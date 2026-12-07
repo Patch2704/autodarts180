@@ -67,12 +67,21 @@ export function category(det, truth, thr) {
  * Eine Aufnahme nachspielen. DartDetector: Klasse (aktueller oder veröffentlichter Stand). Liefert je gezähltem Pfeil
  * { truth, live, replay, liveCat, replayCat } und die zusätzlich gefundenen Pfeile.
  */
-export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = true } = {}) {
+export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = true, chain = null } = {}) {
   const { info, images, fine = new Map() } = r, c = info.calib;
-  const det = new DartDetector(opts);
-  det.setCalibration(c.H, c.w, c.h, c.view);
-  // was die App damals über die Pfeile gelernt hatte (Richtung, Spitzenlänge; gespeichert seit v35)
-  if (c.model && det.setModel) det.setModel(c.model);
+  // chain (seit v55): eine Erkennung über alle Aufnahmen derselben Kalibrierung wie in der App. Das Startbild jeder
+  // Aufnahme wird wie nach dem Ziehen neues Leerbild; die Nachführung (Verschiebung gegenüber dem ersten Leerbild)
+  // läuft dabei mit. Ohne chain beginnt jede Aufnahme mit frischer Erkennung, als läge das Bild genau auf der Kalibrierung.
+  const key = `${c.calAt}:${c.H.join(',')}`;
+  const reuse = chain && chain.det && chain.key === key;
+  const det = reuse ? chain.det : new DartDetector(opts);
+  if (!reuse) {
+    det.setCalibration(c.H, c.w, c.h, c.view);
+    // was die App damals über die Pfeile gelernt hatte (Richtung, Spitzenlänge; gespeichert seit v35)
+    if (c.model && det.setModel) det.setModel(c.model);
+    if (chain) { chain.det = det; chain.key = key; }
+  }
+  det.fineGrab = null; det.refFine = null;
   det.rebase(images.get(info.start));
   const found = [], reveals = [];
   let thrown = 0, prevImg = images.get(info.start);
@@ -110,12 +119,15 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     // Nachwertung beim Ziehen (nachgespielt) zu diesem Pfeil
     const rv = e ? reveals.filter((x) => x.type === 'reveal' && x.id === e.id).pop() : null;
     const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm } : null;
-    return { camId: s.camId, truth, live, replay, model, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
+    // Abstand der nachgespielten zur damals gewerteten Lage auf der Scheibe (mm): zeigt Unterschiede in Spitze oder Nachführung
+    const shift = e && s.det.board && e.board ? dist(s.det.board, e.board) : null;
+    return { camId: s.camId, truth, live, replay, model, shift, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
   });
   const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
   // bounced: als Abpraller mit 0 gezählte Darts (Exporte ab v50; null = nicht aufgezeichnet)
-  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null };
+  // drift: wie weit das Startbild gegenüber dem ersten Leerbild verschoben ist (px am Scheibenrand, nur mit chain sinnvoll)
+  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */

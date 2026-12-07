@@ -36,6 +36,14 @@ export const DETECTOR = {
   pulledHandRun: 3, // so viele Bilder mit großer Bewegung in Folge gelten als Hand (verwerfen das gemerkte ruhige Bild); Einschlag: 1–2
   pulledChanged: 0.6,
   pulledNewMax: 0.2,
+  // Neues Leerbild gegenüber der Kalibrierung (seit v55, `setEmpty` in detector.js): Hat sich die Lage um mehr als 1 px
+  // bewegt (Stativ angestoßen), bis zu trackRepeat weitere Durchläufe der Schätzung; einer allein bleibt bei 7 px auf
+  // halbem Weg stehen (echter Export v52)
+  trackRepeat: 3, // 0 = aus (Vergleichsmessung `nachfuehren=0`)
+  // Zwei neue Flecken auf einmal, der erste ein Pfeil neben der Scheibe (seit v55, `analyse` in detector.js): Ein weiterer
+  // Fleck darf dann zu so viel an steckenden Pfeilen liegen (sonst 0,08, gilt als angestoßener alter Pfeil; echter Fall
+  // im Export v52: D20, Flight am ersten Pfeil, 0,13)
+  oldTouchOff: 0.3, // 0.08 = wie bis v54 (Vergleichsmessung `rand=0`)
   tipExtend: 1.0, // Korrektur der Spitzenposition, falls die Spitze nicht weiter verfolgt werden kann (px)
   tipRadiusMm: 1.0, // halbe Dicke der Stahlspitze: so weit reicht ihr sichtbares Ende über den Einstich hinaus
   tipBlurPx: 0.4, // Unschärfe/Glättung am Spitzenende (px)

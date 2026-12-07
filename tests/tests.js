@@ -808,6 +808,46 @@ test('Vision: Wackeln des Stativs erzeugt keine Phantom-Pfeile, Pfeile danach we
   ok(!det.isClear(person), 'mit Person gilt die Scheibe nicht als frei');
 });
 
+test('Vision: Stativ angestoßen (7–9 px), neues Leerbild wird ganz nachgeführt (seit v55)', () => {
+  // echter Export v52 (g5cxi): nach einem Stoß von 7 px holte das nächste Leerbild nur 4 px auf, ein Pfeil 2 mm über
+  // dem Triple zählte als T20 (100 %)
+  const W2 = 960, H2 = 540;
+  const BIG = scene.SIDE_VIEW.map((p) => ({ x: 0.5 + (p.x - 0.5) * 0.8, y: 0.5 + (p.y - 0.5) * 0.8 }));
+  const moved = (dx, dy) => BIG.map((p) => ({ x: p.x + dx / W2, y: p.y + dy / H2 }));
+  const base = scene.renderScene({ w: W2, h: H2, pts: BIG, light: 0.85, noise: 3, seed: 9 });
+  const crop = cal.boardCrop(base.H);
+  const toCrop = (img) => {
+    const c = document.createElement('canvas'); c.width = W2; c.height = H2; c.getContext('2d').putImageData(img, 0, 0);
+    const sw = crop.w * W2, sh = crop.h * H2, s = Math.min(1, 640 / sw);
+    const o = document.createElement('canvas'); o.width = Math.round(sw * s); o.height = Math.round(sh * s);
+    o.getContext('2d').drawImage(c, crop.x * W2, crop.y * H2, sw, sh, 0, 0, o.width, o.height);
+    return o.getContext('2d').getImageData(0, 0, o.width, o.height);
+  };
+  const first = toCrop(base.img);
+  /** größter Fehler (mm) an Scheibenpunkten im verschobenen Leerbild; opts.trackRepeat 0 = ein Durchlauf wie bis v54 */
+  const worstAfter = (dx, dy, opts) => {
+    const det = new DartDetector(opts);
+    det.setCalibration(cal.cropH(base.H, crop), first.width, first.height);
+    det.rebase(first);
+    const sh = scene.renderScene({ w: W2, h: H2, pts: moved(dx, dy), light: 0.85, noise: 3, seed: 9 });
+    const img = toCrop(sh.img), Hc = cal.cropH(sh.H, crop);
+    det.rebase(img);
+    let worst = 0;
+    for (const [bx, by] of [[0, 0], [0, 103], [0, 166], [103, 0], [-103, 0], [0, -103], [120, 120], [-120, -120]]) {
+      const q = applyH(Hc, bx, by), b = det.boardAt({ x: q.x * img.width - 0.5, y: q.y * img.height - 0.5 });
+      worst = Math.max(worst, Math.hypot(b.x - bx, b.y - by));
+    }
+    return worst;
+  };
+  const rows = [];
+  for (const [dx, dy] of [[0, -6], [0, -9], [3, -8], [-6, 5]]) {
+    const now = worstAfter(dx, dy, {}), old = worstAfter(dx, dy, { trackRepeat: 0 });
+    rows.push(`${dx}/${dy} px: ${now.toFixed(2)} mm (ein Durchlauf wie bis v54: ${old.toFixed(2)} mm)`);
+    ok(now < 0.7, `Verschiebung ${dx}/${dy} px: größter Fehler ${now.toFixed(2)} mm`);
+  }
+  calLog.push(`Stativ angestoßen, Fehler nach neuem Leerbild: ${rows.join('; ')}`);
+});
+
 // ---------- Robustheit der Kalibrierung unter vielen Bedingungen ----------
 const stress = await import('./stress.js');
 const stressLog = [];
@@ -1304,6 +1344,28 @@ const stressLog = [];
     const evs = []; const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
     for (let k = 0; k < 10; k++) evs.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, [a, c]), 4, 950 + k)).filter((e) => e.type === 'dart'));
     eq(evs.length, 1, 'neuer Pfeil'); ok(!evs[0].hit.bounce, `neuer Pfeil als Abpraller (${evs[0].reasons})`);
+  });
+  // Echter Fall im Export v52 (q1xo4): Miss im Rand und D20 auf einmal, der D20 berührte mit dem Flight den ersten Pfeil
+  // (Anteil an steckenden Pfeilen 0,13) und galt bis v54 als angestoßener alter Pfeil: verloren
+  test('Zwei Pfeile auf einmal, einer im Rand neben der Scheibe, der andere berührt einen steckenden: der auf der Scheibe zählt (seit v55)', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const visit = (opts) => {
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      const rng = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+      const dart = (x, y) => d3.randomDart(rng, x, y, { preset: 'user', up: 20 });
+      const a = dart(0, 140), b = dart(-12, 130), m = dart(-60, 235);
+      let seed = 1;
+      const fr = (ds) => d3.addNoiseFast(ds.length ? d3.drawDarts(base, cam, ds) : base, 4, seed++);
+      for (let k = 0; k < 10; k++) det.process(fr([]));
+      for (let k = 0; k < 10; k++) det.process(fr([a]));
+      const evs = []; for (let k = 0; k < 10; k++) evs.push(...det.process(fr([a, b, m])).filter((e) => e.type === 'dart'));
+      return { evs, want: scoreAt(b.x, b.y).label, txt: evs.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'nichts' };
+    };
+    const now = visit(), old = visit({ oldTouchOff: 0.08 });
+    calLog.push(`Rand und Pfeil am steckenden: jetzt ${now.txt}, wie bis v54 ${old.txt} (Soll ${now.want} und Miss)`);
+    const hit = now.evs.filter((e) => e.hit.label === now.want);
+    ok(hit.length === 1 && hit[0].conf < 0.6, `${now.want} nicht (oder ohne Rückfrage) gefunden: ${now.txt}`);
+    ok(now.evs.every((e) => e.hit.label === now.want || e.hit.label === 'Miss'), `Phantom: ${now.txt}`);
   });
   test('Spielablauf: Pfeil im Flug neben der Scheibe ist kein Treffer, der gesteckte danach schon', () => {
     const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), det = new DartDetector();
