@@ -194,6 +194,8 @@
     await sleep(1500); // die letzte Aufnahme wird beim Verlassen des Spiels gespeichert
     const neu = (await dbm.db.all('samples')).filter((x) => x.kind === 'aufnahme' && !samplesBefore.has(x.id)).sort((a, b) => a.at - b.at);
     log(`Gesammelte Aufnahmen (${neu.length}): ${neu.map((r) => `${r.truth.map((t) => t.label).join(' ')}${r.missed.length ? ` | von Hand ${r.missed.join(' ')}` : ''}${r.bounced ? ` | abgeprallt ${r.bounced}` : ''}`).join(' · ')}`);
+    // Lage der Scheibe je Aufnahme (seit v56): Verschiebung gegenüber der Kalibrierung und Drahtringe stehen im Export
+    log(`Lage im Export: ${neu.map((r) => r.calib && r.calib.pose ? `${r.calib.pose.drift.toFixed(1)} px${r.calib.pose.T0 ? '' : ' ohne T0'}${r.calib.pose.rings ? '' : ' ohne Ringe'}` : 'fehlt').join(' · ')}`);
     for (const r of neu) await dbm.db.del('samples', r.id);
     await st.settings.set('collectRounds', oldCollect);
   }

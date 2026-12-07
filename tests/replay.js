@@ -67,7 +67,7 @@ export function category(det, truth, thr) {
  * Eine Aufnahme nachspielen. DartDetector: Klasse (aktueller oder veröffentlichter Stand). Liefert je gezähltem Pfeil
  * { truth, live, replay, liveCat, replayCat } und die zusätzlich gefundenen Pfeile.
  */
-export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = true, chain = null } = {}) {
+export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = true, chain = null, pose = true } = {}) {
   const { info, images, fine = new Map() } = r, c = info.calib;
   // chain (seit v55): eine Erkennung über alle Aufnahmen derselben Kalibrierung wie in der App. Das Startbild jeder
   // Aufnahme wird wie nach dem Ziehen neues Leerbild; die Nachführung (Verschiebung gegenüber dem ersten Leerbild)
@@ -83,6 +83,11 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   }
   det.fineGrab = null; det.refFine = null;
   det.rebase(images.get(info.start));
+  // pose (seit v56): Lage der Scheibe wie damals im Gerät (Verschiebung gegenüber der Kalibrierung, Drahtringe). Ältere
+  // Exporte haben sie nicht, dann wie bisher, als läge das Startbild genau auf der Kalibrierung. Nicht mit chain (die
+  // rechnet die Lage selbst). Gilt bis zum nächsten Leerbild, also für die ganze Aufnahme bis zum Ziehen.
+  const usePose = !!(pose && !chain && c.pose && det.setPose);
+  if (usePose) det.setPose(c.pose);
   const found = [], reveals = [];
   let thrown = 0, prevImg = images.get(info.start);
   for (const st of info.steps) {
@@ -127,7 +132,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
   // bounced: als Abpraller mit 0 gezählte Darts (Exporte ab v50; null = nicht aufgezeichnet)
   // drift: wie weit das Startbild gegenüber dem ersten Leerbild verschoben ist (px am Scheibenrand, nur mit chain sinnvoll)
-  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null };
+  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null, pose: c.pose ? { drift: c.pose.drift, used: !!usePose } : null };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */

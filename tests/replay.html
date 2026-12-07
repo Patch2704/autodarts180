@@ -8,7 +8,7 @@
 </style></head>
 <body>
 <h1>Abspieltest: gesammelte Aufnahmen</h1>
-<p>ZIP aus der App („Einstellungen → Aufnahmen exportieren“) wählen. Jede Aufnahme wird mit dem aktuellen Stand der Erkennung nachgespielt und mit dem verglichen, was am Ende im Spiel stand. <code>?base=dist</code> spielt mit dem veröffentlichten Stand, <code>?zip=…</code> lädt ein ZIP von dieser Adresse (z. B. aus <code>testbilder/</code>), <code>?thr=0.6</code> setzt die Sicherheitsschwelle, <code>?kette=1</code> spielt alle Aufnahmen mit einer Erkennung nacheinander wie in der App (Nachführung bei verschobener Kamera läuft mit). Die Bilder bleiben im Browser.</p>
+<p>ZIP aus der App („Einstellungen → Aufnahmen exportieren“) wählen. Jede Aufnahme wird mit dem aktuellen Stand der Erkennung nachgespielt und mit dem verglichen, was am Ende im Spiel stand. <code>?base=dist</code> spielt mit dem veröffentlichten Stand, <code>?zip=…</code> lädt ein ZIP von dieser Adresse (z. B. aus <code>testbilder/</code>), <code>?thr=0.6</code> setzt die Sicherheitsschwelle, <code>?kette=1</code> spielt alle Aufnahmen mit einer Erkennung nacheinander wie in der App (Nachführung bei verschobener Kamera läuft mit). Exporte ab v56 enthalten die Lage der Scheibe je Aufnahme, die sonst übernommen wird; <code>?lage=0</code> spielt ohne sie. Die Bilder bleiben im Browser.</p>
 <input type="file" id="f" accept=".zip,application/zip" multiple>
 <pre id="out">bereit</pre>
 <script type="module">
@@ -41,9 +41,9 @@
       for (const r of rounds) {
         await new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = res; c.port2.postMessage(0); });
         let res;
-        try { res = replayRound(r, DartDetector, { thr, opts, chain }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
+        try { res = replayRound(r, DartDetector, { thr, opts, chain, pose: q.get('lage') !== '0' }); } catch (e) { out.textContent += `${r.dir}: Fehler ${e.message}\n`; continue; }
         results.push(res);
-        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}${res.drift != null ? ` · Startbild ${res.drift.toFixed(1)} px gegenüber dem ersten Leerbild verschoben` : ''}\n` +res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.shift > 1 ? ` · ${x.shift.toFixed(1)} mm neben damals` : ''}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.live.model ? ` · Modell damals ${x.live.model.pOut >= 0.5 ? 'nicht hier' : x.live.model.label}${x.live.model.used ? ' (übernommen)' : ''}${x.live.model.cached ? '' : ` ${Math.round(x.live.model.ms)} ms`}` : x.live.tipModel === null ? ' · Modell damals aus' : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
+        out.textContent += `\n${r.dir}${r.info.problem ? ' (Problemfall)' : ''}${res.drift != null ? ` · Startbild ${res.drift.toFixed(1)} px gegenüber dem ersten Leerbild verschoben` : ''}${res.pose ? ` · Lage damals ${res.pose.drift.toFixed(1)} px neben der Kalibrierung${res.pose.used ? '' : ' (nicht übernommen)'}` : ''}\n` +res.rows.map((x, k) => `  ${k + 1}. Soll ${x.truth?.label ?? '?'}${x.truth?.checked ? ' (bestätigt)' : ''} · damals ${x.live.label} ${pct(x.live.conf)} → ${x.liveCat} · jetzt ${x.replay ? `${x.replay.label} ${pct(x.replay.conf)}` : '–'} → ${x.replayCat}${x.shift > 1 ? ` · ${x.shift.toFixed(1)} mm neben damals` : ''}${x.model ? ` · Modell ${x.model.pOut >= 0.5 ? 'nicht hier' : x.model.label}${x.model.used ? ' (übernommen)' : ''}` : ''}${x.live.model ? ` · Modell damals ${x.live.model.pOut >= 0.5 ? 'nicht hier' : x.live.model.label}${x.live.model.used ? ' (übernommen)' : ''}${x.live.model.cached ? '' : ` ${Math.round(x.live.model.ms)} ms`}` : x.live.tipModel === null ? ' · Modell damals aus' : ''}${x.reveal ? ` · beim Ziehen ${x.reveal.label} ${pct(x.reveal.conf)}` : ''}`).join('\n')
           + (res.extra.length ? `\n  zusätzlich gefunden: ${res.extra.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '')
@@ -57,9 +57,11 @@
     const mLine = m ? `\n  Spitzenmodell damals (im Gerät): geladen bei ${m.geladen} von ${m.von} Pfeilen${m.namen.length ? ` (${m.namen.join(', ')})` : ''}, gerechnet ${m.gerechnet}, übernommen ${m.uebernommen}, „nicht hier“ ${m.nichtHier}${m.msMittel != null ? `, Rechenzeit Ø ${Math.round(m.msMittel)} ms, höchstens ${Math.round(m.msMax)} ms` : ''}` : '\n  Spitzenmodell damals: nicht im Export (erst ab v46)';
     const k = s.kameraDamals;
     const kLine = k ? `\n  Kamera damals (im Gerät, je Aufnahme seit Kamerastart): ${k.aufloesung.join(', ')}, Bild holen Ø ${k.grabMs.toFixed(1)} ms, ${k.proSek.toFixed(1)} Bilder/s (${k.aufnahmen} Aufnahmen)` : '\n  Kamera damals: nicht im Export (erst ab v47)';
+    const nPose = results.filter((x) => x.pose).length, nUsed = results.filter((x) => x.pose && x.pose.used).length;
+    const pLine = nPose ? `\n  Lage der Scheibe je Aufnahme aus dem Export: ${nPose} von ${results.length} Aufnahmen, übernommen ${nUsed}${q.get('lage') === '0' ? ' (lage=0)' : chain ? ' (kette=1 rechnet selbst)' : ''}` : '\n  Lage der Scheibe je Aufnahme: nicht im Export (erst ab v56)';
     const a = s.abpraller;
     const aLine = a.bekannt ? `\n  Abpraller (mit 0 gezählt): ${a.darts} Darts in ${a.aufnahmen} Aufnahmen${a.bekannt < s.aufnahmen ? ` (aufgezeichnet in ${a.bekannt} von ${s.aufnahmen} Aufnahmen)` : ''}` : '\n  Abpraller: nicht im Export (erst ab v50; bis dahin unter „von Hand eingetragen“ als Miss)';
-    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${aLine}${mLine}${kLine}\nFERTIG`;
+    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${aLine}${pLine}${mLine}${kLine}\nFERTIG`;
     window.__done = true;
   }
   document.getElementById('f').onchange = async (e) => run(await Promise.all([...e.target.files].map((f) => f.arrayBuffer())));

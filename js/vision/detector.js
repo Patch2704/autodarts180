@@ -455,6 +455,27 @@ export class DartDetector {
     return Math.hypot(this.T0.tx, this.T0.ty) + Math.hypot(this.T0.a, this.T0.b) * R;
   }
 
+  /**
+   * Lage der Scheibe für den Export (seit v56): Verschiebung des Leerbilds gegenüber der Kalibrierung (T0) und die
+   * gemessenen Drahtringe. Der Abspieltest beginnt jede Aufnahme mit dem Startbild als Kalibrierungsbild und kann ein
+   * Verrutschen (Stativ angestoßen) sonst nicht nachstellen.
+   */
+  pose() {
+    const T = this.T0;
+    return {
+      T0: T ? { a: T.a, b: T.b, tx: T.tx, ty: T.ty, cx: T.cx, cy: T.cy, ...(T.s ? { s: [T.s[0], T.s[1]] } : {}), ...(T.g ? { g: [T.g[0], T.g[1]] } : {}) } : null,
+      rings: this.rings ? this.rings.map((q) => [...q]) : null,
+      drift: Math.round(this.drift() * 100) / 100,
+    };
+  }
+
+  /** Gespeicherte Lage übernehmen (Abspieltest, nach rebase des Startbilds; gilt bis zum nächsten Leerbild) */
+  setPose(p) {
+    if (!p) return;
+    if (p.T0) this.T0 = { ...p.T0, ...(p.T0.s ? { s: [...p.T0.s] } : {}), ...(p.T0.g ? { g: [...p.T0.g] } : {}) };
+    if (p.rings) this.rings = p.rings.map((q) => [...q]);
+  }
+
   reset() {
     this.ref = null; this.emptyRef = null; this.prev = null; this.refFine = null; this.emptyFine = null; this.lastFineBefore = null;
     this.stable = 0; this.hadMotion = false;

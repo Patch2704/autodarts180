@@ -808,7 +808,7 @@ test('Vision: Wackeln des Stativs erzeugt keine Phantom-Pfeile, Pfeile danach we
   ok(!det.isClear(person), 'mit Person gilt die Scheibe nicht als frei');
 });
 
-test('Vision: Stativ angestoßen (7–9 px), neues Leerbild wird ganz nachgeführt (seit v55)', () => {
+test('Vision: Stativ angestoßen (7–9 px), neues Leerbild wird ganz nachgeführt (seit v55), Lage für den Abspieltest im Export (seit v56)', () => {
   // echter Export v52 (g5cxi): nach einem Stoß von 7 px holte das nächste Leerbild nur 4 px auf, ein Pfeil 2 mm über
   // dem Triple zählte als T20 (100 %)
   const W2 = 960, H2 = 540;
@@ -846,6 +846,31 @@ test('Vision: Stativ angestoßen (7–9 px), neues Leerbild wird ganz nachgefüh
     ok(now < 0.7, `Verschiebung ${dx}/${dy} px: größter Fehler ${now.toFixed(2)} mm`);
   }
   calLog.push(`Stativ angestoßen, Fehler nach neuem Leerbild: ${rows.join('; ')}`);
+  // Lage für den Export (seit v56): Eine frische Erkennung mit dem verschobenen Bild als Startbild (wie im Abspieltest)
+  // rechnet ohne gespeicherte Lage um die ganze Verschiebung daneben, mit ihr wie die App
+  const live = new DartDetector();
+  live.setCalibration(cal.cropH(base.H, crop), first.width, first.height);
+  live.rebase(first);
+  const sh = scene.renderScene({ w: W2, h: H2, pts: moved(-6, 5), light: 0.85, noise: 3, seed: 9 }), img = toCrop(sh.img), Hc = cal.cropH(sh.H, crop);
+  live.rebase(img);
+  const pose = JSON.parse(JSON.stringify(live.pose()));
+  ok(pose.T0 && pose.rings && pose.drift > 3, `Lage nicht gespeichert: ${JSON.stringify(pose).slice(0, 120)}`);
+  const worstFresh = (withPose) => {
+    const det = new DartDetector();
+    det.setCalibration(cal.cropH(base.H, crop), first.width, first.height);
+    det.rebase(img);
+    if (withPose) det.setPose(pose);
+    let worst = 0;
+    for (const [bx, by] of [[0, 0], [0, 103], [0, 166], [103, 0], [-103, 0], [120, 120], [-120, -120]]) {
+      const q = applyH(Hc, bx, by), p = { x: q.x * img.width - 0.5, y: q.y * img.height - 0.5 }, b = det.boardAt(p), l = live.boardAt(p);
+      worst = Math.max(worst, Math.hypot(b.x - l.x, b.y - l.y));
+    }
+    return worst;
+  };
+  const withPose = worstFresh(true), without = worstFresh(false);
+  calLog.push(`Lage aus dem Export übernommen: Abstand zur App ${withPose.toFixed(2)} mm (ohne Lage ${without.toFixed(2)} mm)`);
+  ok(withPose < 0.05, `mit gespeicherter Lage ${withPose.toFixed(2)} mm neben der App`);
+  ok(without > 2, `ohne gespeicherte Lage nur ${without.toFixed(2)} mm neben der App (Test zeigt nichts)`);
 });
 
 // ---------- Robustheit der Kalibrierung unter vielen Bedingungen ----------
