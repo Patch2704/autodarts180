@@ -164,40 +164,109 @@ export function wouldBust(rem, dart, opts = DEFAULT_OUT) {
   return false;
 }
 
-const setupCache = new Map();
+// ---------- Vorbereitung, wenn mit den restlichen Darts kein Finish geht (seit v54) ----------
+// Bis v53 schaute die Bewertung nur einen Dart voraus und bestrafte Triples so stark, dass bei 159 mit einem Dart S2
+// („lässt 157“) und bei 120 S20 vorne lagen (Rückmeldung des Nutzers 06.12.2026). Jetzt:
+// 1. Double-Out mit Bull als Doppel und Standardweg, der mehr Darts braucht als übrig: dessen Anfang (wie bei Profis),
+//    z. B. 120 mit 2 Darts → T20 S20, lässt 40; mit 1 Dart → T20, lässt 60.
+// 2. Sonst (Bogey-Zahlen, Master-/Straight-Out, Bull nicht als Doppel): Vorausschau über die restlichen Darts mit
+//    einfachem Trefferbild (Triple bzw. Bull oft verfehlt, dann Single derselben Zahl bzw. 25). Bewertet wird der Rest
+//    für die nächste Aufnahme: Weg mit 1 Dart vor 2 vor 3 Darts, je schwerem Vorbereitungswurf (Triple, Bull) weniger.
+
+const AIM_HIT = 0.3; // Anteil Treffer, wenn auf Triple oder Bull gezielt wird (sonst Single derselben Zahl bzw. 25)
+const HARD_SETUP = 8; // Abzug je Triple oder Bull, den der Weg in der nächsten Aufnahme vor dem Doppel braucht
+const REST_WEIGHT = 0.05; // Abzug je Restpunkt
+const BUST_VALUE = -50, LUCKY_FINISH = 200;
+// Ziele für Vorbereitungswürfe: Singles und Triples 1–20. 25 und Bull nicht: Sie sind kleiner als ein Triple und ein
+// Fehlwurf landet irgendwo; die Profitabelle nutzt sie nur in festen Wegen (z. B. 125: 25 T20 D20), die gelten weiter.
+const SETUP_AIMS = ALL_DARTS.filter((d) => d.seg !== 25 && d.mult !== 2);
+
+function aimOutcomes(aim) {
+  if (aim.mult === 3) return [[aim, AIM_HIT], [makeDart(aim.seg, 1), 1 - AIM_HIT]];
+  return [[aim, 1]];
+}
+
+/** Aufwand eines Wegs: Doppelvorliebe und schwere Vorbereitungswürfe */
+function routeEffort(darts, opts) {
+  return finishPenalty(darts[darts.length - 1], opts) * 0.2 +
+    darts.slice(0, -1).reduce((a, d) => a + (d.mult === 3 || (d.seg === 25 && d.mult === 2) ? HARD_SETUP : 0), 0);
+}
+
 /**
- * Wenn mit den verbleibenden Darts kein Checkout möglich ist: Vorbereitungswurf,
- * der einen möglichst guten Rest stehen lässt. Liefert { dart, leave } oder null.
+ * Wert eines Rests, der nach dieser Aufnahme stehen bleibt (nächste Aufnahme mit 3 Darts). Innerhalb einer Klasse ist
+ * der kleinere Rest besser (ein Fehlwurf lässt dann auch weniger übrig).
  */
-export function setupShot(rem, dartsLeft, opts = DEFAULT_OUT) {
-  opts = { ...DEFAULT_OUT, ...opts };
-  const key = `${rem}|${dartsLeft}|${optKey(opts)}`;
-  if (setupCache.has(key)) return setupCache.get(key);
+function leaveValue(rem, opts) {
+  const r = findCheckouts(rem, 3, opts, 1)[0];
+  return (r ? [100, 70, 40][r.darts.length - 1] - routeEffort(r.darts, opts) : 0) - rem * REST_WEIGHT;
+}
+
+const valueCache = new Map(), aimCache = new Map();
+/** Wert eines Zwischenstands: Rest `rem` mit `d` Darts in dieser Aufnahme */
+function stateValue(rem, d, opts) {
+  if (d === 0) return leaveValue(rem, opts);
+  const key = `${rem}|${d}|${optKey(opts)}`;
+  if (valueCache.has(key)) return valueCache.get(key);
+  const co = findCheckouts(rem, d, opts, 1)[0];
+  // in dieser Aufnahme noch zu beenden: besser als jeder Rest, besser mit Darts in Reserve
+  const val = co ? 120 + 20 * (d - co.darts.length) - routeEffort(co.darts, opts) : bestAim(rem, d, opts)?.val ?? BUST_VALUE;
+  valueCache.set(key, val);
+  return val;
+}
+
+/** Bestes Ziel für einen Vorbereitungswurf (Erwartungswert über Treffer und Fehlwurf) */
+function bestAim(rem, d, opts) {
+  const key = `${rem}|${d}|${optKey(opts)}`;
+  if (aimCache.has(key)) return aimCache.get(key);
   let best = null;
-  for (const d of ALL_DARTS) {
-    if (d.mult === 2) continue; // Doppel nicht als Vorbereitung
-    if (wouldBust(rem, d, opts)) continue;
-    const left = rem - d.score;
-    if (left === 0) continue;
-    let val;
-    const now = dartsLeft > 1 ? findCheckouts(left, dartsLeft - 1, opts, 1)[0] : null;
-    if (now) val = 2000 - now.cost;
-    else {
-      const next = findCheckouts(left, 3, opts, 1)[0];
-      val = next ? 1000 - next.cost / 2 : -left;
+  for (const aim of SETUP_AIMS) {
+    if (wouldBust(rem, aim, opts)) continue; // schon der Treffer würde überwerfen
+    let val = 0;
+    for (const [o, p] of aimOutcomes(aim)) {
+      const x = wouldBust(rem, o, opts) ? BUST_VALUE : o.score === rem ? LUCKY_FINISH : stateValue(rem - o.score, d - 1, opts);
+      val += p * x;
     }
-    val -= setupPenalty(d) * 2;
-    if (!best || val > best.val) best = { dart: d, leave: left, val };
+    // bei (fast) gleichem Wert das übliche Ziel: T20 vor T19 vor T18 …, sonst das höhere
+    val += aim.score * 0.001 - (aim.mult === 3 ? TRIPLE_PREF.indexOf(aim.seg) * 0.1 : 0);
+    if (!best || val > best.val) best = { aim, val };
   }
-  setupCache.set(key, best);
+  aimCache.set(key, best);
   return best;
 }
 
-/** Bekannte Rest-Situation für die Anzeige */
+/**
+ * Plan für alle restlichen Darts dieser Aufnahme: { darts, finish, leave }. Mit Finish der beste Weg (Standardweg
+ * zuerst), sonst die Vorbereitungswürfe bei Treffern und der Rest, den sie stehen lassen. null, wenn nichts passt.
+ * Nach jedem geworfenen Dart neu aufrufen: Der Plan gilt für den Stand, nicht für die ganze Aufnahme.
+ */
+export function planVisit(rem, dartsLeft, opts = DEFAULT_OUT) {
+  opts = { ...DEFAULT_OUT, ...opts };
+  if (!Number.isInteger(rem) || rem < 1 || rem > 180 || dartsLeft < 1) return null;
+  const co = findCheckouts(rem, dartsLeft, opts, 1)[0];
+  if (co) return { darts: co.darts, finish: true, leave: 0 };
+  const std = opts.outMode === 'double' && opts.bullIsDouble !== false ? STANDARD_CHECKOUTS.get(rem) : null;
+  const first = std && std.length > dartsLeft ? std[0] : bestAim(rem, dartsLeft, opts)?.aim;
+  if (!first) return null;
+  const left = rem - first.score;
+  const rest = dartsLeft > 1 ? planVisit(left, dartsLeft - 1, opts) : null;
+  return rest ? { darts: [first, ...rest.darts], finish: rest.finish, leave: rest.leave } : { darts: [first], finish: false, leave: left };
+}
+
+/**
+ * Wenn mit den verbleibenden Darts kein Checkout möglich ist: Vorbereitungswurf (erster Dart von planVisit) und der
+ * Rest direkt danach. Liefert { dart, leave } oder null.
+ */
+export function setupShot(rem, dartsLeft, opts = DEFAULT_OUT) {
+  const plan = planVisit(rem, dartsLeft, opts);
+  return plan ? { dart: plan.darts[0], leave: rem - plan.darts[0].score } : null;
+}
+
+/** Bekannte Rest-Situation für die Anzeige; `plan` gilt für alle restlichen Darts */
 export function checkoutInfo(rem, dartsLeft, opts = DEFAULT_OUT) {
   const routes = findCheckouts(rem, dartsLeft, opts, 4);
   if (routes.length) return { possible: true, routes };
   const any = findCheckouts(rem, 3, opts, 1).length > 0;
-  const setup = rem <= 180 ? setupShot(rem, dartsLeft, opts) : null;
-  return { possible: false, routes: [], finishableNextVisit: any, setup };
+  const plan = rem <= 180 ? planVisit(rem, dartsLeft, opts) : null;
+  const setup = plan ? { dart: plan.darts[0], leave: rem - plan.darts[0].score } : null;
+  return { possible: false, routes: [], finishableNextVisit: any, setup, plan };
 }

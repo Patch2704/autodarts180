@@ -1,5 +1,5 @@
 import { makeDart, parseLabel, scoreAt, targetPoint, SEGMENTS } from '../js/core/board.js';
-import { findCheckouts, checkoutInfo, isOneDartFinish, STANDARD_CHECKOUTS, standardCheckout } from '../js/core/checkout.js';
+import { findCheckouts, checkoutInfo, isOneDartFinish, STANDARD_CHECKOUTS, standardCheckout, planVisit, wouldBust } from '../js/core/checkout.js';
 import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit, confirmDart } from '../js/core/x01.js';
 import { matchStats } from '../js/core/stats.js';
 import { simulateAverage, calibrateSigma, PERSONALITIES, Bot } from '../js/core/bot.js';
@@ -84,6 +84,48 @@ test('Checkout: Setup-Vorschlag wenn kein Finish möglich', () => {
   const info = checkoutInfo(99, 1);
   ok(!info.possible && info.setup, 'Setup vorhanden');
   ok(info.setup.leave >= 2, 'kein Bust');
+});
+test('Checkout: Plan für alle restlichen Darts ohne Finish (seit v54)', () => {
+  const lbl = (p) => p.darts.map((d) => d.label).join(' ');
+  const plan = (r, n, o) => { const p = planVisit(r, n, o); return `${lbl(p)} lässt ${p.leave}`; };
+  // Rückmeldung des Nutzers 06.12.2026: bei 159 mit 1 Dart kam S2 („lässt 157“), bei 120 S20
+  const p159 = planVisit(159, 1);
+  ok(['T20', 'T19'].includes(lbl(p159)), `159 mit 1 Dart: ${plan(159, 1)}`);
+  eq(plan(120, 1), 'T20 lässt 60');
+  eq(plan(120, 2), 'T20 S20 lässt 40');
+  eq(plan(160, 1), 'T20 lässt 100');
+  eq(plan(99, 2), 'T19 S10 lässt 32');
+  eq(plan(41, 1), 'S9 lässt 32');
+  // Bogey-Zahlen: immer zuerst ein hohes Triple (welches, entscheidet der Rest nach einem Fehlwurf)
+  for (const r of [169, 168, 166, 165, 163, 162, 159]) for (const n of [1, 2, 3]) {
+    ok(['T20', 'T19', 'T18'].includes(planVisit(r, n).darts[0].label), `${r} mit ${n} Darts: ${plan(r, n)}`);
+  }
+  // mit Finish: der Weg; nach jedem Dart neu (120 → S20 getroffen → 100 mit 2 Darts)
+  ok(planVisit(120, 3).finish && lbl(planVisit(120, 3)) === 'T20 S20 D20', '120 mit 3 Darts');
+  ok(planVisit(100, 2).finish && lbl(planVisit(100, 2)) === 'T20 D20', '100 mit 2 Darts');
+  // andere Regeln: Vorausschau statt Tabelle
+  eq(planVisit(100, 1, { outMode: 'master' }).darts[0].label, 'T20', 'Master-Out 100/1');
+  eq(planVisit(100, 1, { outMode: 'straight' }).darts[0].label, 'T20', 'Straight-Out 100/1');
+  // nie überwerfen, im Double-Out nie 1 lassen, jeder Dart verplant; mit Standardweg dessen erster Dart (danach neu)
+  for (const o of [undefined, { outMode: 'master' }, { outMode: 'straight' }, { bullIsDouble: false }]) {
+    const opts = { outMode: 'double', bullIsDouble: true, ...o };
+    for (let r = 2; r <= 170; r++) for (let n = 1; n <= 3; n++) {
+      if (findCheckouts(r, n, opts).length) continue;
+      const p = planVisit(r, n, opts), tag = `${opts.outMode}/${opts.bullIsDouble ? 'Bull' : '50'} ${r}/${n}`;
+      if (!p) { ok(false, `${tag}: kein Plan`); continue; }
+      ok(!p.finish && p.darts.length === n, `${tag}: ${lbl(p)}`);
+      let rem = r;
+      for (const d of p.darts) { ok(!wouldBust(rem, d, opts) && rem - d.score > 0, `${tag}: ${lbl(p)} überwirft`); rem -= d.score; }
+      eq(rem, p.leave, `${tag}: Rest`);
+      if (opts.outMode !== 'straight') ok(p.leave >= 2, `${tag}: lässt ${p.leave}`);
+      const std = !o && STANDARD_CHECKOUTS.get(r);
+      if (std) eq(p.darts[0].label, std[0].label, `${tag}: erster Dart wie im Standardweg (${lbl(p)})`);
+      // mit einem Dart: Rest mit Weg, wenn ein Wurf einen solchen lassen kann
+      if (n === 1 && [...Array(61).keys()].some((s) => r - s > 1 && findCheckouts(r - s, 3, opts).length && [1, 2, 3].some((m) => s % m === 0 && s / m <= 20 && s / m >= 1 && m !== 2))) {
+        ok(findCheckouts(p.leave, 3, opts).length > 0, `${tag}: ${lbl(p)} lässt ${p.leave} ohne Weg`);
+      }
+    }
+  }
 });
 test('Checkout: Ein-Dart-Finish', () => {
   ok(isOneDartFinish(40) && isOneDartFinish(50) && !isOneDartFinish(41) && !isOneDartFinish(42), 'DO');

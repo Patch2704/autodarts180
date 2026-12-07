@@ -566,6 +566,13 @@ export class DartDetector {
   /** Aufnahme fertig: Pfeile müssen heraus. Ist die Scheibe schon leer, erledigt sich das bei der nächsten Auswertung. */
   awaitTakeout() { this.awaitingTakeout = true; this.status = 'warte auf Entfernen'; this.checkNow = true; this.bigMotion = false; }
 
+  /**
+   * Ein Dart dieser Runde wurde von Hand eingetragen (seit v54). Er zählt zu den Darts der Runde: Nach dem Ziehen eines
+   * anderen Pfeils sucht checkReveal nur noch so viele verdeckte Pfeile, wie zu 3 fehlen (bis v53 konnte der von Hand
+   * eingetragene Pfeil dort ein zweites Mal gefunden werden).
+   */
+  noteManual() { this.roundDarts = Math.min(3, (this.roundDarts || 0) + 1); }
+
   /** Aufnahme wieder offen (Rückgängig usw.): nicht länger auf das Entfernen warten */
   cancelWait() {
     if (!this.awaitingTakeout) return;

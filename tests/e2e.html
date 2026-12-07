@@ -14,7 +14,14 @@
   import { scoreAt } from '../js/core/board.js';
   import { mulberry32 } from '../js/core/rng.js';
   const q = new URLSearchParams(location.search);
-  const deg = Number(q.get('deg') ?? -23), tilt = Number(q.get('tilt') ?? -8), visits = Number(q.get('visits') ?? 3), W = Number(q.get('w') ?? 1080), H = Math.round(W * 16 / 9);
+  // fall=bust (seit v54): erste Aufnahme fest S1, S20, S5 bei Start 22, jeder Pfeil unsicher (thr 1.1). S20 würde überwerfen
+  // und wartet deshalb (offen), S5 wartet dahinter. Der Spieler tippt den wartenden Pfeil an und wählt sein Feld → Bust.
+  // Geprüft wird, dass die nächste Aufnahme nach dem Ziehen leer beginnt (bis v53 rutschte S5 als Dart 1 hinein, Export
+  // vom 06.12.2026: D11 → Bust, danach der wartende S11 in der nächsten Aufnahme)
+  const fall = q.get('fall') || '';
+  const FIXED = fall === 'bust' ? [[41.7, 128.4], [0, 140], [-41.7, 128.4]] : null;
+  const thrQ = q.get('thr') ?? (fall === 'bust' ? '1.1' : null);
+  const deg = Number(q.get('deg') ?? -23), tilt = Number(q.get('tilt') ?? -8), visits = Number(q.get('visits') ?? (fall ? 2 : 3)), W = Number(q.get('w') ?? 1080), H = Math.round(W * 16 / 9);
   const out = document.getElementById('out'), lines = [];
   const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
   window.__e2e = { lines, done: false };
@@ -58,7 +65,7 @@
   det.DartDetector.prototype.evaluate = function (d) { const t = performance.now(); const r = oe.call(this, d); evTimes.push(performance.now() - t); return r; };
   const oldCal = st.calibration.current;
   const oldThr = st.settings.get('confThreshold');
-  if (q.get('thr')) st.settings.set('confThreshold', Number(q.get('thr'))); // z. B. 1.1: jeder Pfeil braucht eine Rückfrage
+  if (thrQ) st.settings.set('confThreshold', Number(thrQ)); // z. B. 1.1: jeder Pfeil braucht eine Rückfrage
   // modell=0: Spitzenmodell für diesen Test aus (Vergleich); danach wieder wie vorher
   const oldModel = st.settings.get('tipModel');
   if (q.get('modell') === '0') await st.settings.set('tipModel', false);
@@ -80,7 +87,7 @@
   const bc = cal.boardCrop(auto.H), cimg = D.grabCrop(frames[0], bc, 640);
   await st.calibration.save({ H: auto.H, points: auto.points, quality: auto.quality ?? 1, cropQuality: cal.calibrationQuality(cimg, cal.cropH(auto.H, bc)).score, brightness: cal.frameMetrics(cimg).brightness, aspect: W / H, createdAt: Date.now(), version: 3 });
   // start=…: Startpunkte (klein, z. B. 60: Checkout und Bust kommen vor; dort wird auch im Modus „auto“ gefragt)
-  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? 1001), legsToWin: Number(q.get('legs') ?? 1) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
+  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : 1001)), legsToWin: Number(q.get('legs') ?? 1) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
   m.inputMode = 'camera';
   await repo.matches.save(m);
   w.location.hash = `#/game/${m.id}`;
@@ -96,6 +103,7 @@
   // Rückfrage: erster Auswahl-Knopf (der Vorschlag) in der Rückfrage (seit v30), früher „Bestätigen“
   const confirmBtn = () => doc.querySelector('.pending-box .btn.primary') || btn('Bestätigen');
   const mode = q.get('mode') || '';
+  const shownNow = () => `${doc.querySelector('.pcard.active .name')?.textContent || '–'}: ${[...doc.querySelectorAll('.visit .dslot')].map((e) => [...e.childNodes].find((n) => n.nodeType === 3)?.textContent.trim() || "?").join(' ')}`;
   const padClick = () => { const b = [...doc.querySelectorAll('button')].find((x) => x.textContent.trim() === '1'); if (b) b.click(); else log('Tastenfeld nicht gefunden'); };
   let exported = null;
   const oc = w.HTMLAnchorElement.prototype.click;
@@ -103,7 +111,7 @@
   for (let v = 0; v < visits; v++) {
     const darts = [];
     for (let k = 0; k < 3; k++) {
-      const a = rng() * 2 * Math.PI, r = 12 + rng() * 150, x = r * Math.cos(a), y = r * Math.sin(a);
+      const a = rng() * 2 * Math.PI, r = 12 + rng() * 150, fx = v === 0 && FIXED?.[k], x = fx ? fx[0] : r * Math.cos(a), y = fx ? fx[1] : r * Math.sin(a);
       const dart = D.randomDart(rng, x, y, q.get('preset') ? { preset: q.get('preset'), maxTilt: 25 } : { preset: 'user', up: 20 });
       // abpraller=N: in der ersten Aufnahme prallen die letzten N Pfeile ab (stecken nicht, zählen 0; seit v49)
       if (v === 0 && k >= 3 - Number(q.get('abpraller') || 0)) { truth.push('Miss'); truthPos.push('abgeprallt'); await sleep(2500); continue; }
@@ -112,7 +120,21 @@
       doSlip(); setScene(darts);
       await sleep(2500);
       // mode=late: Rückfragen erst nach dem Herausziehen bestätigen; mode=manual: alles verwerfen und von Hand eintragen
-      if (mode !== 'late') for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
+      if (mode !== 'late' && !(v === 0 && FIXED)) for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
+    }
+    const visitsNow = async () => x01.replay(await repo.matches.get(m.id)).current.visits.map((x) => `${x.darts.map((d) => d.label).join(' ')}${x.bust ? ' (Bust)' : ''}`).join(' | ') || '–';
+    if (v === 0 && fall === 'bust') {
+      // wie der Nutzer: den wartenden Pfeil antippen und sein Feld wählen (erster Auswahlknopf = Vorschlag)
+      const slot = [...doc.querySelectorAll('.visit .dslot')].find((e) => /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || ''));
+      log(`Fall Bust: vor dem Antippen ${shownNow()} · Aufnahmen ${await visitsNow()}`);
+      if (!slot) log('Fall Bust: KEIN wartender Pfeil zu sehen');
+      else {
+        slot.click(); await sleep(500);
+        const pick = [...doc.querySelectorAll('.btn.sm.primary')].pop();
+        if (pick) { log(`Fall Bust: gewählt ${pick.textContent.trim()}`); pick.click(); } else log('Fall Bust: KEIN Auswahlknopf');
+        await sleep(1500);
+      }
+      log(`Fall Bust: nach dem Wählen ${shownNow()} · Aufnahmen ${await visitsNow()}`);
     }
     if (v === 0) {
       // seit v44 unter „Mehr“
@@ -122,15 +144,20 @@
     }
     const marks = () => { const c = doc.querySelector('.game-cam canvas'); if (!c || !c.width) return '?'; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250 && ((Math.abs(d[i] - 61) < 12 && Math.abs(d[i + 1] - 220) < 12) || (Math.abs(d[i] - 245) < 12 && Math.abs(d[i + 1] - 184) < 12))) n++; return n; };
     const m0 = marks();
-    const shown = () => `${doc.querySelector('.pcard.active .name')?.textContent || '–'}: ${[...doc.querySelectorAll('.visit .dslot')].map((e) => [...e.childNodes].find((n) => n.nodeType === 3)?.textContent.trim() || "?").join(' ')}`;
+    const shown = shownNow;
     const s0 = shown();
     const botBefore = q.get('bot') ? (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 1).length : 0;
     // pull=partial: erst die sicheren Pfeile ziehen, die offenen (mit „?“) stecken noch (Nachwertung)
     // (unsicher gezählte Pfeile sehen seit v44 normal aus: erkannt am gespeicherten Merkmal; offene an „offen“/„bestätigen“)
     const lastVisit = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 0).pop();
-    const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
+    const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
     hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
+    if (v === 0 && fall === 'bust') {
+      const vs = x01.replay(await repo.matches.get(m.id)).current.visits;
+      const leer = vs.length === 1 && vs[0].bust;
+      log(`Fall Bust: nach dem Ziehen ${shownNow()} · Aufnahmen ${await visitsNow()} → nächste Aufnahme leer: ${leer ? 'ja' : 'NEIN'}`);
+    }
     markLog.push(`${m0}→${marks()}`); shownLog.push(`[${s0}] → [${shown()}]`); blocks.push(`${tk ? Math.round(tk[1] - tFree) : '–'}/${Math.round(worst)}`);
     if (mode) {
       for (let c; (c = confirmBtn());) { asked.push('spät'); c.click(); await sleep(300); }
@@ -166,7 +193,7 @@
     for (const r of neu) await dbm.db.del('samples', r.id);
     await st.settings.set('collectRounds', oldCollect);
   }
-  if (q.get('thr')) st.settings.set('confThreshold', oldThr);
+  if (thrQ) st.settings.set('confThreshold', oldThr);
   if (q.get('modell')) await st.settings.set('tipModel', oldModel);
   if (q.get('unsicher')) await st.settings.set('uncertain', oldUnsure);
   await repo.matches.remove(m.id); if (oldCal) await st.calibration.save(oldCal); else await st.calibration.clear();

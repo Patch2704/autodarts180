@@ -123,6 +123,9 @@ export async function render(root, params) {
   // ---------- Wurf verbuchen ----------
   // Entnahme-Runde, in der die Pfeile der offenen Aufnahme stecken (detector.round zählt die Entnahmen)
   let visitRound = 0;
+  // Runde der Erkennung, in der zuletzt die Aufnahme eines Menschen im Kameramodus endete (seit v54): Pfeile, die danach
+  // noch aus dieser Runde kommen, gehören zu ihr und werden nicht der nächsten Aufnahme zugebucht
+  let closedRound = null;
   // Herausgezogene Pfeile werden nicht mehr eingezeichnet: hidden = { key: Aufnahme, n: so viele Darts davon }
   let hidden = { key: '', n: 0 };
   const shownVisit = (st) => st.openVisit || st.current.visits[st.current.visits.length - 1];
@@ -200,6 +203,21 @@ export async function render(root, params) {
     }
   }
 
+  /**
+   * Die Aufnahme ist vorbei: wartende Pfeile ihrer Runde (offen, Rückfrage oder nur wegen der Reihenfolge) verwerfen.
+   * Sie stecken noch und werden mit den anderen gezogen; gezählt werden sie nicht (nach Bust oder Finish zählt im Darts
+   * kein weiterer Pfeil, nach 3 Darts ist es ein Doppelfund). Korrekturen gezählter Pfeile (`replaces`) bleiben.
+   */
+  function dropPendingOf(round) {
+    const gone = pending.filter((q) => !q.replaces && q.round <= round);
+    if (!gone.length) return;
+    pending = pending.filter((q) => !gone.includes(q));
+    for (const q of gone) if (q.ev?.id != null) detector.setOpen(q.ev.id, false);
+    drawPending();
+  }
+  /** Rückgängig, Löschen, Wiederholen: die Aufnahme ist wieder offen, Pfeile dieser Runde zählen wieder */
+  function reopenRound() { closedRound = null; detector.cancelWait(); }
+
   /** Würde dieser Pfeil das Leg beenden oder überwerfen? (Probelauf auf einer Kopie des Matches) */
   function decides(dart) {
     if (match.status !== 'running') return false;
@@ -222,6 +240,10 @@ export async function render(root, params) {
     feedback(res, dart, p);
     draw();
     visitRound = before.openVisit ? Math.max(visitRound, round) : round;
+    // Aufnahme vorbei (Bust, Finish, 3 Darts): Pfeile dieser Runde, die noch warten, zählen nicht mehr und kommen nie in
+    // die nächste Aufnahme (bis v53 buchte flushPending sie dort als Dart 1, Export 06.12.2026: D11 von Hand → Bust,
+    // danach der noch wartende Doppelfund S11 in der nächsten Aufnahme)
+    if (res.visit?.closed && !isBot(p) && inputMode === 'camera') { dropPendingOf(visitRound); closedRound = visitRound; }
     // Nur warten, wenn die Pfeile dieser Aufnahme noch nicht herausgezogen wurden (spät bestätigte Treffer)
     if (res.visit?.closed && !isBot(p) && inputMode === 'camera' && detector.round === visitRound) detector.awaitTakeout();
     if (res.visit?.closed) { holdVisit(isBot(p) ? botSpeed().hold : inputMode === 'camera' && detector.awaitingTakeout ? 0 : 1500); draw(); }
@@ -297,7 +319,7 @@ export async function render(root, params) {
     clearTimeout(botTimer);
     held = null; clearTimeout(heldTimer);
     clearPending();
-    detector.cancelWait();
+    reopenRound();
     if (!hasHuman) undoDart(match);
     else {
       let any = false;
@@ -362,7 +384,7 @@ export async function render(root, params) {
             // Halterung) die Entnahme auf, weil es nie herausgezogen wird.
             if (camNum != null) detector.forgetId(camNum);
             // Aufnahme dadurch wieder offen (derselbe Spieler ist dran): nicht länger auf das Ziehen warten
-            if (lastVisit && replay(match).currentPlayer === visitPlayer) detector.cancelWait();
+            if (lastVisit && replay(match).currentPlayer === visitPlayer) reopenRound();
           }
           save(); draw(); scheduleBot(); toast('Dart gelöscht');
         } }, icon('trash'), 'Dart löschen')),
@@ -670,6 +692,9 @@ export async function render(root, params) {
     if (ev.type !== 'dart') return;
     if (match.status !== 'running' || p == null) return;
     const d = makeDart(ev.hit.seg, ev.hit.mult);
+    // aus einer Runde, deren Aufnahme schon vorbei ist (z. B. spät gefunden, nachdem ein Pfeil von Hand eingetragen wurde
+    // und die Aufnahme überworfen hat): nicht der nächsten Aufnahme oder dem nächsten Spieler zubuchen (bis v53 schon)
+    if (closedRound != null && closedRound === detector.round) { toast(`${d.label} gehört zur beendeten Aufnahme – nicht gezählt`); return; }
     const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: camKey(ev.id) };
     const thr = settings.get('confThreshold') ?? DECISION.confThreshold;
     const sure = ev.conf >= thr;
@@ -791,8 +816,10 @@ export async function render(root, params) {
     if (rem > 180 || left < 1) return [];
     const info = checkoutInfo(rem, left, match.settings);
     if (info.possible) return info.routes[0].darts.map((d, i, l) => ({ label: d.label, note: i === l.length - 1 ? 'Finish' : null }));
-    // mit den restlichen Darts nicht zu beenden: Feld, das einen guten Rest stehen lässt
-    return rem <= 170 && info.setup ? [{ label: info.setup.dart.label, note: `lässt ${info.setup.leave}` }] : [];
+    // mit den restlichen Darts nicht zu beenden: Plan für alle restlichen Darts, der einen guten Rest stehen lässt
+    // (seit v54; bis v53 nur ein Feld, aus einer Bewertung, die z. B. bei 159 S2 vorschlug). Nach jedem Dart neu.
+    if (rem > 170 || !info.plan) return [];
+    return info.plan.darts.map((d, i, l) => ({ label: d.label, note: i === l.length - 1 ? `lässt ${info.plan.leave}` : null }));
   }
 
   function draw() {
@@ -844,10 +871,13 @@ export async function render(root, params) {
     // freie Felder antippen: Dart von Hand nachtragen (im Kameramodus gibt es kein Tastenfeld darunter)
     const canAdd = inputMode === 'camera' && !hv && match.status === 'running' && p != null && !isBot(p) && !paused;
     for (let k = 0; k < 3; k++) {
-      const d = sv?.darts[k], q = !d && pend[k - thrown], t = plan[k - thrown - pend.length];
+      // solange Pfeile warten, steht der Rest nicht fest: dann keine Zielvorschläge (bis v53 der Plan, um sie verschoben)
+      const d = sv?.darts[k], q = !d && pend[k - thrown], t = !pend.length && plan[k - thrown];
       const add = canAdd && !q ? () => addManual(thrown + pend.length + 1) : null;
       if (q) {
-        visitEl.append(h('div', { class: 'dslot empty target', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : q.sure ? 'Wartet auf die Pfeile davor' : 'Antippen, um das Feld zu wählen', onclick: q.sure ? null : q.open ? () => pendingDialog(q) : () => resolvePending('correct', q) }, q.dart.label, h('small', {}, q.open ? 'offen' : q.sure ? 'wartet' : 'bestätigen')));
+        // erkannt, aber noch nicht gezählt: sieht aus wie ein Pfeil (fester Rand, Warnfarbe), nicht wie ein Zielvorschlag
+        // (bis v53 gestrichelt wie ein Vorschlag; Export 06.12.2026: D11 wartete, der Nutzer hielt sie für nicht erkannt)
+        visitEl.append(h('div', { class: 'dslot pending', title: q.open ? 'Wird nachgewertet, sobald die verdeckenden Pfeile gezogen sind' : q.sure ? 'Wartet auf die Pfeile davor' : 'Antippen, um das Feld zu wählen', onclick: q.sure ? null : q.open ? () => pendingDialog(q) : () => resolvePending('correct', q) }, q.dart.label, h('small', {}, q.open ? 'prüfen' : q.sure ? 'wartet' : 'bestätigen')));
       } else if (d) {
         // unsicher gezählte Pfeile sehen aus wie alle anderen (Wunsch des Nutzers 02.12.2026); Antippen korrigiert
         visitEl.append(h('div', { class: `dslot pop ${d.bust ? 'bust' : ''}`, title: 'Antippen zum Korrigieren', onclick: () => editDart(li, vi, k) },
@@ -898,7 +928,12 @@ export async function render(root, params) {
   function addManual(n) {
     const close = modal({
       title: `Dart ${n} eintragen`,
-      body: inputPad((d) => { close(); commit({ ...d, source: 'manual' }); }),
+      body: inputPad((d) => {
+        close();
+        // gehört zur Runde, deren Pfeile gerade stecken: der Erkennung melden, damit sie ihn nicht noch einmal sucht
+        if (inputMode === 'camera' && (!replay(match).openVisit || visitRound === detector.round)) detector.noteManual();
+        commit({ ...d, source: 'manual' });
+      }),
     });
   }
 
@@ -907,8 +942,8 @@ export async function render(root, params) {
     const p = st.currentPlayer, botTurn = p != null && isBot(p), ov = st.openVisit;
     const act = (label, ic, fn, { disabled = false, kind = '' } = {}) => h('button', { class: `btn ${kind}`, disabled, onclick: () => { close(); fn(); } }, icon(ic), label);
     const list = h('div', { class: 'more-actions' },
-      act('Aufnahme wiederholen', 'refresh', () => { clearOpenVisit(match); clearPending(); detector.cancelWait(); save(); draw(); }, { disabled: !ov || botTurn || paused }),
-      act('Aufnahme löschen', 'undo', async () => { if (!(await confirmDialog('Die komplette letzte Aufnahme entfernen?'))) return; clearTimeout(botTimer); undoVisit(match); clearPending(); detector.cancelWait(); save(); draw(); scheduleBot(); }, { disabled: botTurn || paused }),
+      act('Aufnahme wiederholen', 'refresh', () => { clearOpenVisit(match); clearPending(); reopenRound(); save(); draw(); }, { disabled: !ov || botTurn || paused }),
+      act('Aufnahme löschen', 'undo', async () => { if (!(await confirmDialog('Die komplette letzte Aufnahme entfernen?'))) return; clearTimeout(botTimer); undoVisit(match); clearPending(); reopenRound(); save(); draw(); scheduleBot(); }, { disabled: botTurn || paused }),
       inputMode === 'camera' ? act(detector.awaitingTakeout ? 'Pfeile entfernt' : 'Referenzbild neu', 'hand', resetReference) : null,
       inputMode === 'camera' ? act('Letzten Pfeil neu erkennen', 'refresh', redetect, { disabled: !lastImg || botTurn }) : null,
       inputMode === 'camera' ? act('Erkennung speichern', 'download', exportDetections) : null,
