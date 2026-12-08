@@ -36,6 +36,8 @@ export const detRecord = (ev, tipModel = null) => ({
   model: ev.model ? {
     label: ev.model.label, board: xy(ev.model.board), tipPx: xy(ev.model.tipPx), pOut: r2(ev.model.pOut), mass: r2(ev.model.mass),
     mm: r2(ev.model.mm), ms: r2(ev.model.ms), cached: !!ev.model.cached, used: !!ev.model.used, nearOld: !!ev.model.nearOld,
+    // seit v58: Durchläufe (1 oder 2) und wie weit der zweite die Spitze verschoben hat (mm; null = erster gilt)
+    runs: ev.model.runs ?? 1, moved: ev.model.moved != null ? r2(ev.model.moved) : null,
   } : null,
   detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
   // Feld nach der gelernten Pfeillänge statt am sichtbaren Ende (seit v57): wie weit geschätzt, Anteil des Felds dort

@@ -62,6 +62,8 @@
   if (q.get('rand') === '0') (await imp('js/vision/config.js')).DETECTOR.oldTouchOff = 0.08;
   // verdeckt=0: verdeckte Spitze wie bis v56 am sichtbaren Ende zählen (Vergleich, seit v57)
   if (q.get('verdeckt') === '0') (await imp('js/vision/config.js')).DETECTOR.hiddenLenMaxConf = 0;
+  // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf (Vergleich, seit v58)
+  if (q.get('zweimal') === '0') (await imp('js/vision/config.js')).DECISION.tipRepeatMm = 0;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];
@@ -198,6 +200,8 @@
     log(`Gesammelte Aufnahmen (${neu.length}): ${neu.map((r) => `${r.truth.map((t) => t.label).join(' ')}${r.missed.length ? ` | von Hand ${r.missed.join(' ')}` : ''}${r.bounced ? ` | abgeprallt ${r.bounced}` : ''}`).join(' · ')}`);
     // Lage der Scheibe je Aufnahme (seit v56): Verschiebung gegenüber der Kalibrierung und Drahtringe stehen im Export
     log(`Lage im Export: ${neu.map((r) => r.calib && r.calib.pose ? `${r.calib.pose.drift.toFixed(1)} px${r.calib.pose.T0 ? '' : ' ohne T0'}${r.calib.pose.rings ? '' : ' ohne Ringe'}` : 'fehlt').join(' · ')}`);
+    // Spitzenmodell je Pfeil (seit v58 mit Durchläufen): Feld, übernommen, Durchläufe, Verschiebung durch den zweiten
+    log(`Modell im Export: ${neu.map((r) => r.steps.map((s) => s.det.model ? `${s.det.model.label}${s.det.model.used ? '✓' : ''} ×${s.det.model.runs}${s.det.model.moved != null ? ` ${s.det.model.moved} mm` : ''}` : '–').join(' ')).join(' · ')}`);
     for (const r of neu) await dbm.db.del('samples', r.id);
     await st.settings.set('collectRounds', oldCollect);
   }

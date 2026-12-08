@@ -114,4 +114,10 @@ export const DECISION = {
   tipDisagreeMm: 0,
   tipCap: 0.5, // bei Widerspruch oder „Spitze nicht hier“ höchstens so sicher (also Rückfrage bzw. offen)
   tipOldMm: 4, // neuer Pfeil: Spitze des Modells so nah an der Spitze eines steckenden Pfeils → nicht übernehmen
+  // Zweiter Durchlauf mit dem Streifen an der gefundenen Spitze (seit v58; 0 = wie bis v57 nur einer), nur wenn die erste
+  // Antwort näher als tipRepeatWireMm am Draht liegt oder ein anderes Feld zeigt als die Erkennung. Die zweite gilt, wenn
+  // sie höchstens tipRepeatMm neben der ersten liegt (Exporte v48–v57: zweiter Schritt im Median 0,21 mm, 98 % unter
+  // 1,6 mm; ein verdeckter Pfeil sprang 48 mm weit).
+  tipRepeatMm: 3,
+  tipRepeatWireMm: 3,
 };

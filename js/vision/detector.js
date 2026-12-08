@@ -1255,8 +1255,7 @@ export class DartDetector {
     if (!net || !cur || !ref || cur === ref || ref.w !== cur.w || ref.h !== cur.h || !det.far || det.hit.bounce) return;
     const k = cur.w / this.w;
     if (!(k > 1.15)) return;
-    const C = TIP_CROP;
-    const f = cropFrame(this.Hpx, { x: det.tipPx.x + 0.5, y: det.tipPx.y + 0.5 }, { x: det.tipPx.x - det.far.x, y: det.tipPx.y - det.far.y });
+    const C = TIP_CROP, dir = { x: det.tipPx.x - det.far.x, y: det.tipPx.y - det.far.y };
     // gemerktes Ergebnis für denselben Pfeil an derselben Stelle (Nachwertung beim Ziehen)
     const key = memo != null ? `${memo}:${Math.round(det.tipPx.x)}:${Math.round(det.tipPx.y)}:${Math.round(det.far.x / 3)}:${Math.round(det.far.y / 3)}` : null;
     if (!this.tipNetMemo || this.tipNetMemo.size > 64) this.tipNetMemo = new Map();
@@ -1264,17 +1263,36 @@ export class DartDetector {
     let r = key ? this.tipNetMemo.get(key) : null;
     const cached = !!r;
     if (!r) {
-      const strip = new Uint8Array(6 * C.along * C.across);
       // Bild davor: über die Ausrichtung der Erkennung (jetzt → davor, grobe Pixel)
       const T = this.pair && this.pair.T, toRef = T ? (p) => { const q = applyT(T, p.x - 0.5, p.y - 0.5); return { x: q.x + 0.5, y: q.y + 0.5 }; } : null;
-      if (!sampleFromImage(cur, f, k, strip, 0) || !sampleFromImage(ref, f, k, strip, 3, toRef)) return;
-      r = tipFromLogits(net.run(strip), C.across, C.along);
+      // ein Durchlauf mit dem Streifen ab O (Bildpunkt + 0,5) in Pfeilrichtung; P: gefundene Spitze (Bildpunkt + 0,5)
+      const once = (O) => {
+        const g = cropFrame(this.Hpx, O, dir), strip = new Uint8Array(6 * C.along * C.across);
+        if (!sampleFromImage(cur, g, k, strip, 0) || !sampleFromImage(ref, g, k, strip, 3, toRef)) return null;
+        const q = tipFromLogits(net.run(strip), C.across, C.along);
+        return { pOut: q.pOut, mass: q.mass, P: fromCell(g, q.i, q.j), runs: 1, moved: null };
+      };
+      r = once({ x: det.tipPx.x + 0.5, y: det.tipPx.y + 0.5 });
+      if (!r) return;
+      // Zweiter Durchlauf (seit v58), Streifen an der gefundenen Spitze: Die Antwort wandert an echten Bildern mit dem
+      // Startpunkt mit (Exporte v48–v57, 590 Pfeile: im Median ein Drittel einer Verschiebung, bei jedem zehnten fast
+      // ganz), am Draht entscheidet das über das Feld. Nur wenn das Feld davon abhängen kann (am Draht oder anders als
+      // die Erkennung); weiter als tipRepeatMm weg gilt der zweite nicht (dann ist der erste schon unsicher).
+      const D = DECISION, maxMv = (D.tipRepeatMm || 0) * this.pxPerMm;
+      if (maxMv > 0 && r.pOut < 0.5) {
+        const b1 = this.boardAt({ x: r.P.x - 0.5, y: r.P.y - 0.5 }), h1 = Number.isFinite(b1.x) ? scoreAt(b1.x, b1.y) : null;
+        if (h1 && (h1.label !== det.hit.label || h1.wireDist < D.tipRepeatWireMm)) {
+          const r2 = once(r.P), mv = r2 ? Math.hypot(r2.P.x - r.P.x, r2.P.y - r.P.y) : Infinity;
+          if (r2 && r2.pOut < 0.5 && mv <= maxMv) r = { ...r2, runs: 2, moved: mv / this.pxPerMm };
+          else r.runs = 2;
+        }
+      }
       if (key) this.tipNetMemo.set(key, r);
     }
-    const P = fromCell(f, r.i, r.j), px = { x: P.x - 0.5, y: P.y - 0.5 }, b = this.boardAt(px);
+    const P = r.P, px = { x: P.x - 0.5, y: P.y - 0.5 }, b = this.boardAt(px);
     if (!Number.isFinite(b.x)) return;
     const hit = scoreAt(b.x, b.y), dMm = Math.hypot(b.x - det.board.x, b.y - det.board.y);
-    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, cached, used: false };
+    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, cached, used: false, runs: r.runs, moved: r.moved };
     const D = DECISION;
     if (r.pOut >= 0.5) {
       det.conf = Math.min(det.conf, D.tipCap);

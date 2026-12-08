@@ -1536,6 +1536,58 @@ const stressLog = [];
     ok(runs.length, 'Modell nicht geladen');
     for (const s of runs) { ok(s.model >= s.n - 1, `Modell nur bei ${s.model} von ${s.n} Pfeilen`); ok(!s.wrong.length, s.wrong.join(', ')); }
   });
+  // Zweiter Durchlauf (seit v58): An echten Bildern wandert die Antwort des Modells mit dem Startpunkt mit (Exporte v48–v57:
+  // im Median ein Drittel der Verschiebung). Ersatzmodell mit diesem Verhalten (Anteil g = 0,4): findet eine helle Marke im
+  // Streifen, antwortet aber zu g beim Startpunkt. Echte Spitze 1 mm im S20 neben dem Draht 20/1, Erkennung 2,5 mm im S1.
+  const { DECISION } = await import('../js/vision/config.js');
+  const { TIP_CROP } = await import('../js/vision/tipcrop.js');
+  test('Spitzenmodell: zweiter Durchlauf an der gefundenen Spitze, Antwort hängt weniger vom Startpunkt ab (seit v58)', () => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, g = 0.4;
+    const i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5, rad = (d) => (d * Math.PI) / 180;
+    const at = (r, deg) => ({ x: r * Math.cos(rad(deg)), y: r * Math.sin(rad(deg)) });
+    const T = at(130, 81 + (Math.asin(1 / 130) * 180) / Math.PI), I = at(130, 81 - (Math.asin(2.5 / 130) * 180) / Math.PI);
+    let calls = 0, jump = 0;
+    const stub = { run(strip) {
+      calls++;
+      const L = C.along, A = C.across;
+      let mx = 0; for (let q = 0; q < L * A; q++) mx = Math.max(mx, strip[q]);
+      let s = 0, si = 0, sj = 0;
+      if (mx > 100) for (let j = 0; j < A; j++) for (let i = 0; i < L; i++) { const v = strip[j * L + i] - 0.5 * mx; if (v > 0) { s += v; si += v * i; sj += v * j; } }
+      let x = s ? si / s + g * (i0 - si / s) : i0;
+      const y = s ? sj / s + g * (j0 - sj / s) : j0;
+      if (calls === 2) x += jump;
+      const out = new Float32Array(L * A + 1).fill(-60), xi = Math.floor(x), yj = Math.floor(y), fx = x - xi, fy = y - yj;
+      for (const [di, dj, wt] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]]) if (wt > 1e-6) out[(yj + dj) * L + xi + di] = Math.log(wt);
+      return out;
+    } };
+    const once = (repeatMm, jumpMm = 0) => {
+      const det = new DartDetector({ tipNet: stub });
+      det.setCalibration(cam.H, w, h);
+      const fine = (mark) => {
+        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
+        x.fillStyle = 'rgb(60,60,60)'; x.fillRect(0, 0, w * k, h * k);
+        if (mark) { const p = applyH(det.Hpx, mark.x, mark.y); x.fillStyle = '#fff'; x.beginPath(); x.arc(p.x * k, p.y * k, 2, 0, 7); x.fill(); }
+        return { canvas: c, w: w * k, h: h * k };
+      };
+      det.curFine = fine(T); det.refFine = fine(null); det.pair = null;
+      const ip = applyH(det.Hpx, I.x, I.y), tipPx = { x: ip.x - 0.5, y: ip.y - 0.5 };
+      const ev = { tipPx, far: { x: tipPx.x - 40, y: tipPx.y - 90 }, board: det.boardAt(tipPx), hit: scoreAt(I.x, I.y), conf: 0.9, reasons: [] };
+      const keep = DECISION.tipRepeatMm;
+      DECISION.tipRepeatMm = repeatMm; calls = 0; jump = jumpMm / C.cellMm;
+      try { det.tipNetCheck(ev); } finally { DECISION.tipRepeatMm = keep; }
+      const b = ev.model && ev.model.board;
+      return { label: ev.hit.label, model: ev.model && ev.model.label, err: b ? Math.hypot(b.x - T.x, b.y - T.y) : null, calls, runs: ev.model && ev.model.runs };
+    };
+    const eins = once(0), zwei = once(DECISION.tipRepeatMm), weit = once(DECISION.tipRepeatMm, 10);
+    stressLog.push('— Spitzenmodell, zweiter Durchlauf —', `ein Durchlauf: Modell ${eins.model}, ${eins.err?.toFixed(2)} mm neben der Spitze, gezählt ${eins.label}; zwei: ${zwei.model}, ${zwei.err?.toFixed(2)} mm, gezählt ${zwei.label}; zweiter 10 mm weit: ${weit.model}, gezählt ${weit.label}`);
+    eq(scoreAt(T.x, T.y).label, 'S20', 'Aufbau: Spitze'); eq(scoreAt(I.x, I.y).label, 'S1', 'Aufbau: Erkennung');
+    eq([eins.calls, eins.label], [1, 'S1'], 'ein Durchlauf (wie bis v57)');
+    ok(eins.err > 1 && eins.err < 1.8, `ein Durchlauf ${eins.err} mm neben der Spitze`);
+    eq([zwei.calls, zwei.runs, zwei.label], [2, 2, 'S20'], 'zwei Durchläufe');
+    ok(zwei.err < 0.6 * eins.err, `zwei Durchläufe ${zwei.err} mm neben der Spitze (einer ${eins.err})`);
+    // springt der zweite weit weg, gilt der erste
+    eq([weit.calls, weit.model, weit.label], [2, 'S1', 'S1'], 'zweiter Durchlauf 10 mm weit');
+  });
 }
 
 // ---------- Ausgabe ----------
