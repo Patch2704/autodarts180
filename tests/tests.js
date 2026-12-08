@@ -1173,6 +1173,50 @@ const stressLog = [];
     ok(!kurz.verloren.length, `richtiges Feld verdrängt: ${kurz.verloren.join('; ')}`);
     stressLog.push('— Verdeckte Spitze, Länge gelernt —', `${found.length} Pfeile; 32 mm verdeckt: richtiges Feld unter den Knöpfen ${lang.mit} von ${lang.anders} (ohne Schätzung ${lang.ohne}), Schätzung im Mittel ${med(lang.err).toFixed(1)} mm daneben; 12 mm: ${kurz.mit} von ${kurz.anders}`);
   });
+  test('Verdeckte Spitze, sehr unsicher: es zählt das Feld nach der gelernten Pfeillänge (seit v57)', () => {
+    // echte Exporte v52/v54: sichtbares Ende am Barrel oder Flight eines vorderen Pfeils, still gezählt S1 3 % statt T20,
+    // S1 3 % statt S20, Miss 2 % statt S20
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const { det, dart, hand } = flow(), evs = [];
+    let seed = 900;
+    const go = (darts) => { for (let k = 0; k < 10; k++) evs.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, darts), 4, seed++))); };
+    const ds = [dart(-40, 60), dart(55, -35), dart(-75, -85), dart(20, 110), dart(-100, 10), dart(80, 60)];
+    go([ds[0]]); go(ds.slice(0, 2)); go(ds.slice(0, 3));
+    det.awaitTakeout(); hand(); go([]);
+    go([ds[3]]); go(ds.slice(3, 5)); go(ds.slice(3, 6));
+    const found = evs.filter((x) => x.type === 'dart' && x.conf >= 0.85);
+    ok(found.length >= 3 && det.lenPrior && det.lenPrior.list.length >= 3, `nur ${found.length} sichere Pfeile, Länge aus ${det.lenPrior?.list.length ?? 0}`);
+    // dasselbe Ereignis, das sichtbare Ende mm vor der Spitze, mit Sicherheit conf und Grund
+    const look = (mm, conf, reason = 'Spitze liegt an einem anderen Pfeil') => {
+      const r = { anders: 0, richtig: 0, geaendert: 0, verschlechtert: [], fall: [] };
+      for (const e of found) {
+        const s = mm * det.pxPerMm, tip = { x: e.tipPx.x - e.axis.dir.x * s, y: e.tipPx.y - e.axis.dir.y * s }, b = det.boardAt(tip), hit = scoreAt(b.x, b.y);
+        const fake = { ...e, tipPx: tip, board: b, hit, conf, reasons: [reason], model: null, detector: null, extraAlt: null };
+        det.hiddenLenCount(fake);
+        const est = det.hiddenTipEstimate({ ...e, tipPx: tip });
+        r.fall.push(`${e.hit.label}: Ende ${hit.label} → ${fake.hit.label}${est ? ` (Schätzung ${est.mm.toFixed(0)} mm)` : ''}`);
+        if (fake.hit.label !== hit.label) r.geaendert++;
+        if (hit.label === e.hit.label) { if (fake.hit.label !== e.hit.label) r.verschlechtert.push(`${e.hit.label} → ${fake.hit.label}`); continue; }
+        r.anders++; if (fake.hit.label === e.hit.label) r.richtig++;
+        if (fake.hit.label !== hit.label && !fake.extraAlt?.includes(hit.label)) r.verschlechtert.push(`Knopf ${hit.label} fehlt`);
+      }
+      return r;
+    };
+    const lang = look(32, 0.05), sicher = look(32, 0.4), kurz = look(12, 0.05), offen = look(0, 0.05);
+    const mx = det.opts.hiddenLenMaxConf; det.opts.hiddenLenMaxConf = 0; const aus = look(32, 0.05); det.opts.hiddenLenMaxConf = mx;
+    stressLog.push('— Verdeckte Spitze, sehr unsicher —', `${found.length} Pfeile; 32 mm verdeckt: anderes Feld am Ende ${lang.anders}, nach der Länge richtig ${lang.richtig}; 12 mm: ${kurz.richtig} von ${kurz.anders}; Spitze frei: ${offen.geaendert} geändert; mit 40 %: ${sicher.geaendert} geändert; aus: ${aus.geaendert}`,
+      `32 mm: ${lang.fall.join(' · ')}`, `12 mm: ${kurz.fall.join(' · ')}`, `frei: ${offen.fall.join(' · ')}`);
+    ok(lang.anders >= 2, `nur ${lang.anders} Pfeile mit anderem Feld am verkürzten Ende`);
+    // Nur wenn das Feld um die Schätzung eindeutig ist: in schmalen Ringen (Triple) bleibt es beim sichtbaren Ende. Geprüft
+    // wird, dass mindestens einer richtig gestellt und keiner verschlechtert wird (Stand v57: 1 von 4, die anderen 3 unverändert)
+    ok(lang.richtig >= 1, `nach der Länge keiner richtig gestellt (${lang.anders} mit anderem Feld am Ende)`);
+    ok(!lang.verschlechtert.length && !kurz.verschlechtert.length, `verschlechtert: ${[...lang.verschlechtert, ...kurz.verschlechtert].join('; ')}`);
+    // nicht bei mittlerer Sicherheit, nicht mit Schalter aus
+    eq(sicher.geaendert, 0, 'bei 40 % geändert'); eq(aus.geaendert, 0, 'mit hiddenLenMaxConf 0 geändert');
+    // freie Spitze mit demselben Grund: Schätzungen von wenigen mm sind Rauschen (Länge streut je Pfeil um ±20 %) und
+    // ändern nichts (hiddenLenMinMm; mit 3 mm wie bei den Knöpfen wurde hier ein T4 zum S4)
+    ok(!offen.verschlechtert.length, `freie Spitze verschlechtert: ${offen.verschlechtert.join('; ')}`);
+  });
   // Gesammelte Aufnahme (wie „Aufnahmen exportieren“) → ZIP → Abspieltest: Format und Nachspielen passen zusammen
   const replayCheck = await (async () => {
     const { zipFiles, unzipFiles } = await import('../js/data/zip.js');

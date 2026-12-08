@@ -24,7 +24,7 @@ const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
  * Erkennung eines Pfeils für den Export. Seit v46 auch das Spitzenmodell: tipModel = Name des geladenen Modells (null:
  * aus oder noch nicht geladen); model = sein Ergebnis für diesen Pfeil (null: hat nicht gerechnet, z. B. ohne feines Bild,
  * Abpraller) mit Rechenzeit ms (cached: Ergebnis vom selben Pfeil an derselben Stelle wiederverwendet, ms dann ohne
- * Bedeutung); detector = Wertung der Erkennung, wenn das Modell sie ersetzt hat.
+ * Bedeutung); detector = Wertung der Erkennung, wenn das Modell oder die Längenschätzung sie ersetzt hat.
  * @param {any} ev Ereignis der Erkennung ('dart' oder 'reveal')
  * @param {string | null} [tipModel]
  */
@@ -38,6 +38,8 @@ export const detRecord = (ev, tipModel = null) => ({
     mm: r2(ev.model.mm), ms: r2(ev.model.ms), cached: !!ev.model.cached, used: !!ev.model.used, nearOld: !!ev.model.nearOld,
   } : null,
   detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
+  // Feld nach der gelernten Pfeillänge statt am sichtbaren Ende (seit v57): wie weit geschätzt, Anteil des Felds dort
+  hiddenLen: ev.hiddenLen ? { mm: r2(ev.hiddenLen.mm), share: r2(ev.hiddenLen.share) } : null,
 });
 
 /**

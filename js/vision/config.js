@@ -61,6 +61,16 @@ export const DETECTOR = {
   lenMinDarts: 3, // so viele sichere Pfeile müssen die Länge schon gezeigt haben
   lenButtonShare: 0.3, // Gewicht der geschätzten Stelle gegenüber der Suche direkt hinter dem sichtbaren Ende (0,8 verdrängte öfter das richtige Feld bei kurzer Verdeckung)
   lenButtonSigmaMm: 8, // Streuung um die geschätzte Stelle (mm entlang der Achse)
+  // Seit v57 zählt bei sehr unsicherem Pfeil, dessen sichtbares Ende an einem anderen Pfeil liegt, still das Feld an der
+  // geschätzten Stelle (echte Exporte v52/v54: S20 als Miss 2 %, T20 als S1 3 %, S20 als S1 3 %); `verdeckt=0` setzt 0
+  hiddenLenMaxConf: 0.15, // nur bis zu dieser Sicherheit (0 = aus, wie bis v56) …
+  // … und nur, wenn dieser Anteil der Stellen um die Schätzung (±2 Streuungen) dasselbe Feld zeigt. An den echten Exporten
+  // v41–v54 abgestimmt (knapp): 0,6 machte aus einem bestätigten S19 ein S7 (x7g7e, 72 %), die richtig gestellten lagen
+  // bei 79–100 %; ein weiterer richtiger (f2d71, 68 %) fällt damit weg
+  hiddenLenShare: 0.75,
+  // … und nur, wenn die Schätzung so weit (mm) über das sichtbare Ende hinausgeht: Die Länge streut je Pfeil um ±20 %,
+  // ein paar mm sind Rauschen (Test: frei sichtbares T4 sonst als S4 bei 5 mm; echte Fälle 40–66 mm)
+  hiddenLenMinMm: 15,
   // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
   // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …
   parallelBarrelMaxDeg: 12,

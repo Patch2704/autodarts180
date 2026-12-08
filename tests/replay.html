@@ -29,6 +29,8 @@
   if (q.get('nachfuehren') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.trackRepeat = 0; }
   // rand=0: zweiter neuer Pfeil wie bis v54 schon ab 8 % an steckenden Pfeilen verworfen (Vergleich)
   if (q.get('rand') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.oldTouchOff = 0.08; }
+  // verdeckt=0: verdeckte Spitze wie bis v56 am sichtbaren Ende zählen, nicht nach der gelernten Pfeillänge (Vergleich)
+  if (q.get('verdeckt') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.hiddenLenMaxConf = 0; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];

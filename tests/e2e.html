@@ -60,6 +60,8 @@
   if (q.get('nachfuehren') === '0') (await imp('js/vision/config.js')).DETECTOR.trackRepeat = 0;
   // rand=0: zweiter neuer Pfeil wie bis v54 schon ab 8 % an steckenden Pfeilen verworfen (Vergleich, seit v55)
   if (q.get('rand') === '0') (await imp('js/vision/config.js')).DETECTOR.oldTouchOff = 0.08;
+  // verdeckt=0: verdeckte Spitze wie bis v56 am sichtbaren Ende zählen (Vergleich, seit v57)
+  if (q.get('verdeckt') === '0') (await imp('js/vision/config.js')).DETECTOR.hiddenLenMaxConf = 0;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];

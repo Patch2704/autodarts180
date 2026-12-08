@@ -1064,6 +1064,42 @@ export class DartDetector {
     return [...extra, ...list.filter((e) => !extra.some((x) => x.label === e.label))].slice(0, n);
   }
 
+  /**
+   * Verdeckte Spitze (seit v57): Ist ein neuer Pfeil sehr unsicher (bis hiddenLenMaxConf), weil sein sichtbares Ende an
+   * einem anderen Pfeil liegt, zählt still das Feld dort, wo die Spitze nach der gelernten Pfeillänge steckt – sofern es
+   * um die Schätzung eindeutig ist (hiddenLenShare). Das sichtbare Ende zeigte in den echten Fällen fast immer das Feld
+   * des vorderen Pfeils oder daneben. Die Sicherheit bleibt niedrig, das Feld am sichtbaren Ende kommt als Knopf; beim
+   * Ziehen des vorderen Pfeils wird wie bisher nachgewertet.
+   */
+  hiddenLenCount(det) {
+    const o = this.opts;
+    if (!(o.hiddenLenMaxConf > 0) || det.conf > o.hiddenLenMaxConf || det.hit.bounce || (det.model && det.model.used) || !det.axis || !det.axis.dir) return;
+    if (!/an einem anderen Pfeil|von anderem Pfeil verdeckt|grenzt an anderen Pfeil|hinter einem anderen Pfeil/.test((det.reasons || []).join('|'))) return;
+    const est = this.hiddenTipEstimate(det);
+    if (!est || est.mm < (o.hiddenLenMinMm ?? 0)) return;
+    const s = this.pxPerMm, fx = det.axis.dir.x, fy = det.axis.dir.y, sig = o.lenButtonSigmaMm, m = new Map();
+    let sub = 0;
+    for (let a = Math.max(0, est.mm - 2 * sig); a <= est.mm + 2 * sig; a += 1) for (let p = -3; p <= 3; p += 1) {
+      const q = this.boardAt({ x: det.tipPx.x + (fx * a - fy * p) * s, y: det.tipPx.y + (fy * a + fx * p) * s });
+      if (!Number.isFinite(q.x)) continue;
+      const L = scoreAt(q.x, q.y).label, wt = Math.exp(-((a - est.mm) ** 2) / (2 * sig * sig)) * Math.exp(-(p * p) / (2 * 2.25));
+      m.set(L, (m.get(L) || 0) + wt); sub += wt;
+    }
+    if (!(sub > 0)) return;
+    const [top, v] = [...m].sort((x, y) => y[1] - x[1])[0];
+    if (top === det.hit.label || v / sub < o.hiddenLenShare) return;
+    const b = this.boardAt(est.px);
+    if (!Number.isFinite(b.x) || scoreAt(b.x, b.y).label !== top) return;
+    const hit = scoreAt(b.x, b.y);
+    det.extraAlt = [det.hit.label];
+    det.detector = det.detector || { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
+    det.tipPx = { x: est.px.x, y: est.px.y }; det.tip = { x: (est.px.x + 0.5) / this.w, y: (est.px.y + 0.5) / this.h };
+    det.board = { x: b.x, y: b.y };
+    det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
+    det.hiddenLen = { mm: est.mm, share: v / sub };
+    det.reasons.push(`Spitze verdeckt: Feld nach der gelernten Pfeillänge (${Math.round(est.mm)} mm weiter)`);
+  }
+
   /** Bild der leeren Scheibe (Original) zum Merken über einen Neustart der Kamera hinweg */
   emptySnapshot() {
     if (!this.emptyRef || this.dartsOnBoard > 0) return null;
@@ -1178,7 +1214,7 @@ export class DartDetector {
     }
     this.movingCount = 0;
     this.takeFine();
-    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); }
+    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.hiddenLenCount(det); }
     this.lastRefBefore = this.ref; this.lastRawBefore = this.refRaw; this.lastFineBefore = this.refFine;
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';
