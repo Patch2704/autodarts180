@@ -24,6 +24,16 @@ export const DETECTOR = {
   // sonst wie bis v51 nach drei Bildern alles als neue Referenz (echter Fall: Ringfleck 7198 px, davon 85 auf der Scheibe)
   absorbOutside: true, // false = aus (Vergleichsmessung `umgebung=0`)
   outsideBoardShare: 0.1,
+  // Kleine Veränderung nur neben der Scheibe (seit v59, `absorbOutsideOnly` in detector.js): Liegen alle Flecken eines
+  // Bilds ganz neben der Scheibe (keiner mit 12 Bildpunkten bis 222 mm) und stehen still, werden sie in Referenz und
+  // Leerbild übernommen statt als Pfeil gewertet. Ein echter Pfeil dort ist ein Miss und zählt beim Ziehen als Abpraller
+  // (0); ein Phantom dort kostete einen Dart. Echter Fall (Export 09.12.2026, Nutzer): am Anfang jeder Aufnahme ein Miss vor
+  // dem ersten Wurf, einmal blieb die Entnahme aus, bis „Pfeile entfernt“ zweimal gedrückt wurde. Nachgestellt mit einer
+  // gedrehten Halterung (eine Verschiebung allein erklärt movedObject seit v51).
+  absorbOutsideOnly: true, // false = aus (Vergleichsmessung `neben=0`)
+  // Kommt in derselben Auswertung ein neuer Fleck auf der Scheibe dazu (Einschlag erschüttert den Ring), nur Flecken, deren
+  // Umriss mindestens so weit von ihm und von steckenden Pfeilen entfernt ist (ein Flight ragt bis etwa 50 mm über das Barrel)
+  outsideGapMm: 60,
   // Pfeil steckte schon im Leerbild (beim Kamerastart) und wird gezogen (seit v53, `absorbPulled` in detector.js): Fleck,
   // der sich beim Besuch an der Scheibe verändert hat (an mindestens pulledChanged der Stellen anders als davor) und schon
   // im ersten ruhigen Bild danach so aussah (höchstens pulledNewMax anders), ins Leerbild übernehmen. Nur bis pulledWindow Bilder

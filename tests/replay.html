@@ -33,6 +33,8 @@
   if (q.get('verdeckt') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.hiddenLenMaxConf = 0; }
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf, kein zweiter an der gefundenen Spitze (Vergleich)
   if (q.get('zweimal') === '0') { const { DECISION } = await import(`${base || '..'}/js/vision/config.js`); DECISION.tipRepeatMm = 0; }
+  // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich)
+  if (q.get('neben') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.absorbOutsideOnly = false; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];

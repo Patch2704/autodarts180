@@ -36,7 +36,11 @@
   const g = cv.getContext('2d');
   let frames = [], hand = false, handX = 0, fi = 0;
   // alt=1: ein Pfeil steckt schon vor dem Kamerastart (wird nicht gezählt) und wird beim ersten Ziehen mit herausgezogen (seit v53)
-  let extra = q.get('alt') ? [D.randomDart(mulberry32(99), 80, -70, { preset: 'user', up: 20 })] : [];
+  // alt=3: drei alte Pfeile in der Gruppe um die T20 wie beim Nutzer (Export 09.12.2026); altzieh=vorher: die alten Pfeile
+  // werden vor dem ersten Wurf gezogen statt mit der ersten Aufnahme
+  const altRng = mulberry32(99);
+  let extra = q.get('alt') === '3' ? [[-6, 104], [4, 98], [12, 112]].map(([x, y]) => D.randomDart(altRng, x, y, { preset: 'user', up: 20 }))
+    : q.get('alt') ? [D.randomDart(altRng, 80, -70, { preset: 'user', up: 20 })] : [];
   const setScene = (darts) => { darts = [...extra, ...darts]; const img = darts.length ? D.drawDarts(base, cam, darts, { shadow: q.get('shadow') ? [0.2, 0.7, 1] : null }) : base; frames = [1, 2, 3].map((s) => D.addNoiseFast(img, 4, s + fi)); };
   setScene([]);
   const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const bg = buf.getContext('2d');
@@ -64,10 +68,16 @@
   if (q.get('verdeckt') === '0') (await imp('js/vision/config.js')).DETECTOR.hiddenLenMaxConf = 0;
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf (Vergleich, seit v58)
   if (q.get('zweimal') === '0') (await imp('js/vision/config.js')).DECISION.tipRepeatMm = 0;
+  // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)
+  if (q.get('neben') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbOutsideOnly = false;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];
   det.DartDetector.prototype.process = function (img) { const t = performance.now(); const r = op.call(this, img); times.push(performance.now() - t); window.__size = `${img.width}×${img.height}`; for (const e of r) { evLog.push(e.type); stamps.push([e.type, performance.now()]); if (e.hit) hitLog.push(`${e.type} ${e.id} ${e.hit.label} ${Math.round(e.conf * 100)} % (${e.board.x.toFixed(1)}, ${e.board.y.toFixed(1)}) [${e.reasons}]`); } return r; };
+  // Start der Erkennung mitschreiben (seit v59): wann das erste Leerbild kam und ob ein gemerktes übernommen wurde
+  const startLog = [], t00 = performance.now();
+  const orb = det.DartDetector.prototype.rebase; det.DartDetector.prototype.rebase = function (...a) { startLog.push(`Leerbild ${Math.round(performance.now() - (window.__tGame || t00))} ms nach Spielstart`); return orb.apply(this, a); };
+  const oad = det.DartDetector.prototype.adoptEmpty; det.DartDetector.prototype.adoptEmpty = function (...a) { const r = oad.apply(this, a); startLog.push(`gemerktes Leerbild ${r ? 'übernommen' : 'nicht übernommen'}`); return r; };
   const osc = det.DartDetector.prototype.setCalibration; det.DartDetector.prototype.setCalibration = function (...a) { window.__cal = (window.__cal || 0) + 1; return osc.apply(this, a); };
   const oe = det.DartDetector.prototype.evaluate;
   det.DartDetector.prototype.evaluate = function (d) { const t = performance.now(); const r = oe.call(this, d); evTimes.push(performance.now() - t); return r; };
@@ -98,13 +108,19 @@
   const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : 1001)), legsToWin: Number(q.get('legs') ?? 1) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
   m.inputMode = 'camera';
   await repo.matches.save(m);
-  w.location.hash = `#/game/${m.id}`;
-  await sleep(6000);
+  w.location.hash = `#/game/${m.id}`; window.__tGame = performance.now();
+  // altzieh=fokus: die alten Pfeile werden gezogen, während die Kamera noch scharf stellt (nach der Aufwärmphase von 2,5 s,
+  // bevor die Erkennung bereit ist; altAb=ms nach dem Spielstart)
+  if (extra.length && q.get('altzieh') === 'fokus') {
+    await sleep(Number(q.get('altAb') || 2700)); hand = true; await sleep(Number(q.get('altHand') || 500)); doSlip(); extra = []; setScene([]); await sleep(200); hand = false;
+    await sleep(Math.max(0, 6000 - Number(q.get('altAb') || 2700) - Number(q.get('altHand') || 500) - 200));
+  } else await sleep(6000);
   const doc = fr.contentDocument;
   // alle eingeblendeten Meldungen mitschreiben (Fehlermeldungen mit „FEHLER“)
   const toastLog = [];
   new w.MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('toast')) toastLog.push(`${n.classList.contains('err') ? 'FEHLER ' : ''}${n.textContent}`); }).observe(doc.body, { childList: true, subtree: true });
   log(`Kamera ${W}×${H}, Blick ${deg}°/${tilt}°, Status: ${doc.querySelector('.cam-status')?.textContent}`);
+  log(`Start der Erkennung: ${startLog.join(" · ") || "–"}`);
   const rng = mulberry32(Number(q.get('seed') ?? 7));
   const truth = [], asked = [], truthPos = [];
   const btn = (t) => [...doc.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(t));
@@ -116,6 +132,11 @@
   let exported = null;
   const oc = w.HTMLAnchorElement.prototype.click;
   w.HTMLAnchorElement.prototype.click = function () { if (this.download) { const ex = { name: this.download }; ex.blob = w.fetch(this.href).then((r) => r.blob()); exported = ex; return; } return oc.call(this); };
+  if (extra.length && q.get('altzieh') === 'vorher') {
+    log(`Alte Pfeile vor dem ersten Wurf ziehen; Anzeige davor: ${shownNow()}`);
+    hand = true; await sleep(Number(q.get('altHand') || 1500)); doSlip(); extra = []; setScene([]); await sleep(300); hand = false; await sleep(3000);
+    log(`… danach: ${shownNow()}`);
+  }
   for (let v = 0; v < visits; v++) {
     const darts = [];
     for (let k = 0; k < 3; k++) {

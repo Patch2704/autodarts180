@@ -1171,6 +1171,8 @@ export class DartDetector {
     };
     // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
     if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) { remask(); events.push({ type: 'surroundings' }); }
+    // Veränderung nur neben der Scheibe, nichts auf ihr (seit v59): übernehmen statt als Miss zählen
+    if (frac >= this.opts.minDartFraction && frac <= this.opts.maxDartFraction && this.absorbOutsideOnly(data, raw)) { remask(); events.push({ type: 'surroundings', small: true }); }
     // Pfeil, der schon im Leerbild steckte, ist beim Ziehen mit herausgekommen (seit v53): kein neuer Pfeil
     let pulled = false;
     if (frac >= this.opts.minDartFraction && frac <= this.opts.maxDartFraction && this.pullCheckDue() && this.absorbPulled(data, raw)) {
@@ -1768,6 +1770,48 @@ export class DartDetector {
       for (const p of px) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const q = p + dy * w + dx; if (q >= 0 && q < w * h) sel[q] = 1; }
     }
     if (!any) return false;
+    this.patchRefs(sel, data, raw);
+    return true;
+  }
+
+  /**
+   * Kleine Veränderung nur neben der Scheibe (seit v59). Echter Fall (Nutzer, 09.12.2026, gegen den Bot): Am Anfang jeder
+   * eigenen Aufnahme stand schon ein Miss, bevor geworfen wurde; einmal blieb die Entnahme aus, bis „Pfeile entfernt“ zweimal
+   * gedrückt wurde (neues Leerbild). Nachgestellt: Eine Halterung des LED-Rings dreht sich um wenige Grad (eine reine
+   * Verschiebung erklärt movedObject seit v51). Der Fleck zählte als Miss, verdrängte den nächsten echten Pfeil und war beim
+   * Ziehen nie „weg“: Die Erkennung wartete für immer, und nach jeder Entnahme fand sie ihn gegen das alte Leerbild wieder
+   * (während der Bot wirft, als wartender Pfeil, dann Dart 1 des Spielers). Jetzt: Liegen alle Flecken ganz neben der
+   * Scheibe (keiner mit 12 Bildpunkten bis 222 mm) und stehen still, werden sie lagerichtig in Referenz und Leerbild
+   * übernommen. Ein neuer Pfeil auf der Scheibe hat immer einen Fleck auf ihr (Spitze, Barrel); ein echter Pfeil neben der
+   * Scheibe ist ein Miss und zählt beim Ziehen als Abpraller (0), wie ein nicht erkannter. Liefert true, wenn übernommen.
+   */
+  absorbOutsideOnly(data, raw) {
+    if (!this.opts.absorbOutsideOnly || !this.ref || !this.emptyRef) return false;
+    const { w, h, inside, occ, mask, roi } = this;
+    // schnelle Vorprüfung: ohne veränderte Stelle neben der Scheibe gibt es keinen Fleck mit weniger als 12 Bildpunkten auf
+    // ihr (jeder hat mindestens 12); der Normalfall, spart das zweite Bilden der Flecken
+    let out = false;
+    for (let k = 0; k < roi.length && !out; k++) { const p = roi[k]; if (mask[p] && !inside[p]) out = true; }
+    if (!out) return false;
+    const comps = this.components();
+    if (!comps.length) return false;
+    const ins = comps.map((c) => { let n = 0; for (const p of c.px) n += inside[p]; return n; });
+    // Fällt die Veränderung neben der Scheibe mit einem neuen Pfeil in dieselbe Auswertung (Einschlag erschüttert den
+    // Ring), nur Flecken weit genug weg von ihm: Der Flight eines neuen Pfeils kann über den Rand ragen. Ebenso nicht in der
+    // Nähe steckender Pfeile (ein neuer, dessen Barrel hinter ihnen verdeckt ist, zeigte nur noch seinen Flight).
+    const gap = Math.round((this.opts.outsideGapMm || 60) * (this.pxPerMm || 1));
+    const wide = (b) => ({ x0: Math.max(0, b.minX - gap), y0: Math.max(0, b.minY - gap), x1: Math.min(w - 1, b.maxX + gap), y1: Math.min(h - 1, b.maxY + gap) });
+    const meets = (a, b) => a.x0 <= b.maxX && b.minX <= a.x1 && a.y0 <= b.maxY && b.minY <= a.y1;
+    const nearOld = (a) => { if (!occ) return false; for (let y = a.y0; y <= a.y1; y++) for (let x = a.x0; x <= a.x1; x++) if (occ[y * w + x]) return true; return false; };
+    const board = comps.filter((c, k) => ins[k] >= 12);
+    const take = comps.filter((c, k) => { if (ins[k] >= 12) return false; const a = wide(c.bbox); return !board.some((o) => meets(a, o.bbox)) && !nearOld(a); });
+    if (!take.length) return false;
+    if (this.prevFrame && !take.every((c) => this.settled(c.px))) return false; // bewegt sich noch (Person, Hand)
+    const sel = new Uint8Array(w * h);
+    for (const c of take) for (const p of c.px) {
+      sel[p] = 1;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const q = p + dy * w + dx; if (q >= 0 && q < w * h && !inside[q]) sel[q] = 1; }
+    }
     this.patchRefs(sel, data, raw);
     return true;
   }

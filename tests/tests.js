@@ -609,6 +609,39 @@ test('Vision: stark verschobener Ring neben der Scheibe verschluckt keine Pfeile
   const still = make({}), s1 = run(still, frame([dartA], 0), 12);
   visionLog.push(`Ring 25 mm verschoben: ohne Übernahme ${[...new Set(o1.map((e) => e.type))].join(',')}; mit: ${lbl(e1)}, dann ${lbl(e2)}, Ziehen ${[...new Set(e3.map((e) => e.type))].join(',')}; derselbe Pfeil ohne Ringverschiebung: ${lbl(s1)}`);
 });
+// Halterung dreht sich (seit v59; Nutzer 09.12.2026 gegen den Bot: am Anfang jeder eigenen Aufnahme schon ein Miss, einmal
+// blieb die Entnahme aus, bis „Pfeile entfernt“ zweimal gedrückt war). Eine Drehung erklärt movedObject nicht.
+test('Vision: gedrehte Halterung neben der Scheibe – kein Miss, kein Phantom nach dem Ziehen, Entnahme klappt (seit v59)', () => {
+  const { frame, Hc } = sideScene((img, H, w, h, deg) => drawArm(img, H, w, h, 0, deg ?? 225));
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 }, C = { ...targetPoint(6, 1), len: 0.05 };
+  const make = (opts) => { const det = new DartDetector(opts); const f = frame([], 225); det.setCalibration(Hc, f.width, f.height); det.process(f); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const hand = (img) => { const f = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height); for (let i = 0; i < f.data.length; i += 4) f.data[i] = 255 - f.data[i]; return f; };
+  // apart: die Drehung wird allein ausgewertet (Pfeil trifft die Halterung); sonst zusammen mit dem nächsten Pfeil
+  const play = (opts, apart) => {
+    const det = make(opts), out = {};
+    out.a = lbl(run(det, frame([A], 225), 8));
+    if (apart) { det.hadMotion = true; out.turn = lbl(run(det, frame([A], 231), 30)); }
+    out.b = lbl(run(det, frame([A, B], 231), 8));
+    det.awaitTakeout();
+    const t = [...run(det, hand(frame([], 231)), 3), ...run(det, frame([], 231), 14)];
+    out.took = t.some((e) => e.type === 'takeout') && !det.awaitingTakeout;
+    out.bot = lbl(run(det, frame([], 231), 40)); // der Bot wirft: hier darf nichts gefunden werden
+    out.c = lbl(run(det, frame([C], 231), 8));
+    return out;
+  };
+  const s = (o) => `${o.a}${o.turn != null ? ` | Drehung ${o.turn}` : ''} | ${o.b} | Entnahme ${o.took ? 'ja' : 'nein'} | Bot ${o.bot} | ${o.c}`;
+  const p1 = play({ absorbOutsideOnly: false }, true), r1 = play({}, true), p2 = play({ absorbOutsideOnly: false }, false), r2 = play({}, false);
+  visionLog.push(`Halterung 6° gedreht: allein bis v58 ${s(p1)}; neu ${s(r1)} · mit dem nächsten Pfeil bis v58 ${s(p2)}; neu ${s(r2)}`);
+  ok(p1.turn === 'Miss' && p1.bot === 'Miss', `Probe wie bis v58: Miss aus der Drehung und nach dem Ziehen wieder (${s(p1)})`);
+  ok(p2.b !== 'S3' || !p2.took, `Probe wie bis v58: im selben Bild verdrängt die Halterung den Pfeil oder hält die Entnahme auf (${s(p2)})`);
+  for (const [o, n] of [[r1, 'allein'], [r2, 'mit dem nächsten Pfeil']]) {
+    ok(o.a === 'S20' && o.b === 'S3' && o.c === 'S6', `${n}: echte Pfeile S20, S3, S6 (${s(o)})`);
+    ok((o.turn ?? 'keiner') === 'keiner' && o.bot === 'keiner', `${n}: kein Miss aus der Halterung (${s(o)})`);
+    ok(o.took, `${n}: Entnahme erkannt (${s(o)})`);
+  }
+});
 test('Vision: große Veränderung auf der Scheibe selbst wird nicht als Umgebung übernommen (seit v52)', () => {
   // halbe Scheibe stark abgedunkelt (z. B. Lampe aus, Schatten): bleibt „große Veränderung“ wie bis v51
   const shade = (img, H, w, h, on) => { if (!on) return img; const d = img.data; for (let y = 0; y < h; y++) for (let x = 0; x < w / 2; x++) { const i = (y * w + x) * 4; d[i] *= 0.45; d[i + 1] *= 0.45; d[i + 2] *= 0.45; } return img; };
