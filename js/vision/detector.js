@@ -804,8 +804,9 @@ export class DartDetector {
   /** Keine zusammenhängende Veränderung in Pfeilgröße (nach buildMask) */
   looksEmpty() {
     const minPx = this.opts.minDartFraction * this.roi.length;
-    const comps = this.components();
-    return !comps.length || comps[0].px.length < 0.45 * minPx;
+    // reine Lichtänderungen (seit v60) sind kein Pfeil: der größte Fleck, der keine ist, entscheidet
+    const big = this.components().find((c) => c.px.length < 0.45 * minPx || !this.lightOnlyPart(c.px));
+    return !big || big.px.length < 0.45 * minPx;
   }
 
   /** Lage des aktuellen Bilds gegenüber der Kalibrierung (für die Umrechnung auf die Scheibe) */
@@ -1893,7 +1894,8 @@ export class DartDetector {
       if (!this.darkPx) { if (!this.darkBuf || this.darkBuf.length !== this.diff.length) this.darkBuf = new Uint8Array(this.diff.length); else this.darkBuf.fill(0); this.darkPx = this.darkBuf; }
       for (const p of c.px) this.darkPx[p] = 1;
     }
-    let rest = comps.filter((c) => !c.dark);
+    // pfeilgroßer Fleck, der nur eine Lichtänderung auf weißem Grund ist (seit v60): weder Pfeil noch Teil eines Pfeils
+    let rest = comps.filter((c) => !c.dark && !(c.px.length >= 0.4 * minPx && this.lightOnlyPart(c.px)));
     const groups = [];
     while (rest.length && groups.length < maxDarts) {
       if (rest[0].px.length < (groups.length ? 1.2 : 0.4) * minPx) break;
@@ -2195,6 +2197,41 @@ export class DartDetector {
       if (this.darkOnlyAt(p)) dark++;
     }
     return dark >= share * n && sd / n < o.darkPartWeak * (this.maskThr || o.diffThreshold);
+  }
+
+  /**
+   * Fleck nur eine Lichtänderung (seit v60)? Echter Fall (Exporte v52, v54, v59): Ein Pfeil trifft den LED-Ring, der Ring
+   * verrutscht, das Licht fällt anders, und das weiße Feld der 9 wird etwas gelber. Viermal zählte das an derselben Stelle
+   * als S9 (dazu dreimal nach einer Belichtungsänderung: v45 q2cl9, v58 qrh4r und 3sl9t). Ein echter Pfeil hat vor Weiß
+   * immer irgendwo starken Kontrast (Barrel, Flight, Spitze): An 1107 Pfeilen der Exporte v34–v59 lagen diese sieben bei
+   * höchstens 28 Stufen (98 % der Bildpunkte), der schwächste echte mit mindestens 30 % weißem Grund bei 115. Gemessen am
+   * Weiß der Scheibe, damit es auch bei dunkleren Bildern gilt. Nur auf hellem Grund: Ein schwarzer Pfeil vor schwarzem
+   * Feld hat selbst wenig Kontrast.
+   */
+  lightOnlyPart(px) {
+    const a = this.cur, b = this.refImg, o = this.opts;
+    if (!a || !b || !px || !px.length || !(o.lightMaxShare > 0)) return false;
+    const white = this.whiteLevel(b), lim = o.lightMaxShare * white, bright = 3 * o.lightGround * white;
+    const st = Math.max(1, Math.floor(px.length / 600));
+    let n = 0, hell = 0, strong = 0;
+    for (let k = 0; k < px.length; k += st) {
+      const i = px[k] * 4; n++;
+      if (b[i] + b[i + 1] + b[i + 2] >= bright) hell++;
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > lim) strong++;
+    }
+    return strong <= 0.02 * n && hell >= o.lightGroundShare * n;
+  }
+
+  /** Helligkeit der weißen Felder in einem Bild (90. Perzentil auf der Scheibe, je Bild einmal gerechnet) */
+  whiteLevel(img) {
+    if (this.whiteOf === img) return this.whiteVal;
+    const { roi, inside } = this, hist = new Uint32Array(256);
+    let n = 0;
+    for (let k = 0; k < roi.length; k += 7) { const p = roi[k]; if (!inside[p]) continue; const i = p * 4; hist[Math.min(255, Math.round((img[i] + img[i + 1] + img[i + 2]) / 3))]++; n++; }
+    let v = 255, s = 0;
+    for (; v > 0; v--) { s += hist[v]; if (s >= 0.1 * n) break; }
+    this.whiteOf = img; this.whiteVal = v;
+    return v;
   }
 
   /** Pixel nur abgedunkelt wie im Schatten auf farbigem Grund (Bedingungen siehe darkOnlyPart und config.js)? */

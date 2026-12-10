@@ -70,6 +70,8 @@
   if (q.get('zweimal') === '0') (await imp('js/vision/config.js')).DECISION.tipRepeatMm = 0;
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)
   if (q.get('neben') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbOutsideOnly = false;
+  // licht=0: Lichtänderung auf weißem Grund wie bis v59 als Pfeil werten (Vergleich, seit v60)
+  if (q.get('licht') === '0') (await imp('js/vision/config.js')).DETECTOR.lightMaxShare = 0;
   const times = [], evTimes = [];
   const stamps = [], blocks = [], markLog = [], botLog = [], shownLog = [], partLog = [];
   const op = det.DartDetector.prototype.process; const evLog = [], hitLog = [];

@@ -67,6 +67,14 @@ export const DETECTOR = {
   darkPartMax: 0.95, // … und darkPartMax
   darkPartChroma: 0.12, // … auf farbigem Grund (Farbanteil ab hier; auf neutralem Grund sieht eine graue Spitze genauso aus)
   darkPartWeak: 2, // … und mittlere Differenz unter diesem Vielfachen der Maskenschwelle
+  // Pfeilgroßer Fleck, der nur eine Lichtänderung auf weißem Grund ist (seit v60, `lightOnlyPart` in detector.js): LED-Ring
+  // verrutscht oder die Belichtung springt, ein weißes Feld ändert Farbe oder Helligkeit. Kein Pfeil und keine Veränderung,
+  // wenn höchstens 2 % seiner Bildpunkte stärker als lightMaxShare × Weiß der Scheibe abweichen (Fehlfunde: bis 28 Stufen,
+  // also rund 0,13; schwächster echter Pfeil vor Weiß: 115, rund 0,5) und mindestens lightGroundShare von ihm auf hellem
+  // Grund liegt (ab lightGround × Weiß)
+  lightMaxShare: 0.22, // 0 = aus (Vergleichsmessung `licht=0`)
+  lightGround: 0.6,
+  lightGroundShare: 0.7,
   // Verdeckte Spitze (seit v41): Lage aus der gelernten Pfeillänge (Spitze bis Flight-Ende) schätzen, nur für die Knöpfe
   lenMinDarts: 3, // so viele sichere Pfeile müssen die Länge schon gezeigt haben
   lenButtonShare: 0.3, // Gewicht der geschätzten Stelle gegenüber der Suche direkt hinter dem sichtbaren Ende (0,8 verdrängte öfter das richtige Feld bei kurzer Verdeckung)

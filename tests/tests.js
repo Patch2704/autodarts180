@@ -642,6 +642,43 @@ test('Vision: gedrehte Halterung neben der Scheibe – kein Miss, kein Phantom n
     ok(o.took, `${n}: Entnahme erkannt (${s(o)})`);
   }
 });
+test('Vision: Licht fällt anders, ein weißes Feld wird heller – kein Pfeil, echte Pfeile dort zählen (seit v60)', () => {
+  // Exporte v45 und v58: ein weißes Feld wird rund 8 % heller (Belichtung), v52–v59: gelber (LED-Ring verrutscht), ohne Pfeil.
+  // Hier heller: Das Weiß der Simulation ist schon gelblich, gelber erklärt sie dort als Schatten.
+  const tint = (img, H, w, h, on) => {
+    if (!on) return img;
+    const Hi = invertH([H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]]), d = img.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4; const b = applyH(Hi, x + 0.5, y + 0.5); if (scoreAt(b.x, b.y).label !== 'S9') continue;
+      d[i] *= 1.12; d[i + 1] *= 1.12; d[i + 2] *= 1.12;
+    }
+    return img;
+  };
+  const { frame, Hc } = sideScene(tint);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 }, C = { ...targetPoint(9, 1), len: 0.05 };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const hand = (img) => { const f = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height); for (let i = 0; i < f.data.length; i += 4) f.data[i] = 255 - f.data[i]; return f; };
+  const play = (opts) => {
+    const det = new DartDetector(opts), f = frame([], false), out = {}; det.setCalibration(Hc, f.width, f.height); det.process(f);
+    out.a = lbl(run(det, frame([A], false), 8));
+    det.hadMotion = true; out.licht = lbl(run(det, frame([A], true), 20)); // Pfeil trifft den Ring
+    out.b = lbl(run(det, frame([A, B], true), 8));
+    det.awaitTakeout();
+    const t = [...run(det, hand(frame([], true)), 3), ...run(det, frame([], true), 14)];
+    out.took = t.some((e) => e.type === 'takeout') && !det.awaitingTakeout;
+    out.bot = lbl(run(det, frame([], true), 40));
+    out.c = lbl(run(det, frame([C], true), 8)); // echter Pfeil im veränderten Feld
+    return out;
+  };
+  const s = (o) => `${o.a} | Licht ${o.licht} | ${o.b} | Entnahme ${o.took ? 'ja' : 'nein'} | leer ${o.bot} | ${o.c}`;
+  const p = play({ lightMaxShare: 0 }), r = play({});
+  visionLog.push(`Licht auf dem Feld 9 verändert: bis v59 ${s(p)}; neu ${s(r)}`);
+  ok(p.licht === 'S9', `Probe wie bis v59: S9 ohne Pfeil (${s(p)})`);
+  ok(r.licht === 'keiner' && r.bot === 'keiner', `kein Pfeil aus der Lichtänderung (${s(r)})`);
+  ok(r.a === 'S20' && r.b === 'S3' && r.c === 'S9', `echte Pfeile S20, S3, S9 (${s(r)})`);
+  ok(r.took, `Entnahme erkannt (${s(r)})`);
+});
 test('Vision: große Veränderung auf der Scheibe selbst wird nicht als Umgebung übernommen (seit v52)', () => {
   // halbe Scheibe stark abgedunkelt (z. B. Lampe aus, Schatten): bleibt „große Veränderung“ wie bis v51
   const shade = (img, H, w, h, on) => { if (!on) return img; const d = img.data; for (let y = 0; y < h; y++) for (let x = 0; x < w / 2; x++) { const i = (y * w + x) * 4; d[i] *= 0.45; d[i + 1] *= 0.45; d[i + 2] *= 0.45; } return img; };

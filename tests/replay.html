@@ -35,6 +35,8 @@
   if (q.get('zweimal') === '0') { const { DECISION } = await import(`${base || '..'}/js/vision/config.js`); DECISION.tipRepeatMm = 0; }
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich)
   if (q.get('neben') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.absorbOutsideOnly = false; }
+  // licht=0: Lichtänderung auf weißem Grund wie bis v59 als Pfeil werten (Vergleich, seit v60)
+  if (q.get('licht') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.lightMaxShare = 0; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];
