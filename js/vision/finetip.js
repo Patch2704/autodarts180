@@ -163,3 +163,38 @@ export function fineTip({ cur, ref, w, T, tip, dir, L, pxPerMm }) {
   // das sichtbare Ende reicht um den Spitzenradius über die Mitte des Einstichs hinaus
   return { tip: at(end - 1.5 * f), m: (end - front) / f, strength: top / Math.sqrt(Math.max(1, end - front)), front: front / f, atMm: (mm) => at(front + mm * f), Wb: Wb / f, k, shift: { dx: best.dx, dy: best.dy }, noise: sd };
 }
+
+/**
+ * Wie stark hat sich der Draht zwischen zwei Feldern an einer Stelle verändert (seit v61)? cur/ref: feine Bilder (jetzt,
+ * davor); k: feine je grobe Pixel; T: grob jetzt → grob davor; P(along, cross): Punkt auf der Scheibe → grobes Bild
+ * (mm längs des Drahts ab der Kreuzung mit der Pfeilachse, mm quer dazu). Längs ±2 mm gesucht (die Achse kann etwas
+ * danebenliegen), quer der Median über die Drahtbreite; Liefert die größte Änderung (Stufen, größter Farbkanal) oder null.
+ */
+export function wireChange({ cur, ref, k, T, P }) {
+  const A = 25, pts = []; // −6 … +6 mm in 0,5 mm; die Ränder nur zum Ausrichten
+  const fine = (p) => [(p.x + 0.5) * k - 0.5, (p.y + 0.5) * k - 0.5];
+  for (let i = 0; i < A; i++) for (let j = 0; j < 7; j++) {
+    const p = P(-6 + i * 0.5, -0.45 + j * 0.15), q = T ? applyT(T, p.x, p.y) : p;
+    pts.push([...fine(p), ...fine(q)]);
+  }
+  const box = (a, b) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p[a]); y0 = Math.min(y0, p[b]); x1 = Math.max(x1, p[a]); y1 = Math.max(y1, p[b]); } return [x0 - 4, y0 - 4, x1 + 5, y1 + 5]; };
+  const pc = patch(cur, ...box(0, 1)), pr = patch(ref, ...box(2, 3));
+  if (!pc || !pr) return null;
+  const C = [], v = [0, 0, 0];
+  for (const p of pts) C.push(sample(pc, p[0], p[1], v) ? [v[0], v[1], v[2]] : null);
+  // Rest der Ausrichtung (bis 2 feine Pixel): die Lage mit der kleinsten Änderung am Draht neben dem Pfeil
+  let best = null, bc = Infinity;
+  for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+    const rows = [];
+    for (let i = 0; i < A; i++) {
+      const l = [];
+      for (let j = 0; j < 7; j++) { const n = i * 7 + j, p = pts[n]; if (C[n] && sample(pr, p[2] + dx, p[3] + dy, v)) l.push(Math.max(Math.abs(C[n][0] - v[0]), Math.abs(C[n][1] - v[1]), Math.abs(C[n][2] - v[2]))); }
+      rows.push(l.length >= 5 ? median(l) : null);
+    }
+    const ok = rows.filter((x) => x !== null);
+    if (ok.length < 12 || rows.slice(8, 17).some((x) => x === null)) continue;
+    const c = median(ok) + 0.1 * (Math.abs(dx) + Math.abs(dy));
+    if (c < bc) { bc = c; best = rows; }
+  }
+  return best ? Math.max(...best.slice(8, 17)) : null;
+}

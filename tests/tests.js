@@ -406,7 +406,7 @@ function drawScene(darts = []) {
   }
   return g.getImageData(0, 0, W, HH);
 }
-const { DartDetector, measureRings, ringAdjust } = await import('../js/vision/detector.js');
+const { DartDetector, measureRings, ringAdjust, measureWires, wireAdjust } = await import('../js/vision/detector.js');
 const cal = await import('../js/vision/calibration.js');
 test('Vision: Kalibrierqualität auf korrekt kalibrierter Szene > 90 %', () => {
   const q = cal.calibrationQuality(drawScene(), Hnorm).score;
@@ -1557,6 +1557,62 @@ const stressLog = [];
     ok(R.find((r) => r[0] === 107)[1] < -0.4 && R.find((r) => r[0] === 162)[1] < -0.8, R.map((r) => r.join('/')).join(' '));
     ok(q.x > 106.9, `umgerechnet ${q.x}`);
     ok(Math.abs(ringAdjust(null, 30, 40).x - 30) < 1e-9);
+  });
+  const LOOK = { spin: 0.6, tip: [92, 92, 97], barrel: [138, 141, 148], shaft: [30, 30, 34], flight: [28, 28, 34] };
+  // Drähte zwischen den Feldern (seit v61): An den echten Exporten lagen sie je Kalibrierung bis 1,6 mm verschoben. Hier ist
+  // die Kalibrierung absichtlich falsch: Scheibe 1,4 mm nach rechts, 0,5 mm nach oben, 0,6 mm je 100 mm verdreht.
+  test('Drähte zwischen den Feldern: verschobene und verdrehte Kalibrierung wird am Leerbild gemessen, Pfeile am Draht zählen richtig (seit v61)', () => {
+    const w = 700, h = 900, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), rad = (d) => (d * Math.PI) / 180;
+    const off = { dx: 1.4, dy: 0.5, rot: 0.6 }, g = -off.rot / 100; // mm je 100 mm im Uhrzeigersinn → Drehwinkel (gegen den Uhrzeigersinn)
+    // H der falschen Kalibrierung: bildet den Nennpunkt dorthin ab, wo in Wahrheit p − Versatz liegt
+    const M = cam.H, mul = (A, B) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]));
+    const wrong = mul(M, [1, g, -off.dx, -g, 1, -off.dy, 0, 0, 1]);
+    const px = (H) => (x, y) => { const p = applyH([H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]], x, y); return { x: p.x - 0.5, y: p.y - 0.5 }; };
+    const a = measureWires(base.data, w, h, px(M)), b = measureWires(base.data, w, h, px(wrong));
+    const txt = (q) => (q ? `${q.dx.toFixed(2)} rechts, ${q.dy.toFixed(2)} hoch, ${q.rot.toFixed(2)} gedreht, Rest ${q.rms.toFixed(2)}, ${q.n} Stellen` : 'nichts');
+    // Pfeile 1,2 mm neben dem Draht 20/1 auf der Seite der 1, 1,2 mm neben 5/20 auf der Seite der 20
+    const near = (r, deg, mm) => { const t = rad(deg) + mm / r; return { ...LOOK, x: r * Math.sin(t), y: r * Math.cos(t), dir: [0.12, 0.25, 0.96] }; };
+    const play = (opts) => [near(130, 9, 1.2), near(130, -9, 1.2), near(75, 9, -1.2)].map((q) => {
+      const det = new DartDetector(opts); det.setCalibration(wrong, w, h); let seed = 40, out = 'keiner';
+      for (let k = 0; k < 4; k++) det.process(d3.addNoiseFast(base, 4, seed++));
+      for (let k = 0; k < 10; k++) for (const e of det.process(d3.addNoiseFast(d3.drawDarts(base, cam, [q]), 4, seed++))) if (e.type === 'dart') out = e.hit.label;
+      return out;
+    }).join(' ');
+    const alt = play({ wireFit: 0 }), neu = play({});
+    stressLog.push('— Drähte zwischen den Feldern —', `richtige Kalibrierung: ${txt(a)}; falsche: ${txt(b)}; Soll S1 S20 S20: bis v60 ${alt}, neu ${neu}`);
+    ok(a && Math.hypot(a.dx, a.dy) < 0.25 && Math.abs(a.rot) < 0.2, `richtige Kalibrierung: ${txt(a)}`);
+    ok(b && Math.abs(b.dx - off.dx) < 0.3 && Math.abs(b.dy - off.dy) < 0.3 && Math.abs(b.rot - off.rot) < 0.25, `falsche Kalibrierung: ${txt(b)}`);
+    ok(alt !== 'S1 S20 S20', `Probe wie bis v60: ${alt}`);
+    eq(neu, 'S1 S20 S20');
+    // ohne klares Bild keine Messung, ohne Messung keine Verschiebung; im Bull läuft sie aus
+    eq(measureWires(new Uint8ClampedArray(w * h * 4).fill(90), w, h, px(M)), null);
+    ok(wireAdjust(null, 30, 40).x === 30 && Math.hypot(wireAdjust(b, 1, 1).x - 1, wireAdjust(b, 1, 1).y - 1) < 0.2);
+  });
+  test('Draht zwischen Pfeil und gemeldeter Spitze: frei → Pfeil steckt davor, verdeckt → dahinter (seit v61)', () => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), cf = d3.sideCamera(-23, w * k, h * k, { fill: 0.8, tilt: -8 }), base = d3.realScene(cf, w * k, h * k), rad = (d) => (d * Math.PI) / 180;
+    const fine = (img) => { const c = new OffscreenCanvas(w * k, h * k); c.getContext('2d').putImageData(img, 0, 0); return { canvas: c, w: w * k, h: h * k }; };
+    const coarse = (img) => { const c = new OffscreenCanvas(w, h), x = c.getContext('2d'); x.drawImage(fine(img).canvas, 0, 0, w, h); return x.getImageData(0, 0, w, h); };
+    const near = (r, deg, mm) => { const t = rad(deg) + mm / r; return { x: r * Math.sin(t), y: r * Math.cos(t) }; };
+    const look = (tipMm, saidMm, opts = {}, shift = 0) => { // echte Spitze und gemeldete Spitze, mm neben dem Draht 20/1 (+ = Seite der 1)
+      const d = { ...near(130, 9, tipMm), dir: [0.45, 0.2, 0.87], ...LOOK };
+      const before = d3.addNoiseFast(base, 4, 11), after = d3.addNoiseFast(d3.drawDarts(base, cf, [d]), 4, 12);
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h); det.process(coarse(before));
+      det.refImg = coarse(before).data; det.refFine = fine(before); det.curFine = fine(after); det.pair = null;
+      const p = applyH(det.Hpx, d.x, d.y), L = 40, f = applyH(det.Hpx, d.x + 0.45 * L, d.y + 0.2 * L), un = Math.hypot(f.x - p.x, f.y - p.y);
+      // gemeldete Spitze: auf der Pfeilachse weiter, bis sie saidMm neben dem Draht liegt
+      let tipPx = { x: p.x - 0.5, y: p.y - 0.5 }; const side = (b) => (Math.atan2(b.x, b.y) - rad(9)) * Math.hypot(b.x, b.y);
+      for (let i = 0; i < 400 && side(det.boardAt(tipPx)) > saidMm; i++) tipPx = { x: tipPx.x - ((f.x - p.x) / un) * 0.1, y: tipPx.y - ((f.y - p.y) / un) * 0.1 };
+      const b = det.boardAt(tipPx), ev = { tipPx, far: { x: tipPx.x + ((f.x - p.x) / un) * 90, y: tipPx.y + ((f.y - p.y) / un) * 90 }, board: b, hit: scoreAt(b.x, b.y), conf: 0.7, reasons: [] };
+      const said = ev.hit.label; det.wireFree(ev);
+      return { said, now: ev.hit.label, change: ev.wire ? Math.round(ev.wire.change) : null, lim: ev.wire ? Math.round(ev.wire.lim) : null };
+    };
+    // 1,8 mm: Der Stift ist hier rund 2 mm dick; ab 1,2 mm berührt er den Draht im Bild, dann greift die Regel bewusst nicht
+    const davor = look(1.8, -1), dahinter = look(-1.6, -1.6), aus = look(1.8, -1, { wireFreeShare: 0 }), selbe = look(1.8, 1);
+    const t = (o) => `${o.said} → ${o.now}${o.change !== null ? ` (Draht ${o.change} Stufen, Grenze ${o.lim})` : ''}`;
+    stressLog.push('— Draht vor der Spitze frei —', `Pfeil davor: ${t(davor)}; dahinter: ${t(dahinter)}; aus: ${t(aus)}; gemeldete Spitze auf derselben Seite: ${t(selbe)}`);
+    eq([davor.said, davor.now], ['S20', 'S1'], 'Pfeil steckt vor dem Draht'); eq([dahinter.said, dahinter.now], ['S20', 'S20'], 'Pfeil steckt hinter dem Draht');
+    ok(davor.change < 0.6 * davor.lim && dahinter.change > 1.5 * dahinter.lim, `Abstand zur Grenze: ${t(davor)}; ${t(dahinter)}`);
+    eq(aus.now, 'S20', 'ausgeschaltet'); eq([selbe.said, selbe.now, selbe.change], ['S1', 'S1', null], 'kein Draht dazwischen');
   });
   test('Pfeilerkennung: „Kein Pfeil“ vergisst die Meldung vollständig', () => {
     const det = new DartDetector();

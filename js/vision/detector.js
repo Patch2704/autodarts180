@@ -4,7 +4,7 @@
 // Homographie auf Scheibenebene → Segment. Unsichere Ergebnisse werden als solche gemeldet.
 import { applyH, invertH } from './homography.js';
 import { estimateTransform, warpRef, applyT, luminance, IDENTITY } from './align.js';
-import { fineTip } from './finetip.js';
+import { fineTip, wireChange } from './finetip.js';
 import { scoreAt, R } from '../core/board.js';
 import { DETECTOR, DECISION } from './config.js';
 import { TIP_CROP, cropFrame, fromCell, sampleFromImage } from './tipcrop.js';
@@ -380,6 +380,76 @@ export function ringAdjust(rings, x, y) {
   const q = r + pn - pm;
   return { x: c * q, y: s * q };
 }
+
+/**
+ * Wo liegen die Drähte zwischen den Feldern wirklich (seit v61)? `measureRings` gleicht nur nach innen und außen aus. An
+ * den echten Exporten v34–v59 lagen die Drähte je Kalibrierung bis 1,6 mm seitlich verschoben und bis 0,7 mm je 100 mm
+ * verdreht, von Aufnahme zu Aufnahme auf wenige Hundertstel gleich. Gemessen wird quer zu allen 20 Drähten, innen
+ * (45–94 mm) und außen (113–158 mm), wo Weiß in Schwarz übergeht; der helle Draht selbst verschiebt diesen Übergang zur
+ * schwarzen Seite (rund 0,4 mm), das steckt als eigenes Glied in der Ausgleichung.
+ * toImg: Scheibe (mm) → Bildpunkt. Liefert { rot, dx, dy } (Drehung in mm je 100 mm Radius, Verschiebung nach rechts und
+ * oben in mm, dazu n Stellen und rms) oder null, wenn die Messung nicht zusammenpasst.
+ */
+export function measureWires(data, w, h, toImg) {
+  const lum = (x, y) => {
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    if (!(x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h)) return NaN;
+    const i = (y0 * w + x0) * 4, j = i + w * 4, Y = (k) => (data[k] + data[k + 1] + data[k + 2]) / 3;
+    return (Y(i) * (1 - fx) + Y(i + 4) * fx) * (1 - fy) + (Y(j) * (1 - fx) + Y(j + 4) * fx) * fy;
+  };
+  const N = 49, at = (j) => -6 + j * 0.25, med = (l) => { l.sort((a, b) => a - b); return l[l.length >> 1]; };
+  const obs = [];
+  for (const [r0, r1] of [[45, 94], [113, 158]]) for (let k = 0; k < 20; k++) {
+    const a = ((9 + 18 * k) * Math.PI) / 180, sa = Math.sin(a), ca = Math.cos(a), prof = [];
+    for (let j = 0; j < N; j++) {
+      const l = [];
+      for (let r = r0; r <= r1; r += 2) { const p = toImg(r * sa + at(j) * ca, r * ca - at(j) * sa), v = lum(p.x, p.y); if (v === v) l.push(v); }
+      if (l.length < 15) break;
+      prof.push(med(l));
+    }
+    if (prof.length < N) continue;
+    const L = med(prof.slice(0, 12)), S = med(prof.slice(N - 12)); // beide Felder neben dem Draht
+    if (Math.abs(S - L) < 25) continue;
+    const m = prof.map((v) => (v - L) / (S - L));
+    for (let j = 8; j < N - 9; j++) if (m[j] < 0.5 && m[j + 1] >= 0.5) {
+      const r = (r0 + r1) / 200;
+      obs.push({ v: [r, ca, -sa, k % 2 ? -1 : 1], t: at(j) + (0.25 * (0.5 - m[j])) / (m[j + 1] - m[j]) });
+      break;
+    }
+  }
+  let use = obs, f = null;
+  for (const lim of [1.2, 0.8, 0.5]) {
+    if (use.length < 24) return null;
+    f = leastSquares4(use);
+    if (!f) return null;
+    use = obs.filter((o) => Math.abs(dot4(o.v, f) - o.t) < lim);
+  }
+  if (use.length < 24 || !(f = leastSquares4(use))) return null;
+  const rms = Math.sqrt(use.reduce((q, o) => q + (dot4(o.v, f) - o.t) ** 2, 0) / use.length);
+  return rms <= 0.35 ? { rot: f[0], dx: f[1], dy: f[2], n: use.length, rms } : null;
+}
+const dot4 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+/** Ausgleichung mit vier Unbekannten (Normalgleichungen, Gauß mit Spaltentausch) */
+function leastSquares4(obs) {
+  const M = [0, 1, 2, 3].map(() => [0, 0, 0, 0, 0]);
+  for (const { v, t } of obs) for (let i = 0; i < 4; i++) { for (let j = 0; j < 4; j++) M[i][j] += v[i] * v[j]; M[i][4] += v[i] * t; }
+  for (let i = 0; i < 4; i++) {
+    let b = i; for (let k = i + 1; k < 4; k++) if (Math.abs(M[k][i]) > Math.abs(M[b][i])) b = k;
+    if (Math.abs(M[b][i]) < 1e-9) return null;
+    [M[i], M[b]] = [M[b], M[i]];
+    for (let k = 0; k < 4; k++) if (k !== i) { const q = M[k][i] / M[i][i]; for (let j = i; j < 5; j++) M[k][j] -= q * M[i][j]; }
+  }
+  return M.map((r, i) => r[4] / r[i]);
+}
+
+/** Scheibenpunkt so drehen, dass die gemessenen Drähte zwischen den Feldern auf ihren Nennwinkeln liegen */
+export function wireAdjust(wires, x, y) {
+  const r = Math.hypot(x, y);
+  if (!wires || !(r > 1e-6) || !Number.isFinite(r)) return { x, y };
+  // Im Bull gibt es keine Felder: nach innen auslaufen lassen, sonst dreht eine kleine Verschiebung beliebig weit
+  const t = (wires.rot * r) / 100 + (wires.dx * y) / r - (wires.dy * x) / r, d = t / Math.max(r, 16), c = Math.cos(d), s = Math.sin(d);
+  return { x: x * c - y * s, y: y * c + x * s };
+}
 const SH_X = [0, -1, 1, 0, 0, -1, 1, -1, 1], SH_Y = [0, 0, 0, -1, 1, -1, -1, 1, 1];
 
 export class DartDetector {
@@ -426,7 +496,7 @@ export class DartDetector {
     // Bewegungskontrolle nur auf der Scheibe selbst (Personen, Monitore daneben stören nicht)
     this.boardIdx = Int32Array.from(roi.filter((p, k) => { if (k % 3) return false; const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 230 * 230; }));
     { const q0 = applyH(this.Hpx, 0, 0), qx = applyH(this.Hpx, 10, 0), qy = applyH(this.Hpx, 0, 10); this.pxPerMm = Math.max(Math.hypot(qx.x - q0.x, qx.y - q0.y), Math.hypot(qy.x - q0.x, qy.y - q0.y)) / 10; }
-    this.lastEval = null; this.calibRef = null; this.T0 = null; this.Tcur = null; this.dirPrior = null; this.tipRho = null; this.rings = null;
+    this.lastEval = null; this.calibRef = null; this.T0 = null; this.Tcur = null; this.dirPrior = null; this.tipRho = null; this.rings = null; this.wires = null;
     this.diff = new Uint8Array(w * h);
     this.mask = new Uint8Array(w * h);
     this.reset();
@@ -442,7 +512,7 @@ export class DartDetector {
     this.Hinv = invertH(this.Hpx);
     const v = view || { cx: w / 2, cy: h / 2, size: Math.max(w, h) };
     this.cam = estimateCamera(this.Hpx, v.cx, v.cy, v.size);
-    this.calibRef = null; this.T0 = null; this.Tcur = null; this.rings = null;
+    this.calibRef = null; this.T0 = null; this.Tcur = null; this.rings = null; this.wires = null;
     const round = this.round;
     this.rebase(img);
     this.round = round;
@@ -465,6 +535,7 @@ export class DartDetector {
     return {
       T0: T ? { a: T.a, b: T.b, tx: T.tx, ty: T.ty, cx: T.cx, cy: T.cy, ...(T.s ? { s: [T.s[0], T.s[1]] } : {}), ...(T.g ? { g: [T.g[0], T.g[1]] } : {}) } : null,
       rings: this.rings ? this.rings.map((q) => [...q]) : null,
+      wires: this.wires ? { ...this.wires } : null, // Drähte zwischen den Feldern (seit v61)
       drift: Math.round(this.drift() * 100) / 100,
     };
   }
@@ -474,6 +545,9 @@ export class DartDetector {
     if (!p) return;
     if (p.T0) this.T0 = { ...p.T0, ...(p.T0.s ? { s: [...p.T0.s] } : {}), ...(p.T0.g ? { g: [...p.T0.g] } : {}) };
     if (p.rings) this.rings = p.rings.map((q) => [...q]);
+    // Exporte bis v60 enthalten die Drahtlage nicht: mit der übernommenen Lage am Startbild nachmessen
+    this.wires = null;
+    if (this.emptyRef) this.findWires(this.emptyRef);
   }
 
   reset() {
@@ -579,6 +653,21 @@ export class DartDetector {
       const rings = measureRings(rawOf.get(c) || c, this.w, this.h, this.Hpx), found = (l) => l.filter((q) => q[1] !== 0).length;
       if (!this.rings || found(rings) >= found(this.rings)) this.rings = rings;
     }
+    this.findWires(c);
+  }
+
+  /** Drähte zwischen den Feldern im Leerbild messen (seit v61), Verrutschen eingerechnet. Ohne klares Ergebnis gilt die letzte Messung. */
+  findWires(c) {
+    if (!(this.opts.wireFit > 0)) { this.wires = null; return; }
+    const T = this.T0, H = this.Hpx;
+    const q = measureWires(rawOf.get(c) || c, this.w, this.h, (x, y) => {
+      const p = applyH(H, x, y), px = p.x - 0.5, py = p.y - 0.5;
+      if (!T) return { x: px, y: py };
+      let u = px, v = py; // Kalibrierung → Leerbild: Umkehrung von T0
+      for (let i = 0; i < 4; i++) { const g = applyT(T, u, v); u += px - g.x; v += py - g.y; }
+      return { x: u, y: v };
+    });
+    if (q) this.wires = q;
   }
 
   /** Feines Bild zum aktuellen Bild holen (volle Kameraauflösung; nur gezeichnet, gelesen wird später ein kleiner Ausschnitt) */
@@ -938,6 +1027,7 @@ export class DartDetector {
       this.refineFine(det);
       const m = owner.get(det);
       if (!m || m.open || m.model) this.tipNetCheck(det, { memo: m ? m.id : null });
+      this.wireFree(det);
     }
     this.refFine = rf;
     // frei ist ein Pfeil erst, wenn er keinen anderen verbliebenen mehr berührt (sonst können sie sich noch verdecken
@@ -1000,7 +1090,7 @@ export class DartDetector {
       let best = null, bo = 0.15;
       for (const det of dets) { const o = overlap(det, m); if (o > bo) { bo = o; best = det; } }
       if (best) {
-        this.takeFine(); this.refFine = this.emptyFine; this.refineFine(best); this.tipNetCheck(best);
+        this.takeFine(); this.refFine = this.emptyFine; this.refineFine(best); this.tipNetCheck(best); this.wireFree(best);
         const others = new Uint8Array(this.w * this.h);
         for (const d2 of dets) if (d2 !== best) for (const p of d2.pixelList) others[p] = 1;
         let touch = false;
@@ -1217,7 +1307,7 @@ export class DartDetector {
     }
     this.movingCount = 0;
     this.takeFine();
-    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.hiddenLenCount(det); }
+    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det, true); this.hiddenLenCount(det); }
     this.lastRefBefore = this.ref; this.lastRawBefore = this.refRaw; this.lastFineBefore = this.refFine;
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';
@@ -1243,8 +1333,61 @@ export class DartDetector {
     return events;
   }
 
-  /** Bildpunkt (grobe px) → Scheibe (mm), Verrutschen und Drahtringe eingerechnet */
-  boardAt(p) { const c = this.toCalib(p.x, p.y), q = applyH(this.Hinv, c.x + 0.5, c.y + 0.5); return ringAdjust(this.rings, q.x, q.y); }
+  /** Bildpunkt (grobe px) → Scheibe (mm), Verrutschen, Drahtringe und Drähte zwischen den Feldern eingerechnet */
+  boardAt(p) {
+    const c = this.toCalib(p.x, p.y), q = applyH(this.Hinv, c.x + 0.5, c.y + 0.5), r = ringAdjust(this.rings, q.x, q.y);
+    return wireAdjust(this.wires, r.x, r.y);
+  }
+
+  /**
+   * Draht zwischen Pfeil und gemeldeter Spitze frei (seit v61)? Steckt die Spitze jenseits eines Drahts, verdeckt der Pfeil
+   * ihn auf dem Weg dorthin. Die gemeldete Spitze liegt oft 1–3 mm vor dem sichtbaren Ende; ist der Draht dazwischen
+   * unverändert, steckt der Pfeil davor. An den Exporten v34–v59 (150 Pfeile nahe an einem Draht, Feld am feinen Bild
+   * bestimmt): frei höchstens 21 Stufen, verdeckt mindestens 74. Braucht das feine Bild von jetzt und davor. occ: Bild
+   * davor enthält schon Pfeile; deckt einer davon den Draht ab, ist er nicht zu sehen und sagt nichts (Export v57, m5uj2).
+   */
+  wireFree(det, occ = false) {
+    const cur = this.curFine, ref = this.refFine, o = this.opts;
+    if (!(o.wireFreeShare > 0) || !cur || !ref || cur === ref || ref.w !== cur.w || ref.h !== cur.h || !det.far || det.hit.bounce || !this.refImg) return;
+    const k = cur.w / this.w, L = Math.hypot(det.tipPx.x - det.far.x, det.tipPx.y - det.far.y);
+    if (!(k > 1.15) || !(L > 1)) return;
+    const ux = (det.far.x - det.tipPx.x) / L, uy = (det.far.y - det.tipPx.y) / L, seg = (b) => Math.floor((((Math.atan2(b.x, b.y) * 180) / Math.PI + 369) % 360) / 18);
+    const b0 = det.board, r0 = Math.hypot(b0.x, b0.y);
+    if (!(r0 > R.SBULL + 1 && r0 < R.DOUBLE_OUT + 1)) return;
+    // Kreuzung der Achse mit dem nächsten Draht zwischen zwei Feldern, von der Spitze zurück zum Pfeil
+    const s0 = seg(b0), step = 0.1 * this.pxPerMm;
+    let X = null, bx = null;
+    for (let i = 1; i < 200; i++) {
+      const p = { x: det.tipPx.x + ux * step * i, y: det.tipPx.y + uy * step * i }, b = this.boardAt(p);
+      if (!Number.isFinite(b.x) || Math.hypot(b.x - b0.x, b.y - b0.y) > o.wireFreeMm || Math.hypot(b.x, b.y) < R.SBULL + 1) return;
+      if (seg(b) !== s0) { X = p; bx = b; break; }
+    }
+    if (!X || (occ && this.isOcc(X))) return;
+    // Umgebung der Kreuzung: Scheibe (mm) → Bild, örtlich linear
+    const px = this.boardAt({ x: X.x + 1, y: X.y }), py = this.boardAt({ x: X.x, y: X.y + 1 });
+    const a = px.x - bx.x, c = px.y - bx.y, b = py.x - bx.x, d = py.y - bx.y, det2 = a * d - b * c;
+    if (!(Math.abs(det2) > 1e-6)) return;
+    const wa = ((Math.round((((Math.atan2(bx.x, bx.y) * 180) / Math.PI + 360) % 360 - 9) / 18) * 18 + 9) * Math.PI) / 180, sa = Math.sin(wa), ca = Math.cos(wa);
+    const rad = bx.x * sa + bx.y * ca, T = (this.pair && this.pair.T) || null;
+    const P = (along, cross) => { // along: mm längs des Drahts ab der Kreuzung, cross: quer
+      const x = (rad + along) * sa + cross * ca - bx.x, y = (rad + along) * ca - cross * sa - bx.y;
+      return { x: X.x + (d * x - b * y) / det2, y: X.y + (a * y - c * x) / det2 };
+    };
+    const m = wireChange({ cur, ref, k, T, P });
+    if (m === null) return;
+    const lim = o.wireFreeShare * this.whiteLevel(this.refImg);
+    det.wire = { change: m, lim, mm: Math.hypot(bx.x - b0.x, bx.y - b0.y) };
+    if (m >= lim) return;
+    // Spitze auf die Pfeilseite des Drahts setzen
+    const back = step * 4, np = { x: X.x + ux * back, y: X.y + uy * back }, nb = this.boardAt(np), hit = scoreAt(nb.x, nb.y);
+    if (!Number.isFinite(nb.x) || hit.label === det.hit.label) return;
+    det.wire.from = { label: det.hit.label, tipPx: det.tipPx, board: det.board };
+    det.extraAlt = [det.hit.label, ...(det.extraAlt || []).filter((l) => l !== det.hit.label && l !== hit.label)];
+    det.tipPx = np; det.tip = { x: (np.x + 0.5) / this.w, y: (np.y + 0.5) / this.h }; det.board = { x: nb.x, y: nb.y };
+    det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
+    det.conf = Math.min(det.conf, o.wireFreeCap);
+    det.reasons.push('Draht vor der Spitze frei: Pfeil steckt davor');
+  }
 
   /**
    * Eigenes Spitzenmodell (js/vision/tipnet.js, seit v39): Streifen aus dem feinen Bild jetzt und davor um die gefundene

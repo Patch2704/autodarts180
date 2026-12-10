@@ -75,6 +75,13 @@ export const DETECTOR = {
   lightMaxShare: 0.22, // 0 = aus (Vergleichsmessung `licht=0`)
   lightGround: 0.6,
   lightGroundShare: 0.7,
+  // Drähte zwischen den Feldern (seit v61): Lage im Leerbild messen (`measureWires`) statt nur aus der Kalibrierung rechnen
+  wireFit: 1, // 0 = aus (Vergleichsmessung `drahtlage=0`)
+  // … und ist der Draht zwischen Pfeil und gemeldeter Spitze im feinen Bild frei, steckt der Pfeil davor (`wireFree`):
+  // frei bis wireFreeShare × Weiß der Scheibe (gemessen: frei bis 21 Stufen, verdeckt ab 74), höchstens wireFreeMm zurück
+  wireFreeShare: 0.17, // 0 = aus (`drahtfrei=0`)
+  wireFreeMm: 3.5, // mm
+  wireFreeCap: 0.8, // danach höchstens so sicher: die Seite des Drahts ist klar, die Spitze war aber ungenau
   // Verdeckte Spitze (seit v41): Lage aus der gelernten Pfeillänge (Spitze bis Flight-Ende) schätzen, nur für die Knöpfe
   lenMinDarts: 3, // so viele sichere Pfeile müssen die Länge schon gezeigt haben
   lenButtonShare: 0.3, // Gewicht der geschätzten Stelle gegenüber der Suche direkt hinter dem sichtbaren Ende (0,8 verdrängte öfter das richtige Feld bei kurzer Verdeckung)
