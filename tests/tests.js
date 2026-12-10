@@ -406,7 +406,7 @@ function drawScene(darts = []) {
   }
   return g.getImageData(0, 0, W, HH);
 }
-const { DartDetector, measureRings, ringAdjust, measureWires, wireAdjust } = await import('../js/vision/detector.js');
+const { DartDetector, measureRings, measureRingEdges, ringAdjust, measureWires, wireAdjust } = await import('../js/vision/detector.js');
 const cal = await import('../js/vision/calibration.js');
 test('Vision: Kalibrierqualität auf korrekt kalibrierter Szene > 90 %', () => {
   const q = cal.calibrationQuality(drawScene(), Hnorm).score;
@@ -1587,6 +1587,36 @@ const stressLog = [];
     // ohne klares Bild keine Messung, ohne Messung keine Verschiebung; im Bull läuft sie aus
     eq(measureWires(new Uint8ClampedArray(w * h * 4).fill(90), w, h, px(M)), null);
     ok(wireAdjust(null, 30, 40).x === 30 && Math.hypot(wireAdjust(b, 1, 1).x - 1, wireAdjust(b, 1, 1).y - 1) < 0.2);
+  });
+  // Ringdrähte je Feld (seit v62): gleiche falsche Kalibrierung; nach rechts und links liegen die Ringe damit 1,4 mm daneben
+  test('Ringdrähte von Triple und Doppel: Lage je Feld an der Farbkante gemessen, Pfeile am Ring zählen richtig (seit v62)', () => {
+    const w = 700, h = 900, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), rad = (d) => (d * Math.PI) / 180, off = { dx: 1.4, dy: 0.5 };
+    const M = cam.H, mul = (A, B) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]));
+    const wrong = mul(M, [1, 0, -off.dx, 0, 1, -off.dy, 0, 0, 1]);
+    const px = (H) => (x, y) => { const p = applyH([H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]], x, y); return { x: p.x - 0.5, y: p.y - 0.5 }; };
+    // Ein Feld für sich verschoben: Im Feld der 20 liegt der innere Doppeldraht 0,8 mm weiter innen
+    const bent = (x, y) => { const r = Math.hypot(x, y), q = r > 150 && r < 168 && Math.abs(Math.atan2(x, y)) < rad(9) ? (r + 0.8) / r : 1; return px(M)(x * q, y * q); };
+    const a = measureRingEdges(base.data, w, h, px(M)), b = measureRingEdges(base.data, w, h, px(wrong)), c = measureRingEdges(base.data, w, h, bent);
+    const txt = (l) => l.map((q) => (q ? `${q[0]}: ${q[1].toFixed(2)} ${q[2].toFixed(2)} ${q[3].toFixed(2)} (je Feld bis ${Math.max(...q[4].map(Math.abs)).toFixed(2)})` : 'nichts')).join(', ');
+    // Pfeile: T6 1,1 mm innerhalb des äußeren Drahts, D11 1,1 mm außerhalb des inneren, S6 1,1 mm vor dem Doppel
+    const at = (r, deg) => ({ ...LOOK, x: r * Math.sin(rad(deg)), y: r * Math.cos(rad(deg)), dir: [0.12, 0.25, 0.96] });
+    const play = (opts) => [at(105.9, 90), at(163.1, 270), at(160.9, 93)].map((q) => {
+      const det = new DartDetector(opts); det.setCalibration(wrong, w, h); let seed = 60, out = 'keiner';
+      for (let k = 0; k < 4; k++) det.process(d3.addNoiseFast(base, 4, seed++));
+      for (let k = 0; k < 10; k++) for (const e of det.process(d3.addNoiseFast(d3.drawDarts(base, cam, [q]), 4, seed++))) if (e.type === 'dart') out = e.hit.label;
+      return out;
+    }).join(' ');
+    const alt = play({ ringFit: 0 }), neu = play({});
+    stressLog.push('— Ringdrähte je Feld —', `richtige Kalibrierung: ${txt(a)}`, `falsche (1,4 rechts, 0,5 hoch): ${txt(b)}`, `innerer Doppeldraht der 20 um 0,8 mm nach innen: ${c[2] ? c[2][4][0].toFixed(2) : 'nichts'}; Soll T6 D11 S6: bis v61 ${alt}, neu ${neu}`);
+    for (const q of a) ok(q && Math.abs(q[1]) < 0.4 && Math.hypot(q[2], q[3]) < 0.25 && Math.max(...q[4].map(Math.abs)) < 0.45, `richtige Kalibrierung: ${txt(a)}`);
+    for (const q of b) ok(q && Math.abs(q[2] - off.dx) < 0.3 && Math.abs(q[3] - off.dy) < 0.3, `falsche Kalibrierung: ${txt(b)}`);
+    ok(c[2] && Math.abs(c[2][4][0] - a[2][4][0] + 0.76) < 0.25, `ein Feld verschoben: ${c[2] && c[2][4][0]}`);
+    ok(alt !== 'T6 D11 S6', `Probe wie bis v61: ${alt}`);
+    eq(neu, 'T6 D11 S6');
+    // ohne Farbe keine Messung; die Abweichung gilt nur im eigenen Feld
+    eq(measureRingEdges(new Uint8ClampedArray(w * h * 4).fill(90), w, h, px(M)).join(), ',,,');
+    const R20 = [[6.35, 0, 0, 0], [15.9, 0, 0, 0], [99, 0, 0, 0], [107, 0, 0, 0], [162, 0, 0, 0, [-1, ...new Array(19).fill(0)]], [170, 0, 0, 0]];
+    ok(scoreAt(0, 161.5).label === 'S20' && Math.abs(ringAdjust(R20, 0, 161.5).y - 162.44) < 0.1 && Math.abs(ringAdjust(R20, 161.5, 0).x - 161.5) < 1e-9);
   });
   test('Draht zwischen Pfeil und gemeldeter Spitze: frei → Pfeil steckt davor, verdeckt → dahinter (seit v61)', () => {
     const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), cf = d3.sideCamera(-23, w * k, h * k, { fill: 0.8, tilt: -8 }), base = d3.realScene(cf, w * k, h * k), rad = (d) => (d * Math.PI) / 180;

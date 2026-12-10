@@ -75,6 +75,8 @@ export const DETECTOR = {
   lightMaxShare: 0.22, // 0 = aus (Vergleichsmessung `licht=0`)
   lightGround: 0.6,
   lightGroundShare: 0.7,
+  // Ringdrähte von Triple und Doppel (seit v62): Lage je Feld an der Farbkante im Leerbild messen (`measureRingEdges`)
+  ringFit: 1, // 0 = aus (Vergleichsmessung `ringlage=0`)
   // Drähte zwischen den Feldern (seit v61): Lage im Leerbild messen (`measureWires`) statt nur aus der Kalibrierung rechnen
   wireFit: 1, // 0 = aus (Vergleichsmessung `drahtlage=0`)
   // … und ist der Draht zwischen Pfeil und gemeldeter Spitze im feinen Bild frei, steckt der Pfeil davor (`wireFree`):

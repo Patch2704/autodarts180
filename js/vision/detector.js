@@ -366,19 +366,88 @@ export function measureRings(data, w, h, Hpx) {
   return out;
 }
 
-/** Scheibenpunkt so verschieben, dass die gemessenen Drahtringe auf ihren Nennmaßen liegen */
-export function ringAdjust(rings, x, y) {
+/**
+ * Scheibenpunkt so verschieben, dass die gemessenen Drahtringe auf ihren Nennmaßen liegen. Ringe aus `measureRingEdges`
+ * haben als fünften Eintrag die Abweichung je Feld; welches Feld gilt, sagen die gemessenen Drähte zwischen den Feldern.
+ */
+export function ringAdjust(rings, x, y, wires = null) {
   const r = Math.hypot(x, y);
   if (!rings || !(r > 1e-6) || !Number.isFinite(r)) return { x, y };
-  const c = x / r, s = y / r;
+  const c = x / r, s = y / r, w = wireAdjust(wires, x, y), f = Math.floor((((Math.atan2(w.x, w.y) * 180) / Math.PI + 369) % 360) / 18) % 20;
   let pn = 0, pm = 0;
-  for (const [n, a, b, d] of rings) {
-    const m = n + a + b * c + d * s; // gemessene Lage
+  for (const [n, a, b, d, rest] of rings) {
+    const m = n + a + b * c + d * s + (rest ? rest[f] : 0); // gemessene Lage
     if (r <= m && m > pm) { const q = pn + ((r - pm) * (n - pn)) / (m - pm); return { x: c * q, y: s * q }; }
     pn = n; pm = m;
   }
   const q = r + pn - pm;
   return { x: c * q, y: s * q };
+}
+
+/**
+ * Wo liegen die Ringdrähte von Triple und Doppel wirklich, je Feld (seit v62)? `measureRings` sucht den hellen Grat im
+ * Mittel über die ganze Scheibe und verfehlt seitliche Verschiebungen bis 1,5 mm (Exporte v45–v59), außerdem liegt jedes
+ * Feld für sich anders: An der Scheibe des Nutzers sitzt der innere Draht der D20 in jeder Kalibrierung 0,7 mm weiter
+ * innen als der Kreis. Gemessen wird die Farbkante (Rot minus Grün) quer zum Ring in der Mitte jedes Felds: Rot und Grün
+ * heben sich bei jedem Licht von Schwarz, Weiß und Draht ab. Der Draht liegt außerhalb der Farbe, seine Mitte also um
+ * die halbe Drahtdicke dahinter. Die Dicke wird mitgemessen (von dunklen Feldern her zeigt der Helligkeitssprung den
+ * Beginn des Drahts): an der Scheibe des Nutzers 0,95 mm im Auswertebild, 0,75 mm im feinen Bild, die Unschärfe macht
+ * ihn also rund 0,2 mm dicker.
+ * toImg: Scheibe (mm) → Bildpunkt. Liefert je Ring [Nennmaß, a, b, c, rest] wie `measureRings` (Lage = Nennmaß + a +
+ * b·cos + c·sin + rest[Feld]; Feld 0 = 20, im Uhrzeigersinn) oder null, wenn die Farbkante nicht klar ist.
+ */
+export function measureRingEdges(data, w, h, toImg) {
+  const N = 41, at = (j) => -5 + j * 0.25, med = (l) => { l.sort((a, b) => a - b); return l[l.length >> 1]; };
+  const C = [0, 0]; // Rot minus Grün, Helligkeit
+  const look = (x, y) => {
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    if (!(x0 >= 0 && y0 >= 0 && x0 + 1 < w && y0 + 1 < h)) return false;
+    const i = (y0 * w + x0) * 4, j = i + w * 4, mix = (f) => (f(i) * (1 - fx) + f(i + 4) * fx) * (1 - fy) + (f(j) * (1 - fx) + f(j + 4) * fx) * fy;
+    C[0] = mix((q) => data[q] - data[q + 1]); C[1] = mix((q) => (data[q] + data[q + 1] + data[q + 2]) / 3);
+    return true;
+  };
+  /** Wo steigt ein Profil vom Feld zur Farbe auf die Hälfte (mm)? up: nur, wenn die Farbe heller ist als das Feld */
+  const edge = (prof, min, up = false) => {
+    const L = med(prof.slice(0, 10)), Q = med(prof.slice(26));
+    if (Math.abs(Q - L) < min || (up && Q < L)) return null;
+    for (let j = 4; j < N - 5; j++) {
+      const a = (prof[j] - L) / (Q - L), b = (prof[j + 1] - L) / (Q - L);
+      if (a < 0.5 && b >= 0.5) return at(j) + (0.25 * (0.5 - a)) / (b - a);
+    }
+    return null;
+  };
+  const thick = [], all = [R.TRIPLE_IN, R.TRIPLE_OUT, R.DOUBLE_IN, R.DOUBLE_OUT].map((R0, n) => {
+    const side = n % 2 ? -1 : 1, obs = []; // Farbe außerhalb (innerer Draht) bzw. innerhalb (äußerer)
+    for (let k = 0; k < 20; k++) {
+      const col = [], lum = [];
+      for (let j = 0; j < N; j++) {
+        const c = [], l = [];
+        for (let g = -6; g <= 6; g += 1.5) { const t = ((18 * k + g) * Math.PI) / 180, r = R0 + side * at(j), p = toImg(r * Math.sin(t), r * Math.cos(t)); if (look(p.x, p.y)) { c.push(C[0]); l.push(C[1]); } }
+        if (c.length < 7) break;
+        col.push(med(c)); lum.push(med(l));
+      }
+      if (col.length < N) continue;
+      const e = edge(col, 30), b = edge(lum, 15, true), t = (18 * k * Math.PI) / 180;
+      if (e === null) continue;
+      obs.push({ k, v: [1, Math.sin(t), Math.cos(t)], t: side * e });
+      if (b !== null) thick.push(e - b);
+    }
+    return { R0, side, obs };
+  });
+  const half = thick.length < 12 ? 0.35 : Math.max(0.25, Math.min(0.7, med(thick) / 2 - 0.1)); // Farbkante → Drahtmitte
+  return all.map(({ R0, side, obs }) => {
+    let use = obs, f = null;
+    for (const lim of [1.5, 1, 1]) {
+      if (use.length < 14 || !(f = leastSquares(use, 3))) return null;
+      use = obs.filter((o) => Math.abs(dot(o.v, f) - o.t) < lim);
+    }
+    if (use.length < 14 || !(f = leastSquares(use, 3))) return null;
+    const rms = Math.sqrt(use.reduce((q, o) => q + (dot(o.v, f) - o.t) ** 2, 0) / use.length);
+    if (rms > 0.5 || Math.hypot(f[1], f[2]) > 4) return null;
+    const rest = new Array(20).fill(0);
+    for (const o of use) rest[o.k] = o.t - dot(o.v, f);
+    return [R0, f[0] - side * half, f[1], f[2], rest];
+  });
 }
 
 /**
@@ -420,26 +489,26 @@ export function measureWires(data, w, h, toImg) {
   let use = obs, f = null;
   for (const lim of [1.2, 0.8, 0.5]) {
     if (use.length < 24) return null;
-    f = leastSquares4(use);
+    f = leastSquares(use, 4);
     if (!f) return null;
-    use = obs.filter((o) => Math.abs(dot4(o.v, f) - o.t) < lim);
+    use = obs.filter((o) => Math.abs(dot(o.v, f) - o.t) < lim);
   }
-  if (use.length < 24 || !(f = leastSquares4(use))) return null;
-  const rms = Math.sqrt(use.reduce((q, o) => q + (dot4(o.v, f) - o.t) ** 2, 0) / use.length);
+  if (use.length < 24 || !(f = leastSquares(use, 4))) return null;
+  const rms = Math.sqrt(use.reduce((q, o) => q + (dot(o.v, f) - o.t) ** 2, 0) / use.length);
   return rms <= 0.35 ? { rot: f[0], dx: f[1], dy: f[2], n: use.length, rms } : null;
 }
-const dot4 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-/** Ausgleichung mit vier Unbekannten (Normalgleichungen, Gauß mit Spaltentausch) */
-function leastSquares4(obs) {
-  const M = [0, 1, 2, 3].map(() => [0, 0, 0, 0, 0]);
-  for (const { v, t } of obs) for (let i = 0; i < 4; i++) { for (let j = 0; j < 4; j++) M[i][j] += v[i] * v[j]; M[i][4] += v[i] * t; }
-  for (let i = 0; i < 4; i++) {
-    let b = i; for (let k = i + 1; k < 4; k++) if (Math.abs(M[k][i]) > Math.abs(M[b][i])) b = k;
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+/** Ausgleichung mit n Unbekannten (Normalgleichungen, Gauß mit Zeilentausch) */
+function leastSquares(obs, n) {
+  const M = Array.from({ length: n }, () => new Array(n + 1).fill(0));
+  for (const { v, t } of obs) for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) M[i][j] += v[i] * v[j]; M[i][n] += v[i] * t; }
+  for (let i = 0; i < n; i++) {
+    let b = i; for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[b][i])) b = k;
     if (Math.abs(M[b][i]) < 1e-9) return null;
     [M[i], M[b]] = [M[b], M[i]];
-    for (let k = 0; k < 4; k++) if (k !== i) { const q = M[k][i] / M[i][i]; for (let j = i; j < 5; j++) M[k][j] -= q * M[i][j]; }
+    for (let k = 0; k < n; k++) if (k !== i) { const q = M[k][i] / M[i][i]; for (let j = i; j <= n; j++) M[k][j] -= q * M[i][j]; }
   }
-  return M.map((r, i) => r[4] / r[i]);
+  return M.map((r, i) => r[n] / r[i]);
 }
 
 /** Scheibenpunkt so drehen, dass die gemessenen Drähte zwischen den Feldern auf ihren Nennwinkeln liegen */
@@ -496,7 +565,7 @@ export class DartDetector {
     // Bewegungskontrolle nur auf der Scheibe selbst (Personen, Monitore daneben stören nicht)
     this.boardIdx = Int32Array.from(roi.filter((p, k) => { if (k % 3) return false; const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 230 * 230; }));
     { const q0 = applyH(this.Hpx, 0, 0), qx = applyH(this.Hpx, 10, 0), qy = applyH(this.Hpx, 0, 10); this.pxPerMm = Math.max(Math.hypot(qx.x - q0.x, qx.y - q0.y), Math.hypot(qy.x - q0.x, qy.y - q0.y)) / 10; }
-    this.lastEval = null; this.calibRef = null; this.T0 = null; this.Tcur = null; this.dirPrior = null; this.tipRho = null; this.rings = null; this.wires = null;
+    this.lastEval = null; this.calibRef = null; this.T0 = null; this.Tcur = null; this.dirPrior = null; this.tipRho = null; this.rings = null; this.ringUse = null; this.wires = null;
     this.diff = new Uint8Array(w * h);
     this.mask = new Uint8Array(w * h);
     this.reset();
@@ -512,7 +581,7 @@ export class DartDetector {
     this.Hinv = invertH(this.Hpx);
     const v = view || { cx: w / 2, cy: h / 2, size: Math.max(w, h) };
     this.cam = estimateCamera(this.Hpx, v.cx, v.cy, v.size);
-    this.calibRef = null; this.T0 = null; this.Tcur = null; this.rings = null; this.wires = null;
+    this.calibRef = null; this.T0 = null; this.Tcur = null; this.rings = null; this.ringUse = null; this.wires = null;
     const round = this.round;
     this.rebase(img);
     this.round = round;
@@ -546,7 +615,7 @@ export class DartDetector {
     if (p.T0) this.T0 = { ...p.T0, ...(p.T0.s ? { s: [...p.T0.s] } : {}), ...(p.T0.g ? { g: [...p.T0.g] } : {}) };
     if (p.rings) this.rings = p.rings.map((q) => [...q]);
     // Exporte bis v60 enthalten die Drahtlage nicht: mit der übernommenen Lage am Startbild nachmessen
-    this.wires = null;
+    this.wires = null; this.ringUse = null;
     if (this.emptyRef) this.findWires(this.emptyRef);
   }
 
@@ -656,18 +725,24 @@ export class DartDetector {
     this.findWires(c);
   }
 
-  /** Drähte zwischen den Feldern im Leerbild messen (seit v61), Verrutschen eingerechnet. Ohne klares Ergebnis gilt die letzte Messung. */
+  /**
+   * Drähte zwischen den Feldern (seit v61) und Ringdrähte je Feld (seit v62) im Leerbild messen, Verrutschen eingerechnet.
+   * Ohne klares Ergebnis gilt die letzte Messung, bei den Ringen davor die von `measureRings`.
+   */
   findWires(c) {
-    if (!(this.opts.wireFit > 0)) { this.wires = null; return; }
-    const T = this.T0, H = this.Hpx;
-    const q = measureWires(rawOf.get(c) || c, this.w, this.h, (x, y) => {
+    const T = this.T0, H = this.Hpx, raw = rawOf.get(c) || c;
+    const toImg = (x, y) => {
       const p = applyH(H, x, y), px = p.x - 0.5, py = p.y - 0.5;
       if (!T) return { x: px, y: py };
       let u = px, v = py; // Kalibrierung → Leerbild: Umkehrung von T0
       for (let i = 0; i < 4; i++) { const g = applyT(T, u, v); u += px - g.x; v += py - g.y; }
       return { x: u, y: v };
-    });
-    if (q) this.wires = q;
+    };
+    const q = this.opts.wireFit > 0 ? measureWires(raw, this.w, this.h, toImg) : null;
+    if (q || !(this.opts.wireFit > 0)) this.wires = q;
+    const e = this.opts.ringFit > 0 ? measureRingEdges(raw, this.w, this.h, toImg) : [], last = this.ringUse;
+    this.ringUse = (this.rings || [R.DBULL, R.SBULL, R.TRIPLE_IN, R.TRIPLE_OUT, R.DOUBLE_IN, R.DOUBLE_OUT].map((n) => [n, 0, 0, 0]))
+      .map((r, i) => e[i - 2] || (e.length && last && last[i][4] ? last[i] : r));
   }
 
   /** Feines Bild zum aktuellen Bild holen (volle Kameraauflösung; nur gezeichnet, gelesen wird später ein kleiner Ausschnitt) */
@@ -1335,7 +1410,7 @@ export class DartDetector {
 
   /** Bildpunkt (grobe px) → Scheibe (mm), Verrutschen, Drahtringe und Drähte zwischen den Feldern eingerechnet */
   boardAt(p) {
-    const c = this.toCalib(p.x, p.y), q = applyH(this.Hinv, c.x + 0.5, c.y + 0.5), r = ringAdjust(this.rings, q.x, q.y);
+    const c = this.toCalib(p.x, p.y), q = applyH(this.Hinv, c.x + 0.5, c.y + 0.5), r = ringAdjust(this.ringUse || this.rings, q.x, q.y, this.wires);
     return wireAdjust(this.wires, r.x, r.y);
   }
 

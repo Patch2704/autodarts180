@@ -44,6 +44,8 @@
   if (q.get('licht') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.lightMaxShare = 0; }
   // drahtlage=0: Drähte zwischen den Feldern wie bis v60 nur aus der Kalibrierung; drahtfrei=0: freien Draht vor der Spitze nicht prüfen (Vergleich, seit v61)
   if (q.get('drahtlage') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.wireFit = 0; }
+  // ringlage=0: Ringdrähte von Triple und Doppel wie bis v61 nur im Mittel über die Scheibe statt je Feld (Vergleich, seit v62)
+  if (q.get('ringlage') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.ringFit = 0; }
   if (q.get('drahtfrei') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.wireFreeShare = 0; }
   if (detectorOpts.tipNet) out.textContent = `läuft … mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ', ohne Drahtfälle (wie bis v44)' : ''}`;
   for (const seed of seeds) await benchmark(seed, (r) => {
