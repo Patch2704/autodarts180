@@ -24,9 +24,28 @@ export async function loadRounds(buffer) {
       const b = s.fine && r.files.get(s.fine.before), a = s.fine && r.files.get(s.fine.after);
       if (b && a) fine.set(s.image, { before: await createImageBitmap(new Blob([b], { type: 'image/jpeg' })), after: await createImageBitmap(new Blob([a], { type: 'image/jpeg' })) });
     }
-    rounds.push({ dir: r.dir, info, images, fine });
+    rounds.push({ dir: r.dir, info, images, fine, raw: r.files });
   }
-  return rounds.sort((a, b) => a.dir.localeCompare(b.dir));
+  rounds.sort((a, b) => a.dir.localeCompare(b.dir));
+  return fixStart(rounds);
+}
+
+/**
+ * Veraltetes Startbild ersetzen (Exporte bis v62): Kam nach dem Ziehen bis zum nächsten Pfeil keine Auswertung mehr
+ * dazwischen, wurde als Startbild das letzte Bild der Aufnahme davor gespeichert, Byte für Byte gleich (6 von rund 420 Aufnahmen).
+ * Die App hatte richtig gegen ihr Leerbild verglichen, also gegen das Startbild der Aufnahme davor. r.startFixed merkt es.
+ */
+export function fixStart(rounds) {
+  const same = (a, b) => { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+  rounds.forEach((r, i) => {
+    const p = rounds[i - 1];
+    if (!p || p.info.calib.w !== r.info.calib.w || p.info.calib.h !== r.info.calib.h || p.info.calib.calAt !== r.info.calib.calAt) return;
+    const start = r.raw.get(r.info.start);
+    if (!p.info.steps.some((s) => same(p.raw.get(s.image), start))) return;
+    r.images.set(r.info.start, p.images.get(p.info.start)); r.startFixed = true;
+  });
+  for (const r of rounds) delete r.raw;
+  return rounds;
 }
 
 /**
@@ -132,7 +151,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
   // bounced: als Abpraller mit 0 gezählte Darts (Exporte ab v50; null = nicht aufgezeichnet)
   // drift: wie weit das Startbild gegenüber dem ersten Leerbild verschoben ist (px am Scheibenrand, nur mit chain sinnvoll)
-  return { dir: r.dir, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null, pose: c.pose ? { drift: c.pose.drift, used: !!usePose } : null };
+  return { dir: r.dir, startFixed: !!r.startFixed, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null, pose: c.pose ? { drift: c.pose.drift, used: !!usePose } : null };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */

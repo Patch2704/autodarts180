@@ -537,6 +537,7 @@ export async function render(root, params) {
       if ((ev.type === 'dart' || ev.type === 'reveal') && rounds.mode !== 'off') {
         rounds.step(ev, img, { round: detector.round, before: detector.lastRawBefore || detector.lastRefBefore, fine: detLog.length && detLog[detLog.length - 1].tip?.x === ev.tip?.x ? detLog[detLog.length - 1].fine : null, camId: camKey(ev.id),
           tipModel: detector.opts.tipNet ? tipModelState.name : null,
+          trace: detector.takeTrace(), // Ablauf seit dem letzten Pfeil (seit v63)
           // pose (seit v56): Lage der Scheibe gegenüber der Kalibrierung, damit der Abspieltest ein Verrutschen nachstellen kann
           calib: { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null, model: detector.getModel(), pose: detector.pose(),
             camera: { w: camera.resolution.w, h: camera.resolution.h, grabMs: grabStats.n ? Math.round((grabStats.ms / grabStats.n) * 10) / 10 : null, perSec: Math.round((grabStats.n / Math.max(1, (performance.now() - grabStats.t0) / 1000)) * 10) / 10 } } });

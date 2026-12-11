@@ -28,6 +28,9 @@
   if (q.get('halter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.movedMaxMm = 0; }
   // umgebung=0: große Veränderung neben der Scheibe wie bis v51 nicht ins Referenzbild übernehmen (Vergleich)
   if (q.get('umgebung') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbOutside = false; }
+  // rest=0: alter Pfeil nach der Entnahme, zweiter=0: zwei neue Pfeile in einem Bild, beides wie bis v62 (Vergleich, seit v63)
+  if (q.get('rest') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.leftOver = false; }
+  if (q.get('zweiter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.secondMinElong = 3; DETECTOR.secondBarrelElong = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

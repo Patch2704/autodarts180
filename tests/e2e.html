@@ -58,6 +58,9 @@
   w.navigator.mediaDevices.getUserMedia = async () => stream.clone();
   Object.defineProperty(w.navigator, 'canShare', { value: () => false, configurable: true });
   const st = await imp('js/state.js'), repo = await imp('js/data/repo.js'), x01 = await imp('js/core/x01.js'), det = await imp('js/vision/detector.js');
+  // rest=0: alter Pfeil nach der Entnahme, zweiter=0: zwei neue Pfeile in einem Bild, beides wie bis v62 (Vergleich, seit v63)
+  if (q.get('rest') === '0') (await imp('js/vision/config.js')).DETECTOR.leftOver = false;
+  if (q.get('zweiter') === '0') { const D = (await imp('js/vision/config.js')).DETECTOR; D.secondMinElong = 3; D.secondBarrelElong = 0; }
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
@@ -176,7 +179,7 @@
       // seit v44 unter „Mehr“
       const more = [...doc.querySelectorAll('.actions button')].find((x) => x.textContent.includes('Mehr')); if (more) { more.click(); await sleep(300); }
       const b = btn('Erkennung speichern');
-      if (b && !b.disabled) { b.click(); await sleep(1500); if (exported) { const im = new Image(); await new Promise((r) => { im.onload = r; im.onerror = r; exported.blob.then((bl) => { im.src = URL.createObjectURL(bl); }); }); log(`Erkennung speichern: ${exported.name} ${im.naturalWidth}×${im.naturalHeight}`); im.style.width = '500px'; document.body.append(im); } else log('Erkennung speichern: KEIN BILD'); } else log('Erkennung speichern: Knopf fehlt/gesperrt');
+      if (b && !b.disabled) { b.click(); for (let z = 0; z < 50 && !exported; z++) await sleep(200); if (exported) { const im = new Image(); await new Promise((r) => { im.onload = r; im.onerror = r; exported.blob.then((bl) => { im.src = URL.createObjectURL(bl); }); }); log(`Erkennung speichern: ${exported.name} ${im.naturalWidth}×${im.naturalHeight}`); im.style.width = '500px'; document.body.append(im); } else log('Erkennung speichern: KEIN BILD'); } else log('Erkennung speichern: Knopf fehlt/gesperrt');
     }
     const marks = () => { const c = doc.querySelector('.game-cam canvas'); if (!c || !c.width) return '?'; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250 && ((Math.abs(d[i] - 61) < 12 && Math.abs(d[i + 1] - 220) < 12) || (Math.abs(d[i] - 245) < 12 && Math.abs(d[i + 1] - 184) < 12))) n++; return n; };
     const m0 = marks();
@@ -230,6 +233,8 @@
     log(`Lage im Export: ${neu.map((r) => r.calib && r.calib.pose ? `${r.calib.pose.drift.toFixed(1)} px${r.calib.pose.T0 ? '' : ' ohne T0'}${r.calib.pose.rings ? '' : ' ohne Ringe'}` : 'fehlt').join(' · ')}`);
     // Spitzenmodell je Pfeil (seit v58 mit Durchläufen): Feld, übernommen, Durchläufe, Verschiebung durch den zweiten
     log(`Modell im Export: ${neu.map((r) => r.steps.map((s) => s.det.model ? `${s.det.model.label}${s.det.model.used ? '✓' : ''} ×${s.det.model.runs}${s.det.model.moved != null ? ` ${s.det.model.moved} mm` : ''}` : '–').join(' ')).join(' · ')}`);
+    // Ablauf der Erkennung (seit v63): Einträge je Aufnahme, von der zweiten die letzten vor dem ersten Pfeil
+    log(`Ablauf im Export: ${neu.map((r) => (r.trace ? `${r.trace.length} Einträge` : 'fehlt')).join(' · ')}${neu[1] && neu[1].trace ? `; vor der zweiten: ${neu[1].trace.filter((e) => e[0] <= neu[1].at + 50).slice(-14).map(([t, x, n]) => `${((t - neu[1].at) / 1000).toFixed(1)} s ${x}${n > 1 ? ` (${n}×)` : ''}`).join(' | ')}` : ''}`);
     for (const r of neu) await dbm.db.del('samples', r.id);
     await st.settings.set('collectRounds', oldCollect);
   }

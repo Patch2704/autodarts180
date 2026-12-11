@@ -55,17 +55,18 @@ export class RoundRecorder {
    * Ereignis 'dart' oder 'reveal' mit dem Bild, in dem es erkannt wurde. img: { data, width, height } (Auswerteausschnitt);
    * tipModel: Name des Spitzenmodells, mit dem die Erkennung gerade rechnet (null: keins)
    */
-  step(ev, img, { round, before, fine, calib, camId, tipModel = null }) {
+  step(ev, img, { round, before, fine, calib, camId, tipModel = null, trace = [] }) {
     if (this.mode === 'off') return;
     if (this.cur && this.cur.round !== round) this.close();
     if (!this.cur) {
       if (!before) return;
-      this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(),
+      this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(), trace: [],
         start: jpegOf(before, img.width, img.height) };
     }
     const s = { type: ev.type, camId, late: !!ev.late, at: Date.now(), det: detRecord(ev, tipModel), after: jpegOf(img.data, img.width, img.height) };
     if (fine) { s.fine = { k: fine.k, s: fine.s, x: fine.x, y: fine.y }; s.fineBefore = jpegOf(fine.before.data, fine.s, fine.s, 0.9); s.fineAfter = jpegOf(fine.after.data, fine.s, fine.s, 0.9); }
     this.cur.steps.push(s);
+    this.cur.trace.push(...trace);
   }
 
   /** Rückfrage oder offener Pfeil: Aufnahme gilt als Problemfall */
@@ -125,7 +126,7 @@ async function saveRound(r, finalOf, version, mode) {
   }
   const rec = {
     id: `aufnahme-${r.id}`, kind: 'aufnahme', format: 2, at: r.at, version, mode, problem: r.problem, calib: r.calib,
-    start: await r.start, steps, truth, missed: f.manual, bounced: f.bounced ?? 0,
+    start: await r.start, steps, truth, missed: f.manual, bounced: f.bounced ?? 0, trace: r.trace || [],
   };
   await db.put('samples', rec);
   // älteste Aufnahmen über dem Limit löschen
@@ -158,12 +159,14 @@ export async function roundFiles(rounds, old = []) {
     const info = { format: 2, at: new Date(r.at).toISOString(), version: r.version, mode: r.mode, problem: r.problem, calib: r.calib, start: '0-start.jpg', steps: [], truth: r.truth, missed: r.missed };
     // Abpraller (seit v50): so viele Darts dieser Aufnahme fehlten beim Ziehen und zählten mit 0; fehlt bei älteren Aufnahmen
     if (r.bounced != null) info.bounced = r.bounced;
+    // Ablauf seit dem letzten Pfeil der Aufnahme davor (seit v63): [ms ab dem ersten Pfeil dieser Aufnahme, Text, wie oft hintereinander, ms des letzten]
+    if (r.trace) info.ablauf = r.trace.map(([t, x, n, t2]) => (n > 1 ? [t - r.at, x, n, t2 - r.at] : [t - r.at, x]));
     files.push({ name: `aufnahmen/${dir}/0-start.jpg`, data: await bytesOf(r.start) });
     let n = 0;
     for (const s of r.steps) {
       n++;
       const base = `${n}-${s.type === 'reveal' ? 'nachwertung' : 'pfeil'}`;
-      const st = { type: s.type, camId: s.camId, late: s.late, det: s.det, image: `${base}.jpg` };
+      const st = { type: s.type, camId: s.camId, late: s.late, ms: s.at != null ? s.at - r.at : null, det: s.det, image: `${base}.jpg` };
       files.push({ name: `aufnahmen/${dir}/${base}.jpg`, data: await bytesOf(s.after) });
       if (s.fine) {
         st.fine = { ...s.fine, before: `${base}-fein-vorher.jpg`, after: `${base}-fein-nachher.jpg` };
@@ -175,7 +178,7 @@ export async function roundFiles(rounds, old = []) {
     files.push({ name: `aufnahmen/${dir}/info.json`, data: JSON.stringify(info, null, 1) });
   }
   if (old.length) files.push({ name: 'alt/einzelbilder.json', data: JSON.stringify(old) });
-  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert); missed = von Hand eingetragene Darts, bounced = so viele Darts fehlten beim Ziehen und zählten als Abpraller mit 0 (seit v50).\nAbspielen: tests/replay.html\n' });
+  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert); missed = von Hand eingetragene Darts, bounced = so viele Darts fehlten beim Ziehen und zählten als Abpraller mit 0 (seit v50); ablauf = was die Erkennung seit dem letzten Pfeil der Aufnahme davor getan hat, Zeiten in ms ab dem ersten Pfeil (seit v63).\nAbspielen: tests/replay.html\n' });
   return files;
 }
 

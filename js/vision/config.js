@@ -46,6 +46,9 @@ export const DETECTOR = {
   pulledHandRun: 3, // so viele Bilder mit großer Bewegung in Folge gelten als Hand (verwerfen das gemerkte ruhige Bild); Einschlag: 1–2
   pulledChanged: 0.6,
   pulledNewMax: 0.2,
+  // Alter Pfeil steckt nach der Entnahme noch (seit v63, `leftOver` in detector.js): Ein Fleck, der schon vor dem Ziehen so
+  // aussah (höchstens pulledNewMax anders), ist kein neuer Pfeil und kommt nie ins Leerbild
+  leftOver: true, // false = aus (Vergleichsmessung `rest=0`)
   // Neues Leerbild gegenüber der Kalibrierung (seit v55, `setEmpty` in detector.js): Hat sich die Lage um mehr als 1 px
   // bewegt (Stativ angestoßen), bis zu trackRepeat weitere Durchläufe der Schätzung; einer allein bleibt bei 7 px auf
   // halbem Weg stehen (echter Export v52)
@@ -98,6 +101,11 @@ export const DETECTOR = {
   // … und nur, wenn die Schätzung so weit (mm) über das sichtbare Ende hinausgeht: Die Länge streut je Pfeil um ±20 %,
   // ein paar mm sind Rauschen (Test: frei sichtbares T4 sonst als S4 bei 5 mm; echte Fälle 40–66 mm)
   hiddenLenMinMm: 15,
+  // Zweiter neuer Pfeil in derselben Auswertung als eigener Fleck (seit v63): so länglich muss er sein, wenn er mindestens
+  // secondMinConf sicher ist (bis v62 immer 3; echte Pfeile mit ihrem Flight liegen bei 2,4–3,0)
+  secondMinElong: 2.2, // 3 = wie bis v62 (Vergleichsmessung `zweiter=0`)
+  secondMinConf: 0.4,
+  secondBarrelElong: 5, // nur das Barrel sichtbar, Flight hängt am ersten Pfeil: so länglich muss es sein (0 = nie, wie bis v62)
   // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
   // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …
   parallelBarrelMaxDeg: 12,

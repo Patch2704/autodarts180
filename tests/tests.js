@@ -632,7 +632,8 @@ test('Vision: gedrehte Halterung neben der Scheibe – kein Miss, kein Phantom n
     return out;
   };
   const s = (o) => `${o.a}${o.turn != null ? ` | Drehung ${o.turn}` : ''} | ${o.b} | Entnahme ${o.took ? 'ja' : 'nein'} | Bot ${o.bot} | ${o.c}`;
-  const p1 = play({ absorbOutsideOnly: false }, true), r1 = play({}, true), p2 = play({ absorbOutsideOnly: false }, false), r2 = play({}, false);
+  // leftOver (seit v63) fängt das Phantom nach dem Ziehen auch allein ab, für die Probe „wie bis v58“ also mit ausschalten
+  const alt = { absorbOutsideOnly: false, leftOver: false }, p1 = play(alt, true), r1 = play({}, true), p2 = play(alt, false), r2 = play({}, false);
   visionLog.push(`Halterung 6° gedreht: allein bis v58 ${s(p1)}; neu ${s(r1)} · mit dem nächsten Pfeil bis v58 ${s(p2)}; neu ${s(r2)}`);
   ok(p1.turn === 'Miss' && p1.bot === 'Miss', `Probe wie bis v58: Miss aus der Drehung und nach dem Ziehen wieder (${s(p1)})`);
   ok(p2.b !== 'S3' || !p2.took, `Probe wie bis v58: im selben Bild verdrängt die Halterung den Pfeil oder hält die Entnahme auf (${s(p2)})`);
@@ -777,6 +778,61 @@ test('Vision: normale Aufnahme ohne alten Pfeil – ein gleich nach dem Ziehen g
     ok(t.some((e) => e.type === 'takeout') && lbl(t) === 'keiner', `${hand} Handbild(er): Entnahme ohne Pfeil (${[...new Set(t.map((e) => e.type))].join(',')})`);
     ok(det.sinceBig <= det.opts.pulledWindow + 8 && lbl(c) === 'S6' && !c.some((e) => e.type === 'pulled-old'), `${hand} Handbild(er): neuer Pfeil kurz danach: ${lbl(c)} (${[...new Set(c.map((e) => e.type))].join(',')})`);
   }
+});
+test('Vision: alter Pfeil steckt nach der Entnahme noch – kein Pfeil der nächsten Aufnahme, nie Teil des Leerbilds (seit v63)', () => {
+  // Echter Fall (Export 07.12.2026, v54): dritter Pfeil nicht erkannt, von Hand eingetragen, beim Ziehen als letzter heraus
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 }, old = { ...targetPoint(11, 1), len: 0.05 }, C = { ...targetPoint(6, 1), len: 0.05 };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner', typ = (evs) => [...new Set(evs.map((e) => e.type))].join(',');
+  const play = (opts, hand, leer) => {
+    const det = new DartDetector(opts), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+    run(det, frame([A]), 8); run(det, frame([A, B]), 8);
+    det.noteManual(); det.awaitTakeout(); // dritter Dart von Hand eingetragen, der Pfeil landet (für die Erkennung) erst jetzt
+    run(det, frame([A, B, old]), 8);
+    const t = [...pullHand(frame, [old], hand).flatMap((g) => det.process(g)), ...run(det, frame([old]), 20)];
+    const z = leer ? [...pullHand(frame, [], 2).flatMap((g) => det.process(g)), ...run(det, frame([]), 12)] : [];
+    const c = run(det, frame([C]), 14);
+    det.awaitTakeout();
+    const u = [...pullHand(frame, [], 4).flatMap((g) => det.process(g)), ...run(det, frame([]), 14)];
+    return { t, z, c, u, det };
+  };
+  for (const hand of [2, 10]) for (const leer of [true, false]) {
+    const alt = play({ leftOver: false }, hand, leer), r = play({}, hand, leer), name = `${hand} Handbilder, ${leer ? 'dann leer' : 'alter Pfeil und neuer im selben Bild'}`;
+    visionLog.push(`Alter Pfeil nach der Entnahme, ${name}: bis v62 ${lbl([...alt.t, ...alt.z])} / ${lbl(alt.c)} / Entnahme ${alt.u.some((e) => e.type === 'takeout') ? 'ja' : 'NEIN'}; neu ${lbl([...r.t, ...r.z])} / ${lbl(r.c)} / ${r.u.some((e) => e.type === 'takeout') ? 'ja' : 'NEIN'}`);
+    ok(r.t.some((e) => e.type === 'takeout'), `${name}: Entnahme erkannt (${typ(r.t)})`);
+    ok(lbl([...r.t, ...r.z]) === 'keiner', `${name}: alter Pfeil zählt nicht noch einmal (${lbl([...r.t, ...r.z])})`);
+    ok(lbl(r.c) === 'S6', `${name}: nächster Pfeil ${lbl(r.c)} (${typ(r.c)})`);
+    ok(r.u.some((e) => e.type === 'takeout') && !r.det.awaitingTakeout && r.det.dartsOnBoard === 0, `${name}: nächste Entnahme erkannt (${typ(r.u)})`);
+  }
+});
+test('Vision: Ablauf der Erkennung wird mitgeschrieben und beim Abholen geleert (seit v63)', () => {
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 };
+  const det = new DartDetector(), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+  const still = frame([]); for (let k = 0; k < 12; k++) det.process(still); // dasselbe Bild immer wieder: Standbild
+  for (let k = 0; k < 8; k++) det.process(frame([A]));
+  det.awaitTakeout(); pullHand(frame, [], 4).forEach((g) => det.process(g)); for (let k = 0; k < 8; k++) det.process(frame([]));
+  const t = det.takeTrace(), txt = t.map((e) => e[1]).join(' | ');
+  for (const want of ['Standbild', '→ dart S20', 'Aufnahme fertig', 'Bewegung, ', '→ takeout']) ok(txt.includes(want), `„${want}“ fehlt: ${txt}`);
+  ok(t.every((e, i) => e.length === 4 && e[2] >= 1 && e[3] >= e[0] && (!i || e[0] >= t[i - 1][0])), 'Zeiten aufsteigend, Anzahl ab 1');
+  ok(t.every((e, i) => !i || e[1] !== t[i - 1][1]), 'gleiche Einträge zusammengefasst');
+  eq(det.takeTrace().length, 0, 'nach dem Abholen leer');
+  for (let k = 0; k < 500; k++) det.note(`x${k}`);
+  eq(det.takeTrace().length, 200, 'höchstens 200 Einträge');
+});
+test('Vision: Startbild der Aufnahme zeigt nach dem Ziehen nie die alten Pfeile (seit v63)', () => {
+  // Bis v62 blieb das ungeglättete Vergleichsbild stehen, wenn nach der Entnahme gleich der nächste Pfeil kam: Im Export
+  // war das Startbild dann das letzte Bild der Aufnahme davor (6 von rund 420 echten Aufnahmen)
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, C = { ...targetPoint(6, 1), len: 0.05 };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const det = new DartDetector(), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+  run(det, frame([A]), 8); det.awaitTakeout(); run(det, frame([A]), 8);
+  const evs = run(det, frame([C]), 16); // gezogen und der nächste steckt schon, ohne ein ruhiges leeres Bild dazwischen
+  ok(evs.some((e) => e.type === 'takeout') && evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join() === 'S6', `Entnahme, dann S6: ${evs.map((e) => e.type + (e.hit ? ' ' + e.hit.label : '')).join(', ')}`);
+  let diff = 0; for (let i = 0; i < f.data.length; i++) if (Math.abs(det.lastRawBefore[i] - f.data[i]) > 40) diff++;
+  ok(diff < 50, `Startbild ist die leere Scheibe (${diff} Werte weichen ab)`);
 });
 test('Vision: verschobener Gegenstand gilt als erklärt, ein neuer Flight neben der Scheibe nicht (seit v51)', () => {
   const w = 120, h = 100, det = new DartDetector();
@@ -1307,7 +1363,10 @@ const stressLog = [];
     }
     const truth = darts.map((d, k) => ({ camId: `t:${k}`, label: scoreAt(d.x, d.y).label, checked: true }));
     const rec = { id: 'aufnahme-test', kind: 'aufnahme', at: Date.now(), version: 'test', mode: 'all', problem: false, calib: { H: Array.from(cam.H), crop: null, w, h, view: null, camera: { w: 2160, h: 3840, grabMs: 42.5, perSec: 7.5 } }, start: await jpegOf(start.data, w, h, 0.92), steps, truth, missed: [], bounced: 1 };
-    const files = await roundFiles([rec]), zip = await zipFiles(files).arrayBuffer();
+    rec.trace = [[rec.at - 900, 'Bewegung, 3 Bilder, bis 4.2 %', 1, rec.at - 900], [rec.at - 500, 'ausgewertet: nichts Neues', 4, rec.at - 100]]; // Ablauf (seit v63)
+    // zweite Aufnahme, deren Startbild wie im Export bis v62 das letzte Bild der ersten ist (seit v63 ersetzt)
+    const stale = { ...rec, id: 'aufnahme-test2', at: rec.at + 60000, start: steps[steps.length - 1].after, trace: undefined };
+    const files = await roundFiles([rec, stale]), zip = await zipFiles(files).arrayBuffer();
     const back = unzipFiles(zip), rounds = await loadRounds(zip);
     const res = rounds[0] ? replayRound(rounds[0], DartDetector) : null;
     return { steps, truth, names: back.map((f) => f.name), rounds, res, sum: res ? summarize([res]) : null };
@@ -1317,7 +1376,12 @@ const stressLog = [];
     const { steps, names, rounds, res } = replayCheck;
     eq(steps.length, 3, 'Pfeile beim Aufnehmen erkannt');
     ok(names.some((n) => n.endsWith('/info.json')) && names.some((n) => n.endsWith('/0-start.jpg')) && names.some((n) => n.endsWith('/3-pfeil.jpg')), `Dateien im ZIP: ${names.join(', ')}`);
-    eq(rounds.length, 1, 'Aufnahmen gelesen');
+    eq(rounds.length, 2, 'Aufnahmen gelesen');
+    // veraltetes Startbild (Exporte bis v62) wird erkannt und durch das der Aufnahme davor ersetzt
+    ok(!rounds[0].startFixed && rounds[1].startFixed && rounds[1].images.get('0-start.jpg') === rounds[0].images.get('0-start.jpg'), 'veraltetes Startbild ersetzt');
+    // Ablauf (seit v63): Zeiten ab dem ersten Pfeil, gleiche Einträge gezählt; ältere Aufnahmen haben keinen
+    eq(rounds[0].info.ablauf, [[-900, 'Bewegung, 3 Bilder, bis 4.2 %'], [-500, 'ausgewertet: nichts Neues', 4, -100]], 'Ablauf im Export');
+    ok(!('ablauf' in rounds[1].info), 'ohne Ablauf kein Eintrag');
     eq(res.rows.length, 3, 'Zeilen');
     for (const row of res.rows) {
       ok(row.replay, `${row.truth.label}: beim Nachspielen nicht gefunden`);
@@ -1434,6 +1498,36 @@ const stressLog = [];
       const want = [scoreAt(a.x, a.y).label, scoreAt(b.x, b.y).label].sort().join('+'), got = evs.map((e) => e.hit.label).sort().join('+');
       if (evs.length !== 2 || evs.some((e) => e.conf >= 0.6) || got !== want) bad.push(`(${x}, ${y}) +${ox}/${oy}: ${evs.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(', ') || 'nichts'} statt ${want}`);
     }
+    ok(!bad.length, bad.join(' · '));
+  });
+  // In 6 von rund 420 echten Aufnahmen (v42–v59) steckten im ersten ausgewerteten Bild schon zwei neue Pfeile. Bis v62 ging der
+  // zweite oft verloren, obwohl er ein eigener Fleck war: zu gedrungen (mit Flight 2,4–3,0 : 1 statt 3 : 1, yzqr4) oder nur das
+  // Barrel, weil der Flight mit dem des ersten zusammenhängt (41koa)
+  test('Zwei Pfeile auf einmal als getrennte Flecken: auch ein gedrungener und ein Barrel ohne eigenen Flight zählen (seit v63)', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), bad = [], log = [];
+    const mk = (x, y, dir) => ({ ...d3.randomDart(() => 0.5, x, y, { preset: 'user', up: 20 }), dir, spin: 0.6 });
+    const run = (opts, ds) => { const det = new DartDetector(opts); det.setCalibration(cam.H, w, h); det.rebase(d3.addNoiseFast(base, 4, 1)); return det.evaluate(d3.addNoiseFast(d3.drawDarts(base, cam, ds), 4, 51).data).filter((e) => e.type === 'dart'); };
+    const txt = (evs) => evs.map((e) => `${e.hit.label} ${Math.round(e.conf * 100)} %`).join(' + ') || 'nichts';
+    for (const [art, A, B] of [
+      ['gedrungen', [99, -9, [0.23, 0.39, 0.89]], [96, -59, [-0.12, 0.11, 0.99]]],
+      ['gedrungen', [21, -80, [-0.19, 0.33, 0.92]], [-8, -122, [-0.01, 0.14, 0.99]]],
+      ['gedrungen', [59, -62, [-0.23, 0.17, 0.96]], [74, -106, [-0.08, 0.2, 0.98]]],
+      ['Barrel', [-20, 165, [0.02, 0.3, 0.95]], [-34, 114, [0.18, 0.25, 0.95]]],
+      ['Barrel', [46, 137, [0.09, 0.1, 0.99]], [23, 104, [0.29, 0.16, 0.94]]],
+    ]) {
+      const ds = [mk(...A), mk(...B)], want = ds.map((d) => scoreAt(d.x, d.y).label).sort().join('+');
+      const alt = run({ secondMinElong: 3, secondBarrelElong: 0 }, ds), neu = run({}, ds), got = neu.map((e) => e.hit.label).sort().join('+');
+      log.push(`${art} ${want}: bis v62 ${txt(alt)}; neu ${txt(neu)}`);
+      if (alt.length !== 1) bad.push(`Probe ${want}: bis v62 ${txt(alt)}`);
+      if (got !== want || Math.min(...neu.map((e) => e.conf)) >= 0.6) bad.push(`${want}: ${txt(neu)}`);
+      for (const d of ds) { const e = run({}, [d]); if (e.length !== 1) bad.push(`einzelner Pfeil ${scoreAt(d.x, d.y).label}: ${txt(e)}`); }
+    }
+    stressLog.push('— Zwei Pfeile auf einmal, getrennte Flecken —', ...log);
+    // Rest des ersten Pfeils ist kein zweiter (echte Aufnahme v42, y2f0m: Flightkante und Splitter an der Spitze der T10)
+    const det = new DartDetector(); det.setCalibration(cam.H, w, h);
+    const mm = det.pxPerMm, o = { tipPx: { x: 200, y: 400 }, far: { x: 200 + 100 * mm, y: 400 } }, at = (al, pe) => det.tipWithin({ tipPx: { x: 200 + al * mm, y: 400 + pe * mm } }, o);
+    if (!at(1, 1) || !at(50, 3) || !at(90, 14)) bad.push('Rest des ersten Pfeils nicht erkannt');
+    if (at(0, 12) || at(50, 9) || at(-15, 0) || at(130, 0)) bad.push('eigener Pfeil neben dem ersten gilt als Rest');
     ok(!bad.length, bad.join(' · '));
   });
   // Echter Fall im Export v41 (ozy08): zwei Pfeile auf einmal, der zweite steckt weiter hinten und daneben, die Flights
