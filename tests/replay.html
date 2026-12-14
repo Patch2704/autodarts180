@@ -67,6 +67,9 @@
           + (res.late.length ? `\n  beim Ziehen nachträglich gefunden: ${res.late.map((e) => `${e.label} ${pct(e.conf)}`).join(', ')}` : '')
           + (res.missed.length ? `\n  von Hand eingetragen (nicht erkannt): ${res.missed.join(', ')}` : '')
           + (res.bounced ? `\n  abgeprallt (beim Ziehen fehlend, mit 0 gezählt): ${res.bounced}` : '')
+          // seit v65: Veränderung ohne Pfeil (Bild im Export) und letztes ruhiges Bild vor dem Ziehen
+          + (res.unclear.length ? `\n  Veränderung ohne Pfeil damals: ${res.unclear.map((u) => `${(u.ms / 1000).toFixed(1)} s, ${u.fraction != null ? `${(100 * u.fraction).toFixed(2)} % des Bilds` : '?'} → jetzt ${u.now.length ? u.now.map((e) => `${e.label} ${pct(e.conf)}`).join(', ') : u.again ? 'wieder ohne Pfeil' : 'nichts'}`).join(' · ')}` : '')
+          + (res.pull ? `\n  Bild vor dem Ziehen (im Export): ${res.pull.skipped ? 'nicht ausgewertet (drei Pfeile gefunden oder beim Ziehen nachgewertet)' : `seit dem letzten Bild jetzt ${res.pull.now.length ? res.pull.now.map((e) => `${e.label} ${pct(e.conf)}`).join(', ') : res.pull.again ? 'Veränderung ohne Pfeil' : 'nichts Neues'}`} (gezählt: ${res.rows.map((x) => x.live.label).concat(res.missed, Array(res.bounced || 0).fill('0')).join(', ') || '–'})` : '')
           // ablauf=1: was die Erkennung im Gerät seit dem letzten Pfeil davor getan hat (Exporte ab v63), Sekunden ab dem ersten Pfeil
           + (q.get('ablauf') === '1' ? `\n  Ablauf: ${r.info.ablauf ? r.info.ablauf.map(([t, x, n, t2]) => `${(t / 1000).toFixed(1)} s ${x}${n ? ` (${n}× bis ${(t2 / 1000).toFixed(1)} s)` : ''}`).join(' · ') : 'nicht im Export (erst ab v63)'}` : '');
       }
@@ -82,7 +85,12 @@
     const pLine = nPose ? `\n  Lage der Scheibe je Aufnahme aus dem Export: ${nPose} von ${results.length} Aufnahmen, übernommen ${nUsed}${q.get('lage') === '0' ? ' (lage=0)' : chain ? ' (kette=1 rechnet selbst)' : ''}` : '\n  Lage der Scheibe je Aufnahme: nicht im Export (erst ab v56)';
     const a = s.abpraller;
     const aLine = a.bekannt ? `\n  Abpraller (mit 0 gezählt): ${a.darts} Darts in ${a.aufnahmen} Aufnahmen${a.bekannt < s.aufnahmen ? ` (aufgezeichnet in ${a.bekannt} von ${s.aufnahmen} Aufnahmen)` : ''}` : '\n  Abpraller: nicht im Export (erst ab v50; bis dahin unter „von Hand eingetragen“ als Miss)';
-    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${aLine}${pLine}${mLine}${kLine}\nFERTIG`;
+    // seit v65 im Export: Veränderung ohne Pfeil, Bild vor dem Ziehen, Rauschpegel, Lage je Feld
+    const xLine = `\n  Veränderung ohne Pfeil: ${s.unklar.bilder ? `${s.unklar.bilder} Bilder in ${s.unklar.aufnahmen} Aufnahmen, jetzt als Pfeil erkannt ${s.unklar.jetztPfeil}` : 'keine im Export (Bilder erst ab v65)'}`
+      + `\n  Bild vor dem Ziehen: ${s.vorEntnahme.aufnahmen ? `${s.vorEntnahme.aufnahmen} Aufnahmen, ausgewertet ${s.vorEntnahme.ausgewertet}, darin jetzt ${s.vorEntnahme.pfeile} nicht gezählte Pfeile erkannt` : 'keins im Export (erst ab v65, nur bei Abprallern, Darts von Hand oder Veränderung ohne Pfeil)'}`
+      + `\n  Rauschpegel (Median je Pfeil): ${s.rauschen ? `damals ${s.rauschen.damals.toFixed(2)}, jetzt ${s.rauschen.jetzt.toFixed(2)} (${s.rauschen.pfeile} Pfeile)` : 'nicht im Export (erst ab v65)'}`
+      + `\n  Lage je Feld, Gerät gegen jetzt: ${s.lage ? `Ringdrähte bis ${s.lage.ring != null ? `${s.lage.ring.toFixed(2)} mm (Mittel ${s.lage.ringMittel.toFixed(2)} mm)` : '–'}, Drähte zwischen den Feldern bis ${s.lage.draht != null ? s.lage.draht.toFixed(2) : '–'} mm (${s.lage.aufnahmen} Aufnahmen)` : 'nicht im Export (erst ab v65)'}`;
+    out.textContent += `\n\nZUSAMMEN: ${s.aufnahmen} Aufnahmen, ${s.pfeile} Pfeile (${s.bestaetigt} vom Spieler bestätigt oder korrigiert)\n  damals: ${line(s.damals)}\n  jetzt:  ${line(s.jetzt)}\n  zusätzlich gefunden ${s.zusaetzlich}, damals von Hand eingetragen ${s.vonHand}${aLine}${pLine}${mLine}${kLine}${xLine}\nFERTIG`;
     window.__done = true;
   }
   document.getElementById('f').onchange = async (e) => run(await Promise.all([...e.target.files].map((f) => f.arrayBuffer())));

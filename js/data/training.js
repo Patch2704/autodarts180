@@ -5,6 +5,8 @@ import { db } from './db.js';
 import { zipFiles } from './zip.js';
 
 export const MAX_ROUNDS = 40;
+/** Höchstens so viele Bilder „Veränderung ohne Pfeil“ je Aufnahme (seit v65) */
+export const MAX_UNCLEAR = 3;
 
 /** Bilddaten (RGBA) → JPEG-Blob */
 export async function jpegOf(data, w, h, quality = 0.92) {
@@ -42,6 +44,8 @@ export const detRecord = (ev, tipModel = null) => ({
   detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
   // Feld nach der gelernten Pfeillänge statt am sichtbaren Ende (seit v57): wie weit geschätzt, Anteil des Felds dort
   hiddenLen: ev.hiddenLen ? { mm: r2(ev.hiddenLen.mm), share: r2(ev.hiddenLen.share) } : null,
+  // Rauschpegel der Auswertung (seit v65): Median der Differenz zum Bild davor in Helligkeitsstufen, auf Hundertstel
+  noise: r2(ev.noise),
 });
 
 /**
@@ -56,17 +60,44 @@ export class RoundRecorder {
    * tipModel: Name des Spitzenmodells, mit dem die Erkennung gerade rechnet (null: keins)
    */
   step(ev, img, { round, before, fine, calib, camId, tipModel = null, trace = [] }) {
-    if (this.mode === 'off') return;
-    if (this.cur && this.cur.round !== round) this.close();
-    if (!this.cur) {
-      if (!before) return;
-      this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(), trace: [],
-        start: jpegOf(before, img.width, img.height) };
-    }
+    if (this.mode === 'off' || !this.open(round, before, img, calib)) return;
     const s = { type: ev.type, camId, late: !!ev.late, at: Date.now(), det: detRecord(ev, tipModel), after: jpegOf(img.data, img.width, img.height) };
     if (fine) { s.fine = { k: fine.k, s: fine.s, x: fine.x, y: fine.y }; s.fineBefore = jpegOf(fine.before.data, fine.s, fine.s, 0.9); s.fineAfter = jpegOf(fine.after.data, fine.s, fine.s, 0.9); }
     this.cur.steps.push(s);
     this.cur.trace.push(...trace);
+  }
+
+  /** Aufnahme dieser Runde beginnen, falls noch keine läuft (braucht das Bild davor); false: keine */
+  open(round, before, img, calib) {
+    if (this.cur && this.cur.round !== round) this.close();
+    if (!this.cur) {
+      if (!before) return false;
+      this.cur = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), round, calib, problem: false, steps: [], truths: new Map(), trace: [],
+        unclear: [], start: jpegOf(before, img.width, img.height) };
+    }
+    return true;
+  }
+
+  /**
+   * Veränderung ohne erkannten Pfeil (Ereignis 'unclear', seit v65): Bild, in dem die Erkennung nichts fand. Die Veränderung
+   * geht danach ins Referenzbild über; steckte dort ein Pfeil, wird er nie mehr gefunden und zählt beim Ziehen still als
+   * Abpraller (Export v63, n8aoz). Die Aufnahme gilt als Problemfall. Höchstens MAX_UNCLEAR je Aufnahme.
+   */
+  unclear(ev, img, { round, before, calib }) {
+    if (this.mode === 'off' || !this.open(round, before, img, calib)) return;
+    this.cur.problem = true;
+    if (this.cur.unclear.length >= MAX_UNCLEAR) return;
+    this.cur.unclear.push({ at: Date.now(), fraction: Number.isFinite(ev.fraction) ? Math.round(ev.fraction * 1e5) / 1e5 : null, noise: r2(ev.noise), after: jpegOf(img.data, img.width, img.height) });
+  }
+
+  /**
+   * Die Pfeile der Runde round sind gezogen (seit v65): letztes ruhiges Bild davor merken (pull: { data, at } aus der
+   * Erkennung, Bildgröße wie img). Ins Gerät kommt es nur, wenn beim Ziehen Darts fehlten (Abpraller), einer von Hand
+   * eingetragen wurde oder es eine Veränderung ohne Pfeil gab; erst dann wird es auch als JPEG gespeichert.
+   */
+  pulled(round, pull, img) {
+    if (this.mode === 'off' || !pull || !this.cur || this.cur.round !== round) return;
+    this.cur.pull = { data: pull.data.slice(), w: img.width, h: img.height, at: pull.at };
   }
 
   /** Rückfrage oder offener Pfeil: Aufnahme gilt als Problemfall */
@@ -106,7 +137,7 @@ export class RoundRecorder {
     if (all) this.close();
     const r = this.pendingSave;
     this.pendingSave = null;
-    if (!r || this.mode === 'off' || (this.mode === 'problem' && !r.problem)) return 0;
+    if (!worthKeeping(r, finalOf, this.mode)) return 0;
     await saveRound(r, finalOf, this.version, this.mode);
     r.saved = true;
     return 1;
@@ -114,7 +145,31 @@ export class RoundRecorder {
 
 }
 
+/**
+ * Wird eine abgeschlossene Aufnahme gespeichert? 'all': immer, 'off': nie, 'problem': bei Rückfrage oder Korrektur und seit v65
+ * auch, wenn beim Ziehen Darts fehlten (Abpraller) oder einer von Hand eingetragen wurde: Dann hat die Erkennung womöglich
+ * einen steckenden Pfeil übersehen
+ */
+export function worthKeeping(r, finalOf, mode) {
+  if (!r || mode === 'off') return false;
+  if (mode !== 'problem' || r.problem) return true;
+  const f = finalOf([...new Set(r.steps.map((s) => s.camId))]);
+  return (f.bounced ?? 0) > 0 || f.manual.length > 0;
+}
+
 async function saveRound(r, finalOf, version, mode) {
+  await db.put('samples', await roundRecord(r, finalOf, version, mode));
+  // älteste Aufnahmen über dem Limit löschen
+  const all = (await db.all('samples')).filter((x) => x.kind === 'aufnahme').sort((a, b) => b.at - a.at);
+  for (const old of all.slice(MAX_ROUNDS)) await db.del('samples', old.id);
+}
+
+/**
+ * Datensatz einer abgeschlossenen Aufnahme fürs Gerät (Bilder als JPEG-Blobs). finalOf: siehe RoundRecorder.finish.
+ * Seit v65 dazu: unclear (Bilder „Veränderung ohne Pfeil“) und pull (letztes ruhiges Bild vor dem Ziehen, nur mit Abprallern,
+ * von Hand eingetragenen Darts oder Veränderung ohne Pfeil).
+ */
+export async function roundRecord(r, finalOf, version, mode) {
   const ids = [...new Set(r.steps.map((s) => s.camId))], f = finalOf(ids);
   // Soll-Liste: was der Spieler festgelegt hat, sonst was im Spiel steht (unbestätigt)
   const truth = ids.filter((id) => r.steps.some((s) => s.camId === id && s.type === 'dart')).map((id) => r.truths.get(id) || f.darts.find((d) => d.camId === id) || { camId: id, label: null, checked: false });
@@ -124,14 +179,14 @@ async function saveRound(r, finalOf, version, mode) {
     if (s.fine) { o.fine = s.fine; o.fineBefore = await s.fineBefore; o.fineAfter = await s.fineAfter; }
     steps.push(o);
   }
-  const rec = {
+  const unclear = [];
+  for (const u of r.unclear || []) unclear.push({ at: u.at, fraction: u.fraction, noise: u.noise, after: await u.after });
+  const keepPull = r.pull && ((f.bounced ?? 0) > 0 || f.manual.length > 0 || unclear.length > 0);
+  return {
     id: `aufnahme-${r.id}`, kind: 'aufnahme', format: 2, at: r.at, version, mode, problem: r.problem, calib: r.calib,
     start: await r.start, steps, truth, missed: f.manual, bounced: f.bounced ?? 0, trace: r.trace || [],
+    unclear, pull: keepPull ? { at: r.pull.at, image: await jpegOf(r.pull.data, r.pull.w, r.pull.h) } : null,
   };
-  await db.put('samples', rec);
-  // älteste Aufnahmen über dem Limit löschen
-  const all = (await db.all('samples')).filter((x) => x.kind === 'aufnahme').sort((a, b) => b.at - a.at);
-  for (const old of all.slice(MAX_ROUNDS)) await db.del('samples', old.id);
 }
 
 /** Übersicht für die Einstellungen */
@@ -139,7 +194,11 @@ export async function trainingStats() {
   const all = await db.all('samples');
   const rounds = all.filter((x) => x.kind === 'aufnahme');
   let bytes = 0;
-  for (const r of rounds) { bytes += r.start?.size || 0; for (const s of r.steps) bytes += (s.after?.size || 0) + (s.fineBefore?.size || 0) + (s.fineAfter?.size || 0); }
+  for (const r of rounds) {
+    bytes += (r.start?.size || 0) + (r.pull?.image?.size || 0);
+    for (const s of r.steps) bytes += (s.after?.size || 0) + (s.fineBefore?.size || 0) + (s.fineAfter?.size || 0);
+    for (const u of r.unclear || []) bytes += u.after?.size || 0;
+  }
   return { rounds: rounds.length, problems: rounds.filter((r) => r.problem).length, old: all.length - rounds.length, mb: bytes / 1048576 };
 }
 
@@ -175,10 +234,24 @@ export async function roundFiles(rounds, old = []) {
       }
       info.steps.push(st);
     }
+    // Veränderung ohne Pfeil (seit v65): ms wie bei den Schritten, Anteil veränderter Bildpunkte, Rauschpegel
+    if (r.unclear && r.unclear.length) {
+      info.unclear = [];
+      for (const [k, u] of r.unclear.entries()) {
+        const name = `unklar-${k + 1}.jpg`;
+        info.unclear.push({ ms: u.at - r.at, fraction: u.fraction, noise: u.noise, image: name });
+        files.push({ name: `aufnahmen/${dir}/${name}`, data: await bytesOf(u.after) });
+      }
+    }
+    // letztes ruhiges Bild vor dem Ziehen (seit v65), ms = Zeitpunkt der Entnahme
+    if (r.pull) {
+      info.pull = { ms: r.pull.at - r.at, image: 'vor-entnahme.jpg' };
+      files.push({ name: `aufnahmen/${dir}/vor-entnahme.jpg`, data: await bytesOf(r.pull.image) });
+    }
     files.push({ name: `aufnahmen/${dir}/info.json`, data: JSON.stringify(info, null, 1) });
   }
   if (old.length) files.push({ name: 'alt/einzelbilder.json', data: JSON.stringify(old) });
-  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert); missed = von Hand eingetragene Darts, bounced = so viele Darts fehlten beim Ziehen und zählten als Abpraller mit 0 (seit v50); ablauf = was die Erkennung seit dem letzten Pfeil der Aufnahme davor getan hat, Zeiten in ms ab dem ersten Pfeil (seit v63).\nAbspielen: tests/replay.html\n' });
+  files.push({ name: 'LIESMICH.txt', data: 'Autodarts180 – gesammelte Aufnahmen (nur lokal erzeugt).\nJe Ordner: 0-start.jpg = Scheibe vor dem ersten Pfeil, n-pfeil.jpg = nach dem n-ten erkannten Pfeil, n-nachwertung.jpg = nach teilweisem Ziehen, *-fein-* = Spitze in Kameraauflösung.\ninfo.json: Kalibrierung (H für den Auswerteausschnitt), Erkennung je Bild (Feld, Sicherheit, Gründe, Spitze normiert 0–1; tipModel/model: Spitzenmodell und sein Ergebnis mit Rechenzeit in ms) und truth = was am Ende im Spiel stand (checked = vom Spieler bestätigt oder korrigiert); missed = von Hand eingetragene Darts, bounced = so viele Darts fehlten beim Ziehen und zählten als Abpraller mit 0 (seit v50); ablauf = was die Erkennung seit dem letzten Pfeil der Aufnahme davor getan hat, Zeiten in ms ab dem ersten Pfeil (seit v63).\nSeit v65: unklar-n.jpg = Bild mit einer Veränderung, in der die Erkennung keinen Pfeil fand (unclear in info.json: Zeit, Anteil veränderter Bildpunkte, Rauschpegel); vor-entnahme.jpg = letztes ruhiges Bild vor dem Ziehen, nur bei Abprallern, von Hand eingetragenen Darts oder Veränderung ohne Pfeil (pull); noise je Pfeil = Rauschpegel der Auswertung; calib.pose.ringUse = Ringdrähte je Feld.\nAbspielen: tests/replay.html\n' });
   return files;
 }
 

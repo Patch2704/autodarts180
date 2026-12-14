@@ -538,11 +538,16 @@ export async function render(root, params) {
         rounds.step(ev, img, { round: detector.round, before: detector.lastRawBefore || detector.lastRefBefore, fine: detLog.length && detLog[detLog.length - 1].tip?.x === ev.tip?.x ? detLog[detLog.length - 1].fine : null, camId: camKey(ev.id),
           tipModel: detector.opts.tipNet ? tipModelState.name : null,
           trace: detector.takeTrace(), // Ablauf seit dem letzten Pfeil (seit v63)
-          // pose (seit v56): Lage der Scheibe gegenüber der Kalibrierung, damit der Abspieltest ein Verrutschen nachstellen kann
-          calib: { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null, model: detector.getModel(), pose: detector.pose(),
-            camera: { w: camera.resolution.w, h: camera.resolution.h, grabMs: grabStats.n ? Math.round((grabStats.ms / grabStats.n) * 10) / 10 : null, perSec: Math.round((grabStats.n / Math.max(1, (performance.now() - grabStats.t0) / 1000)) * 10) / 10 } } });
+          calib: calibInfo(img) });
         rounds.finish(finalOf).catch((e) => console.warn(e));
       }
+      // Veränderung ohne erkannten Pfeil: Bild sammeln (seit v65)
+      if (ev.type === 'unclear' && rounds.mode !== 'off') {
+        rounds.unclear(ev, img, { round: detector.round, before: detector.lastRawBefore || detector.lastRefBefore, calib: calibInfo(img) });
+        rounds.finish(finalOf).catch((e) => console.warn(e));
+      }
+      // letztes ruhiges Bild vor dem Ziehen (seit v65); gespeichert wird es nur bei Abprallern, Darts von Hand oder „unklar“
+      if (ev.type === 'takeout' && rounds.mode !== 'off') rounds.pulled(ev.round - 1, detector.lastBeforePull, img);
       if (ev.type === 'takeout') { saveDartModel(); const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
       if (ev.tip) ev.tip = uncropPoint(ev.tip, crop);
       handleDetection(ev);
@@ -671,6 +676,15 @@ export async function render(root, params) {
       drawWarnings();
       toast(`Kalibrierung nachjustiert (${Math.round(q * 100)} %)`, 'ok');
     } finally { adjusting = false; }
+  }
+
+  /**
+   * Kalibrierung und Lage zu einer gesammelten Aufnahme. pose (seit v56): Lage der Scheibe gegenüber der Kalibrierung, damit
+   * der Abspieltest ein Verrutschen nachstellen kann
+   */
+  function calibInfo(img) {
+    return { H: Array.from(cropHm), crop: { ...crop }, w: img.width, h: img.height, view: cropView(crop, img.width, img.height), calAt: calibration.current?.createdAt ?? null, model: detector.getModel(), pose: detector.pose(),
+      camera: { w: camera.resolution.w, h: camera.resolution.h, grabMs: grabStats.n ? Math.round((grabStats.ms / grabStats.n) * 10) / 10 : null, perSec: Math.round((grabStats.n / Math.max(1, (performance.now() - grabStats.t0) / 1000)) * 10) / 10 } };
   }
 
   function handleDetection(ev) {

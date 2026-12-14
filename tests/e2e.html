@@ -237,6 +237,8 @@
     log(`Modell im Export: ${neu.map((r) => r.steps.map((s) => s.det.model ? `${s.det.model.label}${s.det.model.used ? '✓' : ''} ×${s.det.model.runs}${s.det.model.moved != null ? ` ${s.det.model.moved} mm` : ''}` : '–').join(' ')).join(' · ')}`);
     // Ablauf der Erkennung (seit v63): Einträge je Aufnahme, von der zweiten die letzten vor dem ersten Pfeil
     log(`Ablauf im Export: ${neu.map((r) => (r.trace ? `${r.trace.length} Einträge` : 'fehlt')).join(' · ')}${neu[1] && neu[1].trace ? `; vor der zweiten: ${neu[1].trace.filter((e) => e[0] <= neu[1].at + 50).slice(-14).map(([t, x, n]) => `${((t - neu[1].at) / 1000).toFixed(1)} s ${x}${n > 1 ? ` (${n}×)` : ''}`).join(' | ')}` : ''}`);
+    // seit v65: Rauschpegel je Pfeil, Ringlage je Feld, Bilder „Veränderung ohne Pfeil“ und vor dem Ziehen (nur bei Abprallern, Darts von Hand oder unklar)
+    log(`Export seit v65: ${neu.map((r) => `Rauschen ${r.steps.map((x) => (x.det && x.det.noise != null ? x.det.noise : '–')).join('/')}, Ringe je Feld ${r.calib && r.calib.pose && r.calib.pose.ringUse ? r.calib.pose.ringUse.filter((x) => x[4]).length : 'fehlt'}, unklar ${(r.unclear || []).length}, vor dem Ziehen ${r.pull && r.pull.image && r.pull.image.size > 1000 ? 'ja' : 'nein'}`).join(' · ')}`);
     for (const r of neu) await dbm.db.del('samples', r.id);
     await st.settings.set('collectRounds', oldCollect);
   }

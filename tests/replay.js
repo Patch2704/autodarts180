@@ -18,7 +18,9 @@ export async function loadRounds(buffer) {
     const raw = r.files.get('info.json');
     if (!raw) continue;
     const info = JSON.parse(new TextDecoder().decode(raw)), images = new Map(), fine = new Map();
-    for (const name of [info.start, ...info.steps.map((s) => s.image)]) images.set(name, await decodeJpeg(r.files.get(name), info.calib.w, info.calib.h));
+    // seit v65 dazu: Bilder „Veränderung ohne Pfeil“ (unclear) und das letzte ruhige Bild vor dem Ziehen (pull)
+    const names = [info.start, ...info.steps.map((s) => s.image), ...(info.unclear || []).map((u) => u.image), ...(info.pull ? [info.pull.image] : [])];
+    for (const name of names) images.set(name, await decodeJpeg(r.files.get(name), info.calib.w, info.calib.h));
     // Spitzenausschnitte im feinen Bild (vorher/nachher), falls gespeichert
     for (const s of info.steps) {
       const b = s.fine && r.files.get(s.fine.before), a = s.fine && r.files.get(s.fine.after);
@@ -107,9 +109,25 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   // rechnet die Lage selbst). Gilt bis zum nächsten Leerbild, also für die ganze Aufnahme bis zum Ziehen.
   const usePose = !!(pose && !chain && c.pose && det.setPose);
   if (usePose) det.setPose(c.pose);
-  const found = [], reveals = [];
+  // Lage je Feld: im Gerät gemessen (Exporte ab v65) gegen jetzt am Startbild gemessen
+  const poseDiff = c.pose && c.pose.ringUse ? comparePose(c.pose, det) : null;
+  const found = [], reveals = [], unclear = [], pending = [...(info.unclear || [])];
   let thrown = 0, prevImg = images.get(info.start);
+  // Veränderung ohne Pfeil (Exporte ab v65): Bild wie im Gerät auswerten, in zeitlicher Reihenfolge vor dem nächsten Schritt.
+  // Was jetzt dort gefunden wird, steht für sich (unclear[].now) und wird keinem gezählten Pfeil zugeordnet
+  const runUnclear = (upTo) => {
+    while (pending.length && !(pending[0].ms > upTo)) {
+      const u = pending.shift(), img = images.get(u.image);
+      det.fineGrab = null; det.refFine = null;
+      const ev = det.evaluate(img.data), now = ev.filter((e) => e.type === 'dart');
+      thrown += now.length;
+      if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
+      unclear.push({ ms: u.ms, fraction: u.fraction, noise: u.noise, now: now.map((e) => ({ label: e.hit.label, conf: e.conf })), again: ev.some((e) => e.type === 'unclear') });
+      prevImg = img;
+    }
+  };
   for (const st of info.steps) {
+    runUnclear(st.ms ?? -Infinity);
     const img = images.get(st.image);
     if (st.type === 'dart' && !st.late) {
       // feines Bild wie damals: gespeicherte Ausschnitte vorher/nachher (sonst ohne feines Nachmessen)
@@ -129,6 +147,18 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     }
     prevImg = img;
   }
+  runUnclear(Infinity);
+  // Bild vor dem Ziehen (Exporte ab v65): Ist seit dem letzten Bild noch ein Pfeil dazugekommen, den das Gerät nicht gezählt
+  // hat (Abpraller, von Hand eingetragen)? Ausgewertet wie ein weiteres Bild nach dem letzten Schritt. Nicht, wenn schon drei
+  // Pfeile gefunden sind oder beim Ziehen nachgewertet wurde (dann wartet die Erkennung auf die Entnahme): skipped
+  let pull = null;
+  const pi = info.pull && images.get(info.pull.image);
+  if (pi && (det.awaitingTakeout || info.steps.some((st) => st.type !== 'dart'))) pull = { ms: info.pull.ms, now: [], skipped: true };
+  else if (pi) {
+    det.fineGrab = null; det.refFine = null;
+    const ev = det.evaluate(pi.data);
+    pull = { ms: info.pull.ms, now: ev.filter((e) => e.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf })), again: ev.some((e) => e.type === 'unclear'), skipped: false };
+  }
   // Zuordnung: zuerst der Pfeil, der im Bild dieses Schritts gefunden wurde (so zählt auch eine jetzt andere, richtige
   // Lage); übrige nach Lage auf der Scheibe (bis 15 mm)
   const recorded = info.steps.filter((s) => s.type === 'dart' && !s.late), pairs = [];
@@ -145,13 +175,31 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm } : null;
     // Abstand der nachgespielten zur damals gewerteten Lage auf der Scheibe (mm): zeigt Unterschiede in Spitze oder Nachführung
     const shift = e && s.det.board && e.board ? dist(s.det.board, e.board) : null;
-    return { camId: s.camId, truth, live, replay, model, shift, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
+    // Rauschpegel der Auswertung damals (Exporte ab v65) und jetzt am JPEG
+    const noise = { live: s.det.noise ?? null, replay: e && Number.isFinite(e.noise) ? e.noise : null };
+    return { camId: s.camId, truth, live, replay, model, shift, noise, reveal: rv ? { label: rv.hit.label, conf: rv.conf } : null, liveCat: category(live, truth, thr), replayCat: category(replay, truth, thr) };
   });
   const extra = found.filter((_, j) => !used.has(j)).map((e) => ({ label: e.hit.label, conf: e.conf }));
   const late = reveals.filter((x) => x.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf }));
   // bounced: als Abpraller mit 0 gezählte Darts (Exporte ab v50; null = nicht aufgezeichnet)
   // drift: wie weit das Startbild gegenüber dem ersten Leerbild verschoben ist (px am Scheibenrand, nur mit chain sinnvoll)
-  return { dir: r.dir, startFixed: !!r.startFixed, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null, pose: c.pose ? { drift: c.pose.drift, used: !!usePose } : null };
+  return { dir: r.dir, startFixed: !!r.startFixed, rows, extra, late, missed: info.missed || [], bounced: info.bounced ?? null, camera: (info.calib && info.calib.camera) || null, drift: chain && det.drift ? det.drift() : null, pose: c.pose ? { drift: c.pose.drift, used: !!usePose } : null,
+    unclear, pull, poseDiff };
+}
+
+/**
+ * Lage je Feld aus dem Gerät (pose.ringUse, pose.wires) gegen die Messung der Erkennung jetzt: größte Abweichung eines
+ * Ringdrahts über alle Felder (mm) und der Drähte zwischen den Feldern (Verschiebung bzw. Drehung je 100 mm, mm); null,
+ * wenn eine Seite nicht gemessen ist
+ */
+export function comparePose(p, det) {
+  const at = (q, k) => { const t = (18 * k * Math.PI) / 180; return q[0] + q[1] + q[2] * Math.sin(t) + q[3] * Math.cos(t) + (q[4] ? q[4][k] : 0); };
+  const d = [];
+  if (p.ringUse && det.ringUse) p.ringUse.forEach((q, i) => { const o = det.ringUse[i]; if (o) for (let k = 0; k < 20; k++) d.push(Math.abs(at(q, k) - at(o, k))); });
+  const a = p.wires, b = det.wires;
+  const wire = a && b ? Math.max(Math.hypot(a.dx - b.dx, a.dy - b.dy), Math.abs(a.rot - b.rot)) : null;
+  // ring: größte Abweichung über alle Ringe und Felder, ringMean: Mittel
+  return { ring: d.length ? Math.max(...d) : null, ringMean: d.length ? d.reduce((x, y) => x + y, 0) / d.length : null, wire };
 }
 
 /** Zählung über alle Aufnahmen: damals (live) und jetzt (nachgespielt) */
@@ -162,7 +210,25 @@ export function summarize(results) {
     zusaetzlich: results.reduce((s, r) => s + r.extra.length, 0), vonHand: results.reduce((s, r) => s + r.missed.length, 0),
     // Abpraller (seit v50 im Export): Darts gesamt, Aufnahmen mit Abpraller, Aufnahmen, in denen es aufgezeichnet ist
     abpraller: { darts: results.reduce((s, r) => s + (r.bounced || 0), 0), aufnahmen: results.filter((r) => r.bounced > 0).length, bekannt: results.filter((r) => r.bounced != null).length },
-    modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))), kameraDamals: liveCameraStats(results.map((r) => r.camera)) };
+    modellDamals: liveModelStats(results.flatMap((r) => r.rows.map((x) => x.live))), kameraDamals: liveCameraStats(results.map((r) => r.camera)),
+    ...exportExtras(results) };
+}
+
+/**
+ * Angaben aus Exporten ab v65 (ältere: unklar.bilder 0, vorEntnahme.aufnahmen 0, rauschen und lage null): Veränderungen ohne
+ * Pfeil und was jetzt dort gefunden wird, Bilder vor dem Ziehen, Rauschpegel damals/jetzt (Median über die Pfeile mit beiden
+ * Werten), Lage je Feld Gerät gegen jetzt (größte Abweichung)
+ */
+export function exportExtras(results) {
+  const u = results.flatMap((r) => r.unclear || []), med = (l) => { const s = [...l].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : null; };
+  const nz = results.flatMap((r) => r.rows).filter((x) => x.noise && Number.isFinite(x.noise.live) && Number.isFinite(x.noise.replay));
+  const pd = results.map((r) => r.poseDiff).filter(Boolean), max = (k) => { const v = pd.map((x) => x[k]).filter(Number.isFinite); return v.length ? Math.max(...v) : null; };
+  return {
+    unklar: { bilder: u.length, aufnahmen: results.filter((r) => r.unclear && r.unclear.length).length, jetztPfeil: u.filter((x) => x.now.length).length },
+    vorEntnahme: { aufnahmen: results.filter((r) => r.pull).length, ausgewertet: results.filter((r) => r.pull && !r.pull.skipped).length, pfeile: results.reduce((s, r) => s + (r.pull ? r.pull.now.length : 0), 0) },
+    rauschen: nz.length ? { pfeile: nz.length, damals: med(nz.map((x) => x.noise.live)), jetzt: med(nz.map((x) => x.noise.replay)) } : null,
+    lage: pd.length ? { aufnahmen: pd.length, ring: max('ring'), ringMittel: pd.map((x) => x.ringMean).filter(Number.isFinite).reduce((a, b, _, l) => a + b / l.length, 0), draht: max('wire') } : null,
+  };
 }
 
 /** Kamera im Gerät (Exporte ab v47, je Aufnahme seit Kamerastart): Auflösung, Zeit je geholtem Bild, Bilder pro Sekunde */

@@ -1404,6 +1404,83 @@ const stressLog = [];
     const a = replayCheck.sum.abpraller;
     ok(a.darts === 1 && a.aufnahmen === 1 && a.bekannt === 1, `Abpraller zusammen: ${JSON.stringify(a)}`);
   });
+  // Export seit v65: Bild bei einer Veränderung ohne Pfeil, letztes ruhiges Bild vor dem Ziehen, Rauschpegel, Ringlage je Feld
+  const extraCheck = await (async () => {
+    const { zipFiles, unzipFiles } = await import('../js/data/zip.js');
+    const { roundFiles, roundRecord, worthKeeping, RoundRecorder, MAX_UNCLEAR } = await import('../js/data/training.js');
+    const { loadRounds, replayRound, summarize } = await import('./replay.js');
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const { dart } = flow(), darts = [dart(20, 70), dart(-60, -40), dart(70, -95)];
+    const img = (ds, seed) => d3.addNoiseFast(ds.length ? d3.drawDarts(base, cam, ds) : base, 4, seed);
+    const start = img([], 950), i1 = img(darts.slice(0, 1), 951), i2 = img(darts.slice(0, 2), 952), i3 = img(darts, 953);
+    const det = new DartDetector(); det.setCalibration(cam.H, w, h); det.rebase(start);
+    const e1 = det.evaluate(i1.data).find((x) => x.type === 'dart'), e2 = det.evaluate(i2.data).find((x) => x.type === 'dart');
+    const det3 = new DartDetector(); det3.setCalibration(cam.H, w, h); det3.rebase(i2);
+    const e3 = det3.evaluate(i3.data).find((x) => x.type === 'dart');
+    const calib = { H: Array.from(cam.H), crop: null, w, h, view: null, pose: det.pose() };
+    // „unklar“ vor dem ersten Pfeil beginnt die Aufnahme (mit Startbild) und macht sie zum Problemfall
+    const early = new RoundRecorder({ mode: 'all' });
+    early.unclear({ type: 'unclear', fraction: 0.01, noise: 1 }, i1, { round: 7, before: start.data, calib });
+    for (let k = 0; k < MAX_UNCLEAR + 2; k++) early.unclear({ type: 'unclear' }, i1, { round: 7, before: start.data, calib });
+    // Aufnahme A: Pfeil 1 erkannt, Pfeil 2 nur als „Veränderung ohne Pfeil“ (im Gerät ins Referenzbild übernommen), Pfeil 3 erkannt
+    const rr = new RoundRecorder({ mode: 'all', version: 'test' });
+    rr.step({ type: 'dart', ...e1 }, i1, { round: 0, before: start.data, calib, camId: 't:0' });
+    rr.unclear({ type: 'unclear', fraction: 0.0043219, noise: 1.234 }, i2, { round: 0, before: i1.data, calib });
+    rr.step({ type: 'dart', ...e3 }, i3, { round: 0, before: i2.data, calib, camId: 't:2' });
+    rr.pulled(0, { data: i3.data, at: Date.now() }, i3);
+    rr.pulled(5, { data: start.data, at: Date.now() }, start); // andere Runde: nichts
+    // Aufnahme C: Pfeile 1 und 2 erkannt, Pfeil 3 nie gesehen, beim Ziehen als Abpraller gezählt; er steckt im Bild davor
+    const rc = new RoundRecorder({ mode: 'all', version: 'test' });
+    rc.step({ type: 'dart', ...e1 }, i1, { round: 1, before: start.data, calib, camId: 't:0' });
+    rc.step({ type: 'dart', ...e2 }, i2, { round: 1, before: i1.data, calib, camId: 't:1' });
+    rc.pulled(1, { data: i3.data, at: Date.now() }, i3);
+    const labels = darts.map((d) => scoreAt(d.x, d.y).label);
+    const fin = (bounced, manual = []) => (ids) => ({ darts: ids.map((id) => ({ camId: id, label: labels[+id.slice(2)], checked: true, corrected: false, original: null })), manual, bounced });
+    const r = rr.cur;
+    const rec = await roundRecord(r, fin(0), 'test', 'all');
+    // B: ohne Veränderung ohne Pfeil, Abpraller oder Darts von Hand kommt das Bild vor dem Ziehen nicht ins Gerät
+    const plain = { ...r, id: `${r.id}b`, at: r.at + 60000, unclear: [] }; // eigene Aufnahme (eigener Ordner im ZIP)
+    const recPlain = await roundRecord(plain, fin(0), 'test', 'all'), recBounced = await roundRecord(plain, fin(1), 'test', 'all'), recManual = await roundRecord(plain, fin(0, ['S5']), 'test', 'all');
+    const recC = await roundRecord({ ...rc.cur, at: r.at + 120000 }, fin(1), 'test', 'all');
+    const keep = { prob: worthKeeping({ ...plain, problem: false }, fin(0), 'problem'), bounced: worthKeeping({ ...plain, problem: false }, fin(1), 'problem'), manual: worthKeeping({ ...plain, problem: false }, fin(0, ['S5']), 'problem'), all: worthKeeping({ ...plain, problem: false }, fin(0), 'all'), off: worthKeeping({ ...plain, problem: true }, fin(1), 'off') };
+    const files = await roundFiles([rec, recPlain, recC]), zip = await zipFiles(files).arrayBuffer();
+    const rounds = await loadRounds(zip), res = rounds.map((x) => replayRound(x, DartDetector));
+    return { early: early.cur, r, rec, recPlain, recBounced, recManual, keep, names: unzipFiles(zip).map((f) => f.name), rounds, res, sum: summarize(res), labels };
+  })().catch((e) => ({ err: `${e.message} ${e.stack}` }));
+  test('Export seit v65: Veränderung ohne Pfeil, Bild vor dem Ziehen, Rauschpegel und Ringlage je Feld; Abspieltest liest sie', () => {
+    ok(!extraCheck.err, extraCheck.err);
+    const { early, r, rec, recPlain, recBounced, recManual, keep, names, rounds, res, sum, labels } = extraCheck;
+    // Aufnahme beginnt mit „unklar“: Problemfall, Startbild da, höchstens MAX_UNCLEAR Bilder
+    ok(early && early.round === 7 && early.problem && early.start && early.unclear.length === 3, `früh: ${early && JSON.stringify({ round: early.round, problem: early.problem, n: early.unclear.length })}`);
+    ok(r.problem && r.unclear.length === 1 && r.pull && r.pull.w === 540, 'Recorder: unklar und Bild vor dem Ziehen gemerkt');
+    // Gerät: Rauschpegel je Pfeil, Ringdrähte je Feld in der Lage
+    ok(Number.isFinite(rec.steps[0].det.noise) && rec.steps[0].det.noise > 0, `Rauschpegel im Export: ${rec.steps[0].det.noise}`);
+    const ru = rec.calib.pose.ringUse;
+    ok(Array.isArray(ru) && ru.length === 6 && ru.filter((q) => Array.isArray(q[4]) && q[4].length === 20).length >= 2, `Ringlage je Feld: ${JSON.stringify(ru && ru.map((q) => q.length))}`);
+    // Bild vor dem Ziehen nur mit unklar, Abprallern oder Darts von Hand
+    ok(rec.pull && rec.pull.image.size > 1000, 'mit unklar: Bild vor dem Ziehen');
+    ok(!recPlain.pull && recBounced.pull && recManual.pull, `Bild vor dem Ziehen: ohne ${!!recPlain.pull}, Abpraller ${!!recBounced.pull}, von Hand ${!!recManual.pull}`);
+    // Problemfall-Sammlung (Standard) nimmt seit v65 auch Aufnahmen mit Abprallern oder Darts von Hand
+    eq(keep, { prob: false, bounced: true, manual: true, all: true, off: false }, 'welche Aufnahmen gesammelt werden');
+    // ZIP: Dateien und info.json
+    ok(names.some((n) => n.endsWith('/unklar-1.jpg')) && names.filter((n) => n.endsWith('/vor-entnahme.jpg')).length === 2, `Dateien: ${names.join(', ')}`);
+    eq(rounds.length, 3, 'Aufnahmen im ZIP');
+    const u = rounds[0].info.unclear;
+    ok(u && u.length === 1 && u[0].fraction === 0.00432 && u[0].noise === 1.23 && u[0].image === 'unklar-1.jpg' && u[0].ms >= 0, `unclear: ${JSON.stringify(u)}`);
+    ok(rounds[0].info.pull && rounds[0].info.pull.image === 'vor-entnahme.jpg' && !('unclear' in rounds[1].info) && !('pull' in rounds[1].info), `pull: ${JSON.stringify(rounds[0].info.pull)}`);
+    // Abspieltest A: Pfeil 2 im Bild „unklar“ jetzt gefunden, Pfeile 1 und 3 wie damals; drei gefunden, Bild vor dem Ziehen nicht ausgewertet
+    eq(res[0].rows.length, 2, 'gezählte Pfeile');
+    ok(res[0].unclear.length === 1 && res[0].unclear[0].now.length === 1 && res[0].unclear[0].now[0].label === labels[1], `unklar jetzt: ${JSON.stringify(res[0].unclear)}`);
+    eq(res[0].rows.map((x) => x.replay && x.replay.label), [labels[0], labels[2]], 'Pfeile 1 und 3 nachgespielt');
+    ok(res[0].pull && res[0].pull.skipped, `A vor dem Ziehen: ${JSON.stringify(res[0].pull)}`);
+    ok(res.every((x) => x.rows.every((y) => Number.isFinite(y.noise.live) && Number.isFinite(y.noise.replay))), `Rauschen damals/jetzt: ${JSON.stringify(res.map((x) => x.rows.map((y) => y.noise)))}`);
+    ok(!res[1].pull && !res[1].unclear.length, 'B ohne neue Teile');
+    // C: der beim Ziehen fehlende dritte Pfeil steckt im Bild vor dem Ziehen
+    ok(res[2].pull && !res[2].pull.skipped && res[2].pull.now.map((e) => e.label).join() === labels[2], `C vor dem Ziehen: ${JSON.stringify(res[2].pull)}`);
+    // Lage je Feld: Gerät (Rohbild) und Nachmessen am JPEG fast gleich
+    ok(res[0].poseDiff && res[0].poseDiff.ringMean < 0.1 && res[0].poseDiff.ring < 0.5 && res[0].poseDiff.wire < 0.1, `Ringlage Gerät/jetzt: ${JSON.stringify(res[0].poseDiff)}`);
+    ok(sum.unklar.bilder === 1 && sum.unklar.jetztPfeil === 1 && sum.vorEntnahme.aufnahmen === 2 && sum.vorEntnahme.ausgewertet === 1 && sum.vorEntnahme.pfeile === 1 && sum.rauschen && sum.rauschen.pfeile === 6 && sum.lage && sum.lage.aufnahmen === 3, `zusammen: ${JSON.stringify({ u: sum.unklar, v: sum.vorEntnahme, r: sum.rauschen, l: sum.lage })}`);
+  });
   const { loopFps } = await import('../js/vision/camera.js');
   const { LOOP } = await import('../js/vision/config.js');
   test('Kameratakt (seit v47): nach 2 s ohne Bewegung weniger Bilder, erste Bewegung sofort zurück, Pause langsam', () => {

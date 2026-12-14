@@ -498,6 +498,7 @@ export function measureWires(data, w, h, toImg) {
   return rms <= 0.35 ? { rot: f[0], dx: f[1], dy: f[2], n: use.length, rms } : null;
 }
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+const round3 = (v) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v);
 /** Ausgleichung mit n Unbekannten (Normalgleichungen, Gauß mit Zeilentausch) */
 function leastSquares(obs, n) {
   const M = Array.from({ length: n }, () => new Array(n + 1).fill(0));
@@ -612,6 +613,8 @@ export class DartDetector {
       T0: T ? { a: T.a, b: T.b, tx: T.tx, ty: T.ty, cx: T.cx, cy: T.cy, ...(T.s ? { s: [T.s[0], T.s[1]] } : {}), ...(T.g ? { g: [T.g[0], T.g[1]] } : {}) } : null,
       rings: this.rings ? this.rings.map((q) => [...q]) : null,
       wires: this.wires ? { ...this.wires } : null, // Drähte zwischen den Feldern (seit v61)
+      // Ringdrähte je Feld, wie die Erkennung sie benutzt (seit v65; Format wie measureRingEdges, auf 0,001 mm gerundet)
+      ringUse: this.ringUse ? this.ringUse.map((q) => q.map((v) => (Array.isArray(v) ? v.map(round3) : round3(v)))) : null,
       drift: Math.round(this.drift() * 100) / 100,
     };
   }
@@ -633,7 +636,7 @@ export class DartDetector {
     this.dartsOnBoard = 0; this.awaitingTakeout = false;
     this.checkNow = false; this.bigMotion = false; this.calm = 0; this.goneFrames = 0; this.needClear = 0; this.round = this.round || 0; // round zählt die Entnahmen (läuft weiter)
     this.regions = []; this.largeChangeCount = 0; this.clearOcc();
-    this.clearPull(); this.oldRefs = null; this.waitRef = null;
+    this.clearPull(); this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
     this.lastRefBefore = null;
     this.status = 'init';
   }
@@ -723,7 +726,7 @@ export class DartDetector {
       }
       if (T.ok) this.T0 = T;
     }
-    this.emptyRef = c; this.emptyFine = this.curFine; this.oldRefs = null; this.waitRef = null;
+    this.emptyRef = c; this.emptyFine = this.curFine; this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
     // Drahtringe nachmessen (nur solange das Bild noch genau auf der Kalibrierung liegt)
     if (!this.rings || this.drift() < 0.7) {
       const rings = measureRings(rawOf.get(c) || c, this.w, this.h, this.Hpx), found = (l) => l.filter((q) => q[1] !== 0).length;
@@ -866,7 +869,7 @@ export class DartDetector {
           const soft = softImage(data.slice(), this.w, this.h), E = this.alignTo(soft, this.emptyRef);
           if (E.ok && this.matchShare(soft, E.img) > 0.7 && this.allGone(soft, E, 0.85)) {
             this.pullTook = true; this.pullT = null; // seit v53, für absorbPulled: ruhiges Bild nach der Entnahme neu merken
-            this.keepOld(); this.backToEmpty(); this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
+            this.keepBeforePull(); this.keepOld(); this.backToEmpty(); this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
             this.roundDarts = 0;
             this.lastRefBefore = null; this.status = 'bereit'; this.round++; this.bigMotion = false;
             this.calm = 0; this.goneFrames = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null;
@@ -1045,6 +1048,7 @@ export class DartDetector {
     const manual = !fast && this.awaitingTakeout && !this.dartMem.length && this.bigMotion && frac < 0.02;
     if (!empty && !gone && !manual) return null;
     const done = empty || manual;
+    this.keepBeforePull();
     if (done) { this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine; this.clearPull(); } else { this.pullTook = true; this.pullT = null; this.keepOld(); this.backToEmpty(); }
     this.roundDarts = 0;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
@@ -1062,7 +1066,17 @@ export class DartDetector {
   backToEmpty() { this.ref = this.emptyRef; this.refRaw = rawOf.get(this.emptyRef) || this.emptyRef; this.refFine = this.emptyFine; }
 
   /** Bilder mit den alten Pfeilen merken (für leftOver): letzter Stand vor dem Ziehen und letztes ruhiges Bild beim Warten darauf */
-  keepOld() { this.oldRefs = this.opts.leftOver ? [this.waitRef, this.ref].filter((x) => x && x !== this.emptyRef) : null; this.waitRef = null; }
+  keepOld() { this.oldRefs = this.opts.leftOver ? [this.waitRef, this.ref].filter((x) => x && x !== this.emptyRef) : null; this.waitRef = null; this.waitRaw = null; }
+
+  /**
+   * Letztes ruhiges Bild mit den Pfeilen vor der Entnahme (für den Export, seit v65): beim Warten aufs Ziehen das letzte
+   * Wartebild, sonst die Referenz (enthält auch, was als „Veränderung ohne Pfeil“ übernommen wurde). Ungeglättet; null, wenn
+   * die Referenz schon das Leerbild ist. Die Erkennung selbst braucht es nicht.
+   */
+  keepBeforePull() {
+    const raw = this.waitRef && this.waitRaw ? this.waitRaw : this.ref && this.ref !== this.emptyRef ? this.refRaw || this.ref : null;
+    this.lastBeforePull = raw ? { data: raw, at: Date.now() } : null;
+  }
 
   /** Pfeil als „offen“ markieren: unsicher, wird nachgewertet, sobald ihn verdeckende Pfeile gezogen sind */
   setOpen(id, open = true) {
@@ -1358,7 +1372,7 @@ export class DartDetector {
     // teilweise gezogen: die verbliebenen Pfeile frei nachwerten (verdeckte Spitzen, ganz verdeckte Pfeile)
     // (nur wenn jemand an der Scheibe war: Beim Werfen stößt ein neuer Pfeil manchmal einen alten an)
     if (this.dartMem.length >= 2 && this.bigMotion) { const rv = this.checkReveal(data, raw, E); if (rv) { this.bigMotion = false; return rv; } }
-    if (this.awaitingTakeout) { this.status = 'warte auf Entfernen'; this.waitRef = data; return [{ type: 'waiting-takeout' }]; }
+    if (this.awaitingTakeout) { this.status = 'warte auf Entfernen'; this.waitRef = data; this.waitRaw = raw; return [{ type: 'waiting-takeout' }]; }
 
     // Ein nicht erkannter Pfeil (von Hand eingetragen) ist wieder weg: Das ist kein neuer Pfeil
     if (!this.dartsOnBoard && !events.length && this.ref !== this.emptyRef) {
@@ -1378,6 +1392,7 @@ export class DartDetector {
     const vac = (img) => (this.dartsOnBoard > 0 || (this.opts.leftOver && this.ref !== this.emptyRef) ? img : null);
     let count = this.buildMask(M.a, M.b, vac(E.img));
     let frac = count / roiN;
+    this.evalNoise = this.noiseFine; // Rauschpegel dieser Auswertung (für den Export, seit v65)
     // Maske nach einer Änderung an Referenz oder Leerbild neu bilden
     const remask = () => {
       const E2 = this.alignTo(data, this.emptyRef), A2 = this.ref === this.emptyRef ? E2 : this.alignTo(data, this.ref);
@@ -1386,6 +1401,7 @@ export class DartDetector {
       if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
       count = this.buildMask(M.a, M.b, vac(E2.img));
       frac = count / roiN;
+      this.evalNoise = this.noiseFine;
     };
     // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
     if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) { remask(); events.push({ type: 'surroundings' }); }
@@ -1441,7 +1457,8 @@ export class DartDetector {
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';
     if (!dets.length) {
-      return [...events, { type: 'unclear' }];
+      // seit v65 mit Anteil der veränderten Bildpunkte und Rauschpegel (für den Export)
+      return [...events, { type: 'unclear', fraction: frac, noise: this.evalNoise }];
     }
     for (const det of dets) {
       if (this.dartsOnBoard >= 3) { det.conf = Math.min(det.conf, 0.4); det.reasons.push('mehr als drei Pfeile'); }
@@ -1457,7 +1474,7 @@ export class DartDetector {
       this.markOcc(det.pixelList);
       this.learnDirection(det);
       delete det.pixelList;
-      events.push({ type: 'dart', ...det });
+      events.push({ type: 'dart', ...det, noise: this.evalNoise });
     }
     return events;
   }
@@ -1896,9 +1913,11 @@ export class DartDetector {
     // Rauschpegel (Median der Differenz – fast alle Pixel sind unverändert): Schwelle daran
     // anpassen, damit kontrastarme Teile (silber vor Creme, schwarz vor dunklem Grün) sichtbar
     // bleiben, ohne dass Rauschen als Pfeil zählt
-    let med = 0;
-    for (let acc = 0; med < 255; med++) { acc += hist[med]; if (acc >= hn / 2) break; }
+    let med = 0, below = 0;
+    for (let acc = 0; med < 255; med++) { below = acc; acc += hist[med]; if (acc >= hn / 2) break; }
     this.noise = med;
+    // auf Hundertstel (seit v65, nur für den Export): innerhalb der Stufe gleichmäßig verteilt angenommen
+    this.noiseFine = hist[med] ? Math.round((med + (hn / 2 - below) / hist[med]) * 100) / 100 : med;
     const thrMean = Math.min(this.opts.diffThreshold, Math.max(this.opts.minDiffThreshold, 4 * med + 2));
     this.maskThr = thrMean;
     this.lowThr = Math.min(18, Math.max(10, 3.5 * med + 2));
