@@ -29,6 +29,9 @@
   const cam = D.sideCamera(deg, W, H, { fill: 0.8, tilt });
   const base = D.realScene(cam, W, H);
   const jit = Number(q.get('jitter') ?? 0.3), slip = Number(q.get('slip') ?? 2);
+  // zittern=x (seit v66): Kamera wackelt dauernd wie im Export v65 nach dem Neustart: je Bild zufällig bis ±x px verschoben
+  // und bis x px unscharf (Kamerabild 1080 px breit, ausgewertet wird mit 640 px)
+  const zit = Number(q.get('zittern') || 0);
   let sx0 = 0, sy0 = 0;
   let sway = 0, swayAt = 0; // Stativ schwingt nach dem Herausziehen nach (px, klingt ab)
   const doSlip = () => { sx0 = (Math.random() - 0.5) * 2 * slip; sy0 = (Math.random() - 0.5) * 2 * slip; };
@@ -45,7 +48,7 @@
   setScene([]);
   const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const bg = buf.getContext('2d');
   const swayNow = (k) => { if (!sway) return 0; const t = (performance.now() - swayAt) / 1000; return sway * Math.exp(-t / 1.5) * Math.sin(t * (k ? 7 : 5) + k); };
-  const paint = () => { bg.putImageData(frames[fi++ % frames.length], 0, 0); g.drawImage(buf, sx0 + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
+  const paint = () => { bg.putImageData(frames[fi++ % frames.length], 0, 0); const zx = zit ? (Math.random() - 0.5) * 2 * zit : 0, zy = zit ? (Math.random() - 0.5) * 2 * zit : 0; if (zit) g.filter = `blur(${(Math.random() * zit * 0.5).toFixed(2)}px)`; g.drawImage(buf, sx0 + zx + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + zy + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (zit) g.filter = 'none'; if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
   paint(); setInterval(paint, 66);
   const stream = cv.captureStream(15);
   const fr = document.getElementById('app');
@@ -63,6 +66,8 @@
   if (q.get('zweiter') === '0') { const D = (await imp('js/vision/config.js')).DETECTOR; D.secondMinElong = 3; D.secondBarrelElong = 0; }
   // stabil=0: Spitzenmodell wie bis v63 auch ohne feine Spitze erst ab 0,8 (Vergleich, seit v64)
   if (q.get('stabil') === '0') (await imp('js/vision/config.js')).DETECTOR.tipMassLoose = 0;
+  // wackeln=0: verteiltes Wackeln zählt wie bis v65 als Bewegung (Vergleich, seit v66)
+  if (q.get('wackeln') === '0') (await imp('js/vision/config.js')).DETECTOR.shakeDense = 0;
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)

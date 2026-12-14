@@ -572,6 +572,10 @@ export class DartDetector {
     }
     // Bewegungskontrolle nur auf der Scheibe selbst (Personen, Monitore daneben stören nicht)
     this.boardIdx = Int32Array.from(roi.filter((p, k) => { if (k % 3) return false; const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 230 * 230; }));
+    // seit v66: Zellen für die Dichte einer Bewegung (Wackeln verteilt sich, ein Pfeil oder eine Hand nicht)
+    { const C = this.opts.shakeCell || 16, cw = Math.ceil(w / C), cellOf = new Int32Array(this.boardIdx.length), n = new Int32Array(cw * Math.ceil(h / C));
+      for (let k = 0; k < cellOf.length; k++) { const p = this.boardIdx[k], c = ((((p / w) | 0) / C) | 0) * cw + (((p % w) / C) | 0); cellOf[k] = c; n[c]++; }
+      this.cellOf = cellOf; this.cellN = n; this.cellHit = new Int32Array(n.length); }
     { const q0 = applyH(this.Hpx, 0, 0), qx = applyH(this.Hpx, 10, 0), qy = applyH(this.Hpx, 0, 10); this.pxPerMm = Math.max(Math.hypot(qx.x - q0.x, qx.y - q0.y), Math.hypot(qy.x - q0.x, qy.y - q0.y)) / 10; }
     this.lastEval = null; this.calibRef = null; this.T0 = null; this.Tcur = null; this.dirPrior = null; this.tipRho = null; this.rings = null; this.ringUse = null; this.wires = null;
     this.diff = new Uint8Array(w * h);
@@ -807,11 +811,13 @@ export class DartDetector {
   process(img) {
     const now = performance.now();
     if (this.lastProc && now - this.lastProc > 800) this.note(`${((now - this.lastProc) / 1000).toFixed(1)} s kein Bild`);
-    this.lastProc = now; this.lastMotion = 0; this.frozen = false;
+    this.lastProc = now; this.lastMotion = 0; this.lastShake = false; this.frozen = false;
     const ev = this.processFrame(img), m = this.motionRun || (this.motionRun = { n: 0, max: 0, still: 0 });
     // dieselben Bildpunkte wie davor: Die Kamera liefert kein neues Bild (echtes Rauschen gleicht sich nie ganz)
     if (this.frozen) m.still++; else { if (m.still >= 3) this.note(`Standbild, ${m.still} gleiche Bilder`); m.still = 0; }
-    if (this.lastMotion > this.opts.motionFraction) { m.n++; m.max = Math.max(m.max, this.lastMotion); } else if (m.n) { this.note(`Bewegung, ${m.n} Bilder, bis ${(100 * m.max).toFixed(1)} %`); m.n = 0; m.max = 0; }
+    // seit v66: nur verteiltes Wackeln getrennt mitschreiben (zählt nicht als Bewegung)
+    if (this.lastShake) { m.w = (m.w || 0) + 1; m.wmax = Math.max(m.wmax || 0, this.lastMotion); } else if (m.w) { this.note(`Wackeln, ${m.w} Bilder, bis ${(100 * m.wmax).toFixed(1)} %`); m.w = 0; m.wmax = 0; }
+    if (this.lastMotion > this.opts.motionFraction && !this.lastShake) { m.n++; m.max = Math.max(m.max, this.lastMotion); } else if (m.n) { this.note(`Bewegung, ${m.n} Bilder, bis ${(100 * m.max).toFixed(1)} %`); m.n = 0; m.max = 0; }
     for (const e of ev) this.note(`→ ${e.type}${e.early ? ' (früh)' : ''}${e.hit ? ` ${e.hit.label} ${Math.round(e.conf * 100)} %` : ''}`);
     if (this.status !== this.notedStatus && this.status !== 'Bewegung') { this.notedStatus = this.status; this.note(this.status); }
     return ev;
@@ -828,10 +834,14 @@ export class DartDetector {
       const s = this.quickShift(data, this.prev);
       if (s) motion = this.motionFraction(data, this.prev, s.dy * this.w + s.dx);
     }
+    // seit v66 (Export v65): Wackelt die Kamera (Stativ, Bewegungsunschärfe), verändern sich einzelne Bildpunkte verteilt über
+    // die ganze Scheibe; ein Pfeil oder eine Hand verändert einen zusammenhängenden Fleck. Nur verteilte Veränderung zählt als
+    // ruhig: Sonst wertete die Erkennung bei Dauerwackeln erst nach 9–15 s aus, mit mehreren neuen Pfeilen auf einmal
+    const so = this.opts, shake = !!so.shakeDense && motion > so.motionFraction && motion < so.shakeMax && this.motionDense <= so.shakeDense;
     const before = this.prev;
     this.prev = data.slice();
     this.prevFrame = before;
-    this.lastMotion = motion; this.frozen = samePixels(data, before);
+    this.lastMotion = motion; this.lastShake = shake; this.frozen = samePixels(data, before);
     if (motion > 0.02) {
       this.bigMotion = true; // Hand oder Person vor der Scheibe
       this.bigRun = (this.bigRun || 0) + 1;
@@ -851,7 +861,7 @@ export class DartDetector {
       this.sinceBig = 0;
     } else {
       this.sinceBig = (this.sinceBig || 0) + 1;
-      if (motion <= this.opts.motionFraction) this.bigRun = 0;
+      if (motion <= this.opts.motionFraction || shake) this.bigRun = 0;
     }
     if (this.pullT) this.pullAge++;
     // Nach dem Herausziehen nicht warten, bis das Stativ ganz ruhig steht: schon nach zwei halbwegs ruhigen
@@ -880,7 +890,7 @@ export class DartDetector {
         }
       } else this.goneFrames = 0;
     } else { this.calm = 0; this.goneFrames = 0; }
-    if (motion > this.opts.motionFraction) {
+    if (motion > this.opts.motionFraction && !shake) {
       this.stable = 0; this.hadMotion = true;
       if (this.status !== 'warte auf Entfernen') this.status = 'Bewegung';
       return [];
@@ -896,7 +906,11 @@ export class DartDetector {
       if (this.stable % 12 !== 0) return [];
       // beim Warten auf das Entfernen auch ohne neue Bewegung nachsehen (alle paar Sekunden)
       if (this.awaitingTakeout && this.stable % 24 === 0) this.lastEval = null;
-      if (this.lastEval && this.motionFraction(data, this.lastEval) < 0.0003) return []; // nichts Neues
+      if (this.lastEval) {
+        const m = this.motionFraction(data, this.lastEval);
+        if (m < 0.0003) return []; // nichts Neues
+        if (so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense) return []; // seit v66: nur verteilt (Wackeln)
+      }
     }
     this.hadMotion = false; this.checkNow = false;
     this.lastEval = data.slice();
@@ -910,9 +924,10 @@ export class DartDetector {
    * Werte, die in der direkten Nachbarschaft des Vorbilds vorkommen, zählen nicht als Bewegung.
    */
   motionFraction(a, b, off = 0) {
-    const { boardIdx, w } = this;
+    const { boardIdx, w, cellOf, cellHit } = this;
     const s = w * 4;
     let changed = 0;
+    if (cellHit) cellHit.fill(0);
     for (let k = 0; k < boardIdx.length; k++) {
       const i = boardIdx[k] * 4, j = i + off * 4;
       if (Math.abs(a[i] - b[j]) + Math.abs(a[i + 1] - b[j + 1]) + Math.abs(a[i + 2] - b[j + 2]) < 84) continue;
@@ -923,7 +938,15 @@ export class DartDetector {
         for (let dy = -s; dy <= s; dy += s) for (let dx = -4; dx <= 4; dx += 4) { const q = b[j + c + dx + dy]; if (q < lo) lo = q; if (q > hi) hi = q; }
         if (v < lo - 14 || v > hi + 14) inside = false;
       }
-      if (!inside) changed++;
+      if (!inside) { changed++; if (cellHit) cellHit[cellOf[k]]++; }
+    }
+    // seit v66: Anteil der Scheibe in dichten Zellen (zusammenhängende Veränderung), für die Unterscheidung von Wackeln
+    this.motionDense = 0;
+    if (cellHit && changed) {
+      const { cellN } = this, q = this.opts.shakeCellShare || 0.3;
+      let dense = 0;
+      for (let c = 0; c < cellHit.length; c++) { const v = cellHit[c]; if (v >= 4 && v >= q * cellN[c]) dense += v; }
+      this.motionDense = dense / boardIdx.length;
     }
     return boardIdx.length ? changed / boardIdx.length : 0;
   }

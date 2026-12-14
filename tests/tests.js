@@ -821,6 +821,43 @@ test('Vision: Ablauf der Erkennung wird mitgeschrieben und beim Abholen geleert 
   for (let k = 0; k < 500; k++) det.note(`x${k}`);
   eq(det.takeTrace().length, 200, 'höchstens 200 Einträge');
 });
+test('Vision: Kamera wackelt dauernd – verteilte Veränderung gilt als ruhig, Pfeil und Hand bleiben Bewegung (seit v66)', () => {
+  // Echter Fall (Export v65, 14.12.2026): Nach einem Kameraneustart wackelte das Bild minutenlang um Bruchteile eines Pixels.
+  // Einzelne Bildpunkte änderten sich verteilt über die ganze Scheibe, die Erkennung wartete 9–15 s auf Ruhe und fand dann
+  // mehrere Pfeile auf einmal. Hier: in jedem Bild 0,6 % zufällig verteilte Bildpunkte stark verändert (feste Folge)
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 };
+  let seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const shake = (img) => {
+    const o = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), d = o.data, n = Math.round(0.006 * img.width * img.height);
+    for (let k = 0; k < n; k++) { const p = 4 * Math.floor(rnd() * img.width * img.height); for (let c = 0; c < 3; c++) d[p + c] = (d[p + c] + 128) % 256; }
+    return o;
+  };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const play = (opts) => {
+    seed = 5;
+    const det = new DartDetector(opts), f0 = frame([]); det.setCalibration(Hc, f0.width, f0.height); det.process(f0);
+    const feed = (img, n) => { const evs = [], kind = []; for (let k = 0; k < n; k++) { evs.push(...det.process(shake(img))); kind.push(det.lastShake ? 'w' : det.lastMotion > det.opts.motionFraction ? 'b' : '-'); } return { evs, kind: kind.join('') }; };
+    const leer = feed(f0, 10), a = feed(frame([A]), 10), b = feed(frame([A, B]), 10);
+    det.awaitTakeout();
+    const handEvs = [], hand = pullHand(frame, [], 4).map((g) => { handEvs.push(...det.process(g)); return det.lastShake ? 'w' : 'b'; }).join('');
+    const rest = feed(f0, 14), weg = { evs: [...handEvs, ...rest.evs], kind: rest.kind };
+    return { det, leer, a, b, hand, weg };
+  };
+  const alt = play({ shakeDense: 0 }), r = play({});
+  visionLog.push(`Kamera wackelt dauernd: bis v65 ${lbl(alt.a.evs)} / ${lbl(alt.b.evs)} / Entnahme ${alt.weg.evs.some((e) => e.type === 'takeout') ? 'ja' : 'nein'}; neu ${lbl(r.a.evs)} / ${lbl(r.b.evs)} / Entnahme ${r.weg.evs.some((e) => e.type === 'takeout') ? 'ja' : 'nein'} (Bilder: ${r.a.kind} ${r.b.kind})`);
+  ok(lbl(alt.a.evs) === 'keiner', `Probe: bis v65 bleibt die Erkennung beim Wackeln stehen (${lbl(alt.a.evs)}, ${alt.a.kind})`);
+  ok(lbl(alt.weg.evs) === 'keiner' && lbl(r.weg.evs) === 'keiner', `kein Pfeil nach der Entnahme (${lbl(alt.weg.evs)}, ${lbl(r.weg.evs)})`);
+  eq(lbl(r.leer.evs), 'keiner', 'Wackeln allein ist kein Pfeil');
+  eq(lbl(r.a.evs), 'S20', `erster Pfeil beim Wackeln (${r.a.kind})`);
+  eq(lbl(r.b.evs), 'S3', `zweiter Pfeil beim Wackeln (${r.b.kind})`);
+  ok(r.a.kind[0] === 'b' && r.b.kind[0] === 'b', `Einschlag bleibt Bewegung (${r.a.kind[0]}, ${r.b.kind[0]})`);
+  ok(!r.hand.includes('w'), `Hand bleibt Bewegung (${r.hand})`);
+  ok(r.weg.evs.some((e) => e.type === 'takeout') && r.det.dartsOnBoard === 0, `Entnahme beim Wackeln erkannt (${r.weg.kind}; ${r.weg.evs.map((e) => e.type).join(',')})`);
+  const txt = r.det.takeTrace().map((e) => e[1]).join(' | ');
+  ok(txt.includes('Wackeln, ') && txt.includes('Bewegung, '), `Ablauf trennt Wackeln und Bewegung: ${txt}`);
+});
 test('Vision: Startbild der Aufnahme zeigt nach dem Ziehen nie die alten Pfeile (seit v63)', () => {
   // Bis v62 blieb das ungeglättete Vergleichsbild stehen, wenn nach der Entnahme gleich der nächste Pfeil kam: Im Export
   // war das Startbild dann das letzte Bild der Aufnahme davor (6 von rund 420 echten Aufnahmen)

@@ -7,6 +7,15 @@ export const DETECTOR = {
   minDiffThreshold: 13, // Untergrenze bei sehr rauscharmem Bild (Schwelle passt sich dem Rauschen an; Bilder sind vorher geglättet)
   motionFraction: 0.0015, // Anteil veränderter Scheiben-Pixel (ohne Kantenwackeln), ab dem "Bewegung" gilt
   stableFrames: 5, // so viele ruhige Frames in Folge, bevor ausgewertet wird
+  // Seit v66 (Export v65 vom 14.12.2026: nach einem Kameraneustart wackelte das Bild minutenlang um Bruchteile eines Pixels,
+  // die Erkennung wertete erst nach 9–15 s aus, mit mehreren neuen Pfeilen auf einmal): Bewegung, die nur aus verteilten
+  // einzelnen Bildpunkten besteht, gilt als ruhig. „Dicht“ sind Zellen von shakeCell px, in denen mindestens shakeCellShare
+  // der Bildpunkte verändert sind; liegt höchstens shakeDense der Scheibe in dichten Zellen, ist es Wackeln. Gemessen an
+  // echten Bildern: kein Pfeil von 148 darunter, künstliches Wackeln bis 0,8 px meist (bei 1,2 px oder 3 px Unschärfe nicht immer).
+  shakeDense: 0.0001, // 0 = wie bis v65 (Vergleichsmessung `wackeln=0`)
+  shakeCell: 16,
+  shakeCellShare: 0.3,
+  shakeMax: 0.012, // darüber immer Bewegung (Hand, Person)
   minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
   smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
   maxDartFraction: 0.04, // größer = Hand/Person/Lichtwechsel

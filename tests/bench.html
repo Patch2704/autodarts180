@@ -33,6 +33,8 @@
   if (q.get('zweiter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.secondMinElong = 3; DETECTOR.secondBarrelElong = 0; }
   // stabil=0: Spitzenmodell wie bis v63 auch ohne feine Spitze erst ab 0,8 (Vergleich, seit v64)
   if (q.get('stabil') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.tipMassLoose = 0; }
+  // wackeln=0: verteiltes Wackeln zählt wie bis v65 als Bewegung (Vergleich, seit v66)
+  if (q.get('wackeln') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shakeDense = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)
