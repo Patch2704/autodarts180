@@ -1575,7 +1575,9 @@ export class DartDetector {
       if (hit.label !== det.hit.label) det.extraAlt = [hit.label];
       return;
     }
-    if (r.mass < D.tipMass || hit.label === det.hit.label || dMm < D.tipDisagreeMm) return;
+    // Hat das feine Bild die Spitze weder übernommen noch bestätigt, genügt weniger Sicherheit (seit v64, tipMassLoose)
+    const ax = det.axis || {}, loose = this.opts.tipMassLoose > 0 && !ax.fineUsed && !ax.fineConfirm;
+    if (r.mass < (loose ? Math.min(D.tipMass, this.opts.tipMassLoose) : D.tipMass) || hit.label === det.hit.label || dMm < D.tipDisagreeMm) return;
     // Bei einem neuen Pfeil auf der Spitze eines schon steckenden: dann hat das Modell vermutlich den alten erwischt
     // (Reihe 2501, enge Gruppe: T6 als S6 neben einem steckenden S6)
     if (newDart && (this.segs || []).some((g) => { const q = this.boardAt(g.tip); return Math.hypot(q.x - b.x, q.y - b.y) < D.tipOldMm; })) { det.model.nearOld = true; return; }
@@ -1586,6 +1588,7 @@ export class DartDetector {
     det.conf = Math.min(det.conf, D.tipCap);
     det.reasons.push(dMm < 3 ? `Spitzenmodell: Spitze am Draht, ${dMm.toFixed(1)} mm neben der erkannten, anderes Feld` : `Spitzenmodell: Spitze ${dMm.toFixed(0)} mm woanders als erkannt`);
     det.model.used = true;
+    if (r.mass < D.tipMass) det.model.loose = true; // nur dank tipMassLoose übernommen (steht so im Export)
   }
 
   /** Spitze im feinen Bild nachmessen */

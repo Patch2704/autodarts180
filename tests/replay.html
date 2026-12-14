@@ -46,6 +46,8 @@
   if (q.get('rest') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.leftOver = false; }
   // zweiter=0: zwei neue Pfeile in einem Bild wie bis v62 (Vergleich, seit v63)
   if (q.get('zweiter') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.secondMinElong = 3; DETECTOR.secondBarrelElong = 0; }
+  // stabil=0: Spitzenmodell wie bis v63 auch ohne feine Spitze erst ab 0,8 (Vergleich, seit v64)
+  if (q.get('stabil') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.tipMassLoose = 0; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];

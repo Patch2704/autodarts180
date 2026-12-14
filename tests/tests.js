@@ -1838,6 +1838,48 @@ const stressLog = [];
     // springt der zweite weit weg, gilt der erste
     eq([weit.calls, weit.model, weit.label], [2, 'S1', 'S1'], 'zweiter Durchlauf 10 mm weit');
   });
+  // Spitzenmodell ohne feine Spitze (seit v64): Hat das feine Bild die Spitze weder übernommen noch bestätigt, genügt dem
+  // Modell tipMassLoose (0,5) statt 0,8. Echter Fall 985ch/3 (Export v63): Die schwache Spitze riss im Bildrauschen ab,
+  // grobe Spitze im T20, feines Bild verworfen, Modell S20 mit 0,67 → gezählt T20. Ersatzmodell: antwortet an einer hellen
+  // Marke (echte Spitze 12 mm weiter im S20) mit Sicherheit m, den Rest verteilt es weit daneben.
+  test('Spitzenmodell: ohne feine Spitze genügt ihm weniger Sicherheit (seit v64)', () => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP;
+    const T = { x: 0, y: 115 }, I = { x: 0, y: 103 };
+    let m = 0.6;
+    const stub = { run(strip) {
+      const L = C.along, A = C.across, out = new Float32Array(L * A + 1).fill(-60);
+      let best = 0;
+      for (let q = 1; q < L * A; q++) if (strip[q] > strip[best]) best = q;
+      out[best] = Math.log(m);
+      for (let d = 0; d < 10; d++) out[2 * L + 4 + 12 * d] = Math.log((1 - m) / 10);
+      return out;
+    } };
+    const once = (mass, opts, axis) => {
+      m = mass;
+      const det = new DartDetector({ tipNet: stub, ...opts });
+      det.setCalibration(cam.H, w, h);
+      const fine = (mark) => {
+        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
+        x.fillStyle = 'rgb(60,60,60)'; x.fillRect(0, 0, w * k, h * k);
+        if (mark) { const p = applyH(det.Hpx, mark.x, mark.y); x.fillStyle = '#fff'; x.beginPath(); x.arc(p.x * k, p.y * k, 2, 0, 7); x.fill(); }
+        return { canvas: c, w: w * k, h: h * k };
+      };
+      det.curFine = fine(T); det.refFine = fine(null); det.pair = null;
+      const ip = applyH(det.Hpx, I.x, I.y), tp = applyH(det.Hpx, T.x, T.y), n = Math.hypot(tp.x - ip.x, tp.y - ip.y);
+      const tipPx = { x: ip.x - 0.5, y: ip.y - 0.5 }, far = { x: tipPx.x - (60 * (tp.x - ip.x)) / n, y: tipPx.y - (60 * (tp.y - ip.y)) / n };
+      const ev = { tipPx, far, board: det.boardAt(tipPx), hit: scoreAt(I.x, I.y), conf: 0.9, reasons: [], axis };
+      det.tipNetCheck(ev);
+      return `${ev.hit.label}${ev.model && ev.model.loose ? ' lose' : ''}${ev.conf > 0.5 ? ' sicher' : ''}`;
+    };
+    const r = { neu: once(0.6, {}, {}), alt: once(0.6, { tipMassLoose: 0 }, {}), fein: once(0.6, {}, { fineUsed: true }), bestaetigt: once(0.6, {}, { fineConfirm: true }), schwach: once(0.45, {}, {}), stark: once(0.9, {}, { fineUsed: true }) };
+    stressLog.push('— Spitzenmodell ohne feine Spitze —', Object.entries(r).map(([a, b]) => `${a}: ${b}`).join(', '));
+    eq([scoreAt(T.x, T.y).label, scoreAt(I.x, I.y).label], ['S20', 'T20'], 'Aufbau: Spitze im S20, Erkennung im T20');
+    eq(r.neu, 'S20 lose', 'Modell mit 0,6, feines Bild ohne Ergebnis: zählt das Feld des Modells, unsicher');
+    eq(r.alt, 'T20 sicher', 'wie bis v63 (tipMassLoose 0): erst ab 0,8');
+    eq([r.fein, r.bestaetigt], ['T20 sicher', 'T20 sicher'], 'feines Bild hat die Spitze übernommen oder bestätigt: weiter erst ab 0,8');
+    eq(r.schwach, 'T20 sicher', 'Modell mit 0,45: zählt nicht');
+    eq(r.stark, 'S20', 'Modell mit 0,9 zählt wie bisher immer');
+  });
 }
 
 // ---------- Ausgabe ----------

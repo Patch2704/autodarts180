@@ -111,6 +111,12 @@ export const DETECTOR = {
   parallelBarrelMaxDeg: 12,
   parallelWindow: 0.6, // … über diesen vorderen Anteil der Länge (bis v41 0,45; ein weiter hinten steckender Pfeil beginnt oft erst bei einem Drittel) …
   parallelMinConf: 0.15, // … und bei zwei klar getrennten Streifen genügt für den zweiten Pfeil diese Sicherheit (sonst 0,3; er kommt immer mit Rückfrage)
+  // Spitzenmodell, wenn das feine Bild die Spitze weder übernommen noch bestätigt hat (seit v64): Dann genügt dem Modell
+  // diese Sicherheit statt DECISION.tipMass. Die grobe Spitze allein schwankt bei einer schwachen Spitze mit dem
+  // Bildrauschen (Stabilitätstest an 15 Exporten: Feld kippt bei 34 von 1257 Pfeilen, fast nur unter 60 %). Im Gerät
+  // zählten so 985ch/3 (T20 statt S20, Modell S20 mit 0,67) und 8qexk/3 (D8 statt Miss, Modell 0,55) falsch, beide vom
+  // Nutzer korrigiert; andere Fälle mit 0,5–0,8 gab es in den Exporten v46–v63 nicht
+  tipMassLoose: 0.5, // 0 = wie bis v63 (Vergleichsmessung `stabil=0`)
 };
 
 /**
