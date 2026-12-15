@@ -35,6 +35,8 @@
   if (q.get('stabil') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.tipMassLoose = 0; }
   // wackeln=0: verteiltes Wackeln zählt wie bis v65 als Bewegung (Vergleich, seit v66)
   if (q.get('wackeln') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shakeDense = 0; }
+  // farbe=0: nach einer Farbänderung der Kamera wie bis v66 kein neues Leerbild (Vergleich, seit v67)
+  if (q.get('farbe') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.recolorNoise = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

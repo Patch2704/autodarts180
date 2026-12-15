@@ -32,6 +32,11 @@
   // zittern=x (seit v66): Kamera wackelt dauernd wie im Export v65 nach dem Neustart: je Bild zufällig bis ±x px verschoben
   // und bis x px unscharf (Kamerabild 1080 px breit, ausgewertet wird mit 640 px)
   const zit = Number(q.get('zittern') || 0);
+  // farbwechsel=zieh|ruhe|aussetzer (seit v67): Kamera ändert Farbe und Kontrast wie im Export v66 (Grün dunkler, Rot kräftiger,
+  // Schwarz heller) und bleibt so: beim ersten Ziehen (Hand im Bild), in der Ruhe danach vor dem nächsten Wurf, oder nach einem
+  // Aussetzer der Kamera von 1 s in der Ruhe; farbAb=n: erst beim n-ten Ziehen (ab 0); farbStil=CSS-Filter
+  const farbe = q.get('farbwechsel') || '', farbAb = Number(q.get('farbAb') || 0), farbStil = q.get('farbStil') || 'contrast(0.9) saturate(1.2) brightness(1.03)';
+  let tint = '', stall = false;
   let sx0 = 0, sy0 = 0;
   let sway = 0, swayAt = 0; // Stativ schwingt nach dem Herausziehen nach (px, klingt ab)
   const doSlip = () => { sx0 = (Math.random() - 0.5) * 2 * slip; sy0 = (Math.random() - 0.5) * 2 * slip; };
@@ -48,7 +53,7 @@
   setScene([]);
   const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const bg = buf.getContext('2d');
   const swayNow = (k) => { if (!sway) return 0; const t = (performance.now() - swayAt) / 1000; return sway * Math.exp(-t / 1.5) * Math.sin(t * (k ? 7 : 5) + k); };
-  const paint = () => { bg.putImageData(frames[fi++ % frames.length], 0, 0); const zx = zit ? (Math.random() - 0.5) * 2 * zit : 0, zy = zit ? (Math.random() - 0.5) * 2 * zit : 0; if (zit) g.filter = `blur(${(Math.random() * zit * 0.5).toFixed(2)}px)`; g.drawImage(buf, sx0 + zx + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + zy + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (zit) g.filter = 'none'; if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
+  const paint = () => { if (stall) return; bg.putImageData(frames[fi++ % frames.length], 0, 0); const zx = zit ? (Math.random() - 0.5) * 2 * zit : 0, zy = zit ? (Math.random() - 0.5) * 2 * zit : 0; const flt = [tint, zit ? `blur(${(Math.random() * zit * 0.5).toFixed(2)}px)` : ''].filter(Boolean).join(' '); if (flt) g.filter = flt; g.drawImage(buf, sx0 + zx + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + zy + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (flt) g.filter = 'none'; if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
   paint(); setInterval(paint, 66);
   const stream = cv.captureStream(15);
   const fr = document.getElementById('app');
@@ -68,6 +73,8 @@
   if (q.get('stabil') === '0') (await imp('js/vision/config.js')).DETECTOR.tipMassLoose = 0;
   // wackeln=0: verteiltes Wackeln zählt wie bis v65 als Bewegung (Vergleich, seit v66)
   if (q.get('wackeln') === '0') (await imp('js/vision/config.js')).DETECTOR.shakeDense = 0;
+  // farbe=0: nach einer Farbänderung der Kamera wie bis v66 kein neues Leerbild (Vergleich, seit v67)
+  if (q.get('farbe') === '0') (await imp('js/vision/config.js')).DETECTOR.recolorNoise = 0;
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
@@ -138,6 +145,7 @@
   new w.MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('toast')) toastLog.push(`${n.classList.contains('err') ? 'FEHLER ' : ''}${n.textContent}`); }).observe(doc.body, { childList: true, subtree: true });
   log(`Kamera ${W}×${H}, Blick ${deg}°/${tilt}°, Status: ${doc.querySelector('.cam-status')?.textContent}`);
   log(`Start der Erkennung: ${startLog.join(" · ") || "–"}`);
+  if (farbe) log(`Farbwechsel der Kamera: ${farbe} nach Aufnahme ${farbAb + 1}, ${farbStil}`);
   const rng = mulberry32(Number(q.get('seed') ?? 7));
   const truth = [], asked = [], truthPos = [];
   const btn = (t) => [...doc.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(t));
@@ -198,7 +206,7 @@
     const lastVisit = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 0).pop();
     const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
-    hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
+    hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); if (farbe === 'zieh' && v === farbAb) tint = farbStil; await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); if (v === farbAb && farbe === 'ruhe') setTimeout(() => { tint = farbStil; }, 1500); if (v === farbAb && farbe === 'aussetzer') { setTimeout(() => { stall = true; }, 600); setTimeout(() => { tint = farbStil; stall = false; }, 1600); } let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
     if (v === 0 && fall === 'bust') {
       const vs = x01.replay(await repo.matches.get(m.id)).current.visits;
       const leer = vs.length === 1 && vs[0].bust;

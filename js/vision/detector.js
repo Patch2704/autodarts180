@@ -642,6 +642,7 @@ export class DartDetector {
     this.regions = []; this.largeChangeCount = 0; this.clearOcc();
     this.clearPull(); this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
     this.lastRefBefore = null;
+    this.calmBefore = null; this.evalCtx = null; this.runMax = 0; this.throwRun = false; this.noiseHist = []; // seit v67 (recolor)
     this.status = 'init';
   }
 
@@ -708,6 +709,7 @@ export class DartDetector {
     this.clearPull();
     this.roundDarts = 0;
     this.lastRefBefore = null;
+    this.throwRun = false; this.calmBefore = null;
     this.status = 'bereit';
   }
 
@@ -842,6 +844,9 @@ export class DartDetector {
     this.prev = data.slice();
     this.prevFrame = before;
     this.lastMotion = motion; this.lastShake = shake; this.frozen = samePixels(data, before);
+    // seit v67: Bewegung in Läufen; ein Lauf bis recolorThrowMax kann ein Wurf sein (für recolor)
+    if (motion > so.motionFraction && !shake) this.runMax = Math.max(this.runMax || 0, motion);
+    else if (this.runMax) { if (this.runMax <= so.recolorThrowMax) this.throwRun = true; this.runMax = 0; }
     if (motion > 0.02) {
       this.bigMotion = true; // Hand oder Person vor der Scheibe
       this.bigRun = (this.bigRun || 0) + 1;
@@ -871,7 +876,7 @@ export class DartDetector {
       if (this.calm >= 2 && (this.calm - 2) % 4 === 0) {
         const raw = data.slice(), soft = softImage(raw, this.w, this.h), E = this.alignTo(soft, this.emptyRef);
         const took = this.checkTakeout(soft, raw, E, true);
-        if (took) { this.calm = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null; return [took.event]; }
+        if (took) { this.calm = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null; this.throwRun = false; return [took.event]; }
       }
       // … oder schon, während die Hand noch zurückgeht: an allen Pfeilstellen ist wieder die leere Scheibe zu sehen
       if (this.calm < 2 && this.dartMem.length && this.vanishedNow(data)) {
@@ -884,6 +889,7 @@ export class DartDetector {
             this.lastRefBefore = null; this.status = 'bereit'; this.round++; this.bigMotion = false;
             this.calm = 0; this.goneFrames = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null;
             this.needClear = 2; // die Hand kann noch im Bild sein: neue Pfeile erst nach Bestätigung durch ein zweites Bild
+            this.throwRun = false;
             return [{ type: 'takeout', round: this.round, early: true }];
           }
           this.goneFrames = -2;
@@ -896,6 +902,9 @@ export class DartDetector {
       return [];
     }
     this.stable++;
+    // seit v67: letztes ruhiges Bild seit der letzten Auswertung, vor jeder Bewegung (für recolor; aus Bildern vor diesem)
+    const calmUse = this.calmBefore;
+    if (!this.hadMotion && !this.checkNow) this.calmBefore = { img: this.prev, round: this.round, darts: this.dartsOnBoard };
     if (this.stable < this.opts.stableFrames) return [];
     this.calmSeen = true; // seit v53: Besuch an der Scheibe zu Ende (die nächste große Bewegung beginnt einen neuen)
     // seit v53: erstes ruhiges Bild nach einem Besuch an der Scheibe (keine Pfeile bekannt) merken, unabhängig davon, was die
@@ -914,7 +923,10 @@ export class DartDetector {
     }
     this.hadMotion = false; this.checkNow = false;
     this.lastEval = data.slice();
+    // für recolor: seit der letzten Auswertung geworfen? letztes ruhiges Bild davor (ohne diese Angaben: wie nach einem Wurf)
+    this.evalCtx = { throwRun: this.throwRun, calm: calmUse };
     const ev = this.evaluate(data);
+    this.evalCtx = null; this.throwRun = false; this.calmBefore = null;
     if (!ev.length) this.note('ausgewertet: nichts Neues');
     return ev;
   }
@@ -1079,6 +1091,50 @@ export class DartDetector {
     this.status = 'bereit';
     this.round++; this.bigMotion = false;
     return { event: { type: 'takeout', round: this.round }, done };
+  }
+
+  /**
+   * Neues Leerbild nach einer Farbänderung der Kamera (seit v67). Wurde seit der letzten Auswertung nicht geworfen (keine
+   * Bewegung in Wurfgröße: nur Hand, Person, Kamera oder gar keine), ist dieses Bild das neue Leerbild ('leer'). Sonst das letzte
+   * ruhige Bild vor dem Wurf, wenn es schon die neue Farbe hat ('davor'; ohne feines Bild, das gibt es dazu nicht). Sonst null
+   * bzw. 'zurueck' (nichts übernommen, aber die Maske verglich das Bild davor).
+   * Nur wenn das Bild gegen das Leerbild mindestens recolorNoise und recolorRatio-mal so stark rauscht wie sonst (camNoise).
+   * Angaben aus der Bildschleife (evalCtx); wird evaluate direkt aufgerufen (Prüfseiten, Abspieltest ohne Ablauf), gilt
+   * „geworfen, kein ruhiges Bild davor“, also wie bis v66.
+   */
+  /** Übliches Rauschen der Kamera (seit v67): Median der letzten Auswertungen, null solange es weniger als zwei gibt. */
+  camNoise() {
+    const h = this.noiseHist || [];
+    if (h.length < 2) return null;
+    const s = [...h].sort((a, b) => a - b);
+    return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  }
+
+  /** Rauschpegel dieser Auswertung merken: gegen ein Pfeilbild immer, gegen das Leerbild nur unter recolorNoise. */
+  pushNoise(refEmpty) {
+    const n = this.evalNoise, lim = this.opts.recolorNoise || Infinity;
+    if (!Number.isFinite(n) || (refEmpty && !(n < lim))) return;
+    (this.noiseHist || (this.noiseHist = [])).push(n);
+    if (this.noiseHist.length > 5) this.noiseHist.shift();
+  }
+
+  recolor(data, raw) {
+    const n = this.noiseFine, o = this.opts, ctx = this.evalCtx || { throwRun: true, calm: null };
+    if (!ctx.throwRun) {
+      this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
+      this.status = 'bereit'; this.needClear = 0; // wie „nichts Neues“: Scheibe frei, neue Pfeile sofort zählen
+      this.note(`Kamerabild verändert (Rauschen ${n.toFixed(2)}), neues Leerbild`);
+      return 'leer';
+    }
+    const c = ctx.calm;
+    if (!c || c.round !== this.round || c.darts !== 0) return null;
+    const cs = softImage(c.img, this.w, this.h), A = this.alignTo(data, cs), M = this.matchSharpness(data, A.img);
+    this.buildMask(M.a, M.b, null);
+    const n2 = this.noiseFine;
+    if (!(n2 < Math.min(o.recolorNoise, 0.5 * n))) return 'zurueck'; // Maske neu bilden (sie gilt jetzt für das Bild davor)
+    this.curFine = null; this.setEmpty(cs); this.ref = cs; this.refRaw = c.img; this.refFine = null;
+    this.note(`Kamerabild verändert (Rauschen ${n.toFixed(2)}, vor dem Wurf ${n2.toFixed(2)}), Leerbild von davor`);
+    return 'davor';
   }
 
   /**
@@ -1416,6 +1472,9 @@ export class DartDetector {
     let count = this.buildMask(M.a, M.b, vac(E.img));
     let frac = count / roiN;
     this.evalNoise = this.noiseFine; // Rauschpegel dieser Auswertung (für den Export, seit v65)
+    // seit v67: übliches Rauschen der Kamera aus den Auswertungen davor (für recolor), dann diese dazunehmen
+    const camNoise = this.evalCtx && this.evalCtx.camNoise != null ? this.evalCtx.camNoise : this.camNoise();
+    this.pushNoise(this.ref === this.emptyRef);
     // Maske nach einer Änderung an Referenz oder Leerbild neu bilden
     const remask = () => {
       const E2 = this.alignTo(data, this.emptyRef), A2 = this.ref === this.emptyRef ? E2 : this.alignTo(data, this.ref);
@@ -1426,6 +1485,13 @@ export class DartDetector {
       frac = count / roiN;
       this.evalNoise = this.noiseFine;
     };
+    // Kamera hat Farbe oder Kontrast geändert (seit v67, Export v66): Ohne steckende Pfeile weicht dann die ganze Scheibe vom
+    // alten Leerbild ab, und jede Auswertung fände Reste an allen Kanten (dort zweimal D18 4 % am Ende eines Drahts)
+    if (this.ref === this.emptyRef && !this.dartsOnBoard && frac >= this.opts.minDartFraction && frac <= this.opts.maxDartFraction && this.opts.recolorNoise && this.noiseFine >= this.opts.recolorNoise && camNoise > 0 && this.noiseFine >= this.opts.recolorRatio * camNoise) {
+      const rc = this.recolor(data, raw);
+      if (rc === 'leer') return [...events, { type: 'recolor', noise: this.evalNoise }];
+      if (rc === 'davor') { remask(); events.push({ type: 'recolor', before: true }); } else if (rc === 'zurueck') remask();
+    }
     // Große Veränderung nur neben der Scheibe (Ring verstellt, seit v52): Umgebung übernehmen, Scheibe weiter auswerten
     if (frac > this.opts.maxDartFraction && this.absorbSurroundings(data, raw)) { remask(); events.push({ type: 'surroundings' }); }
     // Veränderung nur neben der Scheibe, nichts auf ihr (seit v59): übernehmen statt als Miss zählen

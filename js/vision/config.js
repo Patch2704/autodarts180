@@ -16,6 +16,17 @@ export const DETECTOR = {
   shakeCell: 16,
   shakeCellShare: 0.3,
   shakeMax: 0.012, // darüber immer Bewegung (Hand, Person)
+  // Seit v67 (Export v66 vom 15.12.2026: nach einem Aussetzer der Kamera blieben Grün dunkler, Rot kräftiger, Schwarz heller;
+  // Weißabgleich und Tonwerte lassen sich in Safari nicht festhalten): Dann weicht jedes Bild überall vom alten Leerbild ab.
+  // Rauschpegel (Median der Differenz) dort 2,2–2,8, sonst um 0,6, bei Wackeln bis 1,5. Ohne steckende Pfeile gilt ab
+  // recolorNoise das Bild als neues Leerbild, wenn seit der letzten Auswertung nicht geworfen wurde (keine Bewegung bis
+  // recolorThrowMax, also nur Hand, Person oder Kamera), sonst das letzte ruhige Bild vor dem Wurf, falls es die neue Farbe hat.
+  recolorNoise: 1.8, // 0 = wie bis v66 (Vergleichsmessung `farbe=0`)
+  // … und nur, wenn das Bild mindestens so viel mal stärker abweicht als sonst (Median der letzten 5 Auswertungen; Pfeil gegen
+  // Pfeil immer, gegen das Leerbild nur unter recolorNoise). Ein Bild, das ständig stark rauscht, ist keine Farbänderung
+  // (Simulation „unruhiges Bild“: gegen Leerbild bis 1,9, Pfeil gegen Pfeil 1,4–1,85; Gerät in der Farbphase 2,1–2,7 gegen 0,55–0,72)
+  recolorRatio: 2.5,
+  recolorThrowMax: 0.05, // Bewegung bis zu diesem Anteil kann ein Wurf sein (Einschläge bisher bis 2,2 %, Hände 11–34 %)
   minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
   smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
   maxDartFraction: 0.04, // größer = Hand/Person/Lichtwechsel

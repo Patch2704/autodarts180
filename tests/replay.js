@@ -29,7 +29,25 @@ export async function loadRounds(buffer) {
     rounds.push({ dir: r.dir, info, images, fine, raw: r.files });
   }
   rounds.sort((a, b) => a.dir.localeCompare(b.dir));
-  return fixStart(rounds);
+  return camNoiseFromExport(fixStart(rounds));
+}
+
+/**
+ * Übliches Rauschen der Kamera je Aufnahme (für recolor, seit v67), wie die Erkennung es im Gerät aus den Auswertungen davor
+ * kennt: Median der letzten 5 Rauschpegel der Pfeile in den Aufnahmen davor (Exporte ab v65), der erste Pfeil einer Aufnahme
+ * (gegen das Leerbild) nur unter limit. Ohne solche Werte null (dann nur, was die Erkennung in dieser Aufnahme selbst sieht).
+ */
+export function camNoiseFromExport(rounds, limit = 1.8) {
+  const h = [];
+  for (const r of rounds) {
+    const s = [...h].sort((a, b) => a - b);
+    r.camNoise = s.length < 2 ? null : s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+    r.info.steps.filter((x) => x.type === 'dart' && !x.late).forEach((x, i) => {
+      const n = x.det && x.det.noise;
+      if (Number.isFinite(n) && (i > 0 || n < limit)) { h.push(n); if (h.length > 5) h.shift(); }
+    });
+  }
+  return rounds;
 }
 
 /**
@@ -112,6 +130,16 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   // Lage je Feld: im Gerät gemessen (Exporte ab v65) gegen jetzt am Startbild gemessen
   const poseDiff = c.pose && c.pose.ringUse ? comparePose(c.pose, det) : null;
   const found = [], reveals = [], unclear = [], pending = [...(info.unclear || [])];
+  // seit v67 (recolor): Wurde vor dieser Auswertung geworfen? Der Abspieltest spielt keine Bewegung nach; aus dem Ablauf im
+  // Export (ab v63): Bewegung bis recolorThrowMax seit der Auswertung davor. Ohne Ablauf wie ein Wurf (dann wirkt recolor nur
+  // mit einem ruhigen Bild davor, das es hier nicht gibt, also wie bis v66)
+  const trace = Array.isArray(info.ablauf) ? info.ablauf : null, thrMax = det.opts.recolorThrowMax || 0.05;
+  const throwBefore = (ms) => {
+    if (!trace || !trace.length || ms == null) return true;
+    let t0 = -Infinity;
+    for (const [t, text, , tl] of trace) if ((t < ms - 30) && (/^→ /.test(text) || /^ausgewertet/.test(text))) t0 = Math.max(t0, tl != null && tl < ms - 30 ? tl : t);
+    return trace.some(([t, text]) => t > t0 && t < ms && (/^Bewegung, \d+ Bilder, bis ([\d.]+) %/.exec(text)?.[1] ?? 1e9) / 100 <= thrMax);
+  };
   let thrown = 0, prevImg = images.get(info.start);
   // Veränderung ohne Pfeil (Exporte ab v65): Bild wie im Gerät auswerten, in zeitlicher Reihenfolge vor dem nächsten Schritt.
   // Was jetzt dort gefunden wird, steht für sich (unclear[].now) und wird keinem gezählten Pfeil zugeordnet
@@ -119,6 +147,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     while (pending.length && !(pending[0].ms > upTo)) {
       const u = pending.shift(), img = images.get(u.image);
       det.fineGrab = null; det.refFine = null;
+      det.evalCtx = { throwRun: throwBefore(u.ms), calm: null, camNoise: r.camNoise ?? null };
       const ev = det.evaluate(img.data), now = ev.filter((e) => e.type === 'dart');
       thrown += now.length;
       if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
@@ -136,13 +165,14 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
         const W = Math.round(st.fine.k * c.w), H = Math.round(st.fine.k * c.h), va = virtualFine(fb.after, st.fine, W, H, img);
         det.refFine = virtualFine(fb.before, st.fine, W, H, prevImg); det.fineGrab = () => va;
       } else { det.fineGrab = null; det.refFine = null; }
+      det.evalCtx = { throwRun: throwBefore(st.ms), calm: null, camNoise: r.camNoise ?? null };
       for (const e of det.evaluate(img.data)) if (e.type === 'dart') { e.step = st; found.push(e); thrown++; }
       if (thrown >= 3 && !det.awaitingTakeout) det.awaitTakeout();
     } else {
       // beim Ziehen: wie im Spiel (Aufnahme fertig, jemand an der Scheibe); ohne feines Bild (das leere fehlt)
       det.fineGrab = null; det.refFine = null;
       if (!det.awaitingTakeout) det.awaitTakeout();
-      det.bigMotion = true;
+      det.bigMotion = true; det.evalCtx = null;
       for (const e of det.evaluate(img.data)) if (e.type === 'reveal' || e.type === 'dart') reveals.push(e);
     }
     prevImg = img;
@@ -155,7 +185,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
   const pi = info.pull && images.get(info.pull.image);
   if (pi && (det.awaitingTakeout || info.steps.some((st) => st.type !== 'dart'))) pull = { ms: info.pull.ms, now: [], skipped: true };
   else if (pi) {
-    det.fineGrab = null; det.refFine = null;
+    det.fineGrab = null; det.refFine = null; det.evalCtx = null;
     const ev = det.evaluate(pi.data);
     pull = { ms: info.pull.ms, now: ev.filter((e) => e.type === 'dart').map((e) => ({ label: e.hit.label, conf: e.conf })), again: ev.some((e) => e.type === 'unclear'), skipped: false };
   }

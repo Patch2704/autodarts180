@@ -1260,6 +1260,66 @@ const stressLog = [];
     }
     ok(!bad.length, bad.join(' · '));
   });
+  test('Vision: Kamera ändert mitten im Spiel die Farbe – neues Leerbild, kein Phantom, Pfeile richtig (seit v67)', () => {
+    // Echter Fall (Export v66, 15.12.2026): Nach einem Aussetzer der Kamera blieben Grün dunkler, Rot kräftiger, Schwarz heller.
+    // Das Leerbild von davor wurde nie erneuert, jedes Bild wich überall davon ab: Bilder „unklar“, zweimal D18 4 % am Ende
+    // eines Drahts. Nachgebildet: vorher nachgeschärft, danach nicht mehr und mit der am Export gemessenen Farbmatrix
+    // (Rauschpegel gegen das alte Leerbild 3,6, Bild gegen Bild 0,9; echt 2,2–2,8 gegen 0,55–0,72; Farbe oder Unschärfe allein
+    // gleicht die Erkennung hier aus). Bildrauschen schwächer als sonst (2 statt 4), weil die Regel erst ab dem 2,5-fachen des
+    // üblichen Rauschens greift. Der Wechsel kommt beim Ziehen (Hand im Bild) bzw. in der Ruhe vor dem Wurf; in der ersten
+    // Aufnahme zwei Pfeile, damit die Erkennung das übliche Rauschen kennt
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const A = d3.randomDart(rng, 30, 100, { preset: 'user', up: 20 }), B = d3.randomDart(rng, -70, -40, { preset: 'user', up: 20 }), C = d3.randomDart(rng, 80, -60, { preset: 'user', up: 20 }), A2 = d3.randomDart(rng, -100, 40, { preset: 'user', up: 20 });
+    const [wa, wb, wc, wa2] = [A, B, C, A2].map((a) => scoreAt(a.x, a.y).label);
+    const M = [[1.096, -0.081, -0.006], [0.097, 0.85, 0.063], [-0.009, -0.029, 1.049]];
+    const tone = (img) => { const d = img.data; for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2]; for (let c = 0; c < 3; c++) d[i + c] = M[c][0] * r + M[c][1] * g + M[c][2] * b; } return img; };
+    const sharpen = (img) => {
+      const a = document.createElement('canvas'); a.width = w; a.height = h; a.getContext('2d').putImageData(img, 0, 0);
+      const b = document.createElement('canvas'); b.width = w; b.height = h; const g = b.getContext('2d'); g.filter = 'blur(1px)'; g.drawImage(a, 0, 0);
+      const bl = g.getImageData(0, 0, w, h).data, d = img.data;
+      for (let i = 0; i < d.length; i++) if ((i & 3) !== 3) d[i] = d[i] + 1.5 * (d[i] - bl[i]);
+      return img;
+    };
+    const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+    const types = (evs) => evs.map((e) => e.type + (e.hit ? ' ' + e.hit.label : '')).join(',');
+    const play = (opts, when) => {
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      let seed = 1;
+      const fr = (darts, t, hand) => {
+        let img = d3.addNoiseFast(darts.length ? d3.drawDarts(base, cam, darts) : base, 2, seed++);
+        img = t ? tone(img) : sharpen(img);
+        if (hand) for (let y = 400; y < 760; y++) for (let x = 120; x < 330; x++) { const i = (y * w + x) * 4; img.data[i] = 200; img.data[i + 1] = 150; img.data[i + 2] = 120; }
+        return img;
+      };
+      const feed = (darts, n, t) => { const evs = []; for (let k = 0; k < n; k++) evs.push(...det.process(fr(darts, t, false))); return evs; };
+      feed([], 10, false);
+      const a = [...feed([A], 10, false), ...feed([A, A2], 10, false)];
+      det.awaitTakeout();
+      const z = when === 'zieh', weg = [];
+      for (let k = 0; k < 4; k++) weg.push(...det.process(fr([], z, true)));
+      weg.push(...feed([], 14, z));
+      const ruhe = when === 'ruhe' ? feed([], 30, true) : [];
+      const b = feed([B], 10, true), c = feed([B, C], 10, true);
+      return { det, a, weg, ruhe, b, c, all: [...weg, ...ruhe, ...b, ...c] };
+    };
+    for (const when of ['zieh', 'ruhe']) {
+      const alt = play({ recolorNoise: 0 }, when), r = play({}, when);
+      visionLog.push(`Farbe ändert sich (${when}, Soll ${wb} ${wc}): bis v66 ${types(alt.all)}; neu ${types(r.all)}`);
+      eq(lbl(r.a), `${wa},${wa2}`, `${when}: Pfeile vor der Farbänderung`);
+      ok(!r.a.some((e) => e.type === 'recolor'), `${when}: normaler Pfeil löst kein neues Leerbild aus`);
+      ok(r.weg.some((e) => e.type === 'takeout') && lbl([...r.weg, ...r.ruhe]) === 'keiner', `${when}: Entnahme, kein Phantom (${types([...r.weg, ...r.ruhe])})`);
+      ok(r.all.some((e) => e.type === 'recolor'), `${when}: neues Leerbild nach der Farbänderung (${types(r.all)})`);
+      eq(lbl(r.b), wb, `${when}: Pfeil nach der Farbänderung (${types(r.b)})`);
+      eq(lbl(r.c), wc, `${when}: zweiter Pfeil (${types(r.c)})`);
+      ok(!r.all.some((e) => e.type === 'unclear'), `${when}: kein Bild „unklar“`);
+      // Probe: beim Ziehen scheitert v66 (Bild „unklar“, danach kein Pfeil); in der Ruhe findet v66 hier die Pfeile, v67 nimmt
+      // dann das ruhige Bild vor dem Wurf als Leerbild
+      const altBad = alt.all.some((e) => e.type === 'unclear') || lbl([...alt.weg, ...alt.ruhe]) !== 'keiner' || lbl(alt.b) !== wb || lbl(alt.c) !== wc;
+      if (when === 'zieh') ok(altBad, `Probe ${when}: bis v66 stört die Farbänderung (${types(alt.all)})`);
+      else ok(r.b.some((e) => e.type === 'recolor'), `${when}: Leerbild aus dem ruhigen Bild vor dem Wurf (${types(r.b)})`);
+    }
+  });
   test('Schatten in Verlängerung der Spitze auf Rot/Grün (echte Aufnahmen v34: 5 statt 20): nie falsch ohne Rückfrage', () => {
     // LED-Ring: Schatten des Pfeils 12–15 % dunkler, Farbe etwas blasser (isShadowAt greift dort nicht), als Streifen
     // kurz hinter der Spitze. v34: je Stärke 4 von 16 Pfeilen falsch ohne Rückfrage (Spitze 11–47 mm zu weit)
