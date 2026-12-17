@@ -75,6 +75,12 @@
   if (q.get('wackeln') === '0') (await imp('js/vision/config.js')).DETECTOR.shakeDense = 0;
   // farbe=0: nach einer Farbänderung der Kamera wie bis v66 kein neues Leerbild (Vergleich, seit v67)
   if (q.get('farbe') === '0') (await imp('js/vision/config.js')).DETECTOR.recolorNoise = 0;
+  // freigelegt=0: beim Ziehen frei gewordener Pfeil, geist=0: Fleck von vor der Aufnahme, knopf=0: „Pfeile entfernt“ sofort,
+  // botzug=0: im Bot-Zug erkannter und wieder weg gewesener Pfeil zählt, alles wie bis v67 (Vergleich, seit v68)
+  if (q.get('freigelegt') === '0') (await imp('js/vision/config.js')).DETECTOR.revealLeft = false;
+  if (q.get('geist') === '0') (await imp('js/vision/config.js')).DETECTOR.ghostGuard = false;
+  if (q.get('knopf') === '0') (await imp('js/vision/config.js')).DETECTOR.rebaseCalm = 0;
+  if (q.get('botzug') === '0') (await imp('js/vision/config.js')).DECISION.dropGoneDeferred = false;
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
@@ -129,7 +135,7 @@
   const bc = cal.boardCrop(auto.H), cimg = D.grabCrop(frames[0], bc, 640);
   await st.calibration.save({ H: auto.H, points: auto.points, quality: auto.quality ?? 1, cropQuality: cal.calibrationQuality(cimg, cal.cropH(auto.H, bc)).score, brightness: cal.frameMetrics(cimg).brightness, aspect: W / H, createdAt: Date.now(), version: 3 });
   // start=…: Startpunkte (klein, z. B. 60: Checkout und Bust kommen vor; dort wird auch im Modus „auto“ gefragt)
-  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : 1001)), legsToWin: Number(q.get('legs') ?? 1) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
+  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : 1001)), legsToWin: Number(q.get('legs') ?? 1), ...(q.get('botgeist') != null ? { botSpeed: 'slow' } : {}) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
   m.inputMode = 'camera';
   await repo.matches.save(m);
   w.location.hash = `#/game/${m.id}`; window.__tGame = performance.now();
@@ -169,9 +175,20 @@
       const dart = D.randomDart(rng, x, y, q.get('preset') ? { preset: q.get('preset'), maxTilt: 25 } : { preset: 'user', up: 20 });
       // abpraller=N: in der ersten Aufnahme prallen die letzten N Pfeile ab (stecken nicht, zählen 0; seit v49)
       if (v === 0 && k >= 3 - Number(q.get('abpraller') || 0)) { truth.push('Miss'); truthPos.push('abgeprallt'); await sleep(2500); continue; }
+      // versteckt=N (seit v68, Export v67 95okd): In Aufnahme N+1 (Standard 2) kommt der dritte Pfeil, während schon die Hand
+      // vor der Scheibe ist (kein ruhiges Bild dazwischen, wird beim Wurf nicht gesehen). Gezogen werden erst nur die zwei
+      // vorderen; der dritte soll dann als Dart 3 zählen (bis v67: Abpraller 0, Pfeil ins Leerbild). Gezogen wird er mit dem
+      // normalen Ziehen danach
+      const hide = q.get('versteckt') != null && v === Number(q.get('versteckt') || 1) && k === 2;
+      if (hide) { hand = true; await sleep(500); }
       darts.push(dart);
       truth.push(scoreAt(x, y).label); truthPos.push(`${x.toFixed(1)},${y.toFixed(1)}`);
       doSlip(); setScene(darts);
+      if (hide) {
+        await sleep(1500); doSlip(); setScene([dart]); await sleep(300); hand = false; await sleep(4000);
+        partLog.push(`versteckt, nach dem Ziehen der zwei vorderen: ${shownNow()} · Aufnahmen ${x01.replay(await repo.matches.get(m.id)).current.visits.map((x) => x.darts.map((d) => d.label).join(' ')).join(' | ')}`);
+        continue;
+      }
       await sleep(2500);
       // mode=late: Rückfragen erst nach dem Herausziehen bestätigen; mode=manual: alles verwerfen und von Hand eintragen
       if (mode !== 'late' && !(v === 0 && FIXED)) for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
@@ -207,6 +224,31 @@
     const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
     hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); if (farbe === 'zieh' && v === farbAb) tint = farbStil; await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); if (v === farbAb && farbe === 'ruhe') setTimeout(() => { tint = farbStil; }, 1500); if (v === farbAb && farbe === 'aussetzer') { setTimeout(() => { stall = true; }, 600); setTimeout(() => { tint = farbStil; stall = false; }, 1600); } let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
+    // knopfdruck=n (seit v68, Export v67 s5vbb): nach dem Ziehen der Aufnahme n+1 „Referenzbild neu“ bzw. „Pfeile entfernt“ drücken,
+    // das Antippen wackelt das Handy (knopfWackeln px, Standard 3); scheint noch etwas zu stecken, ein zweites Mal wie der Nutzer
+    if (q.get('knopfdruck') != null && v === Number(q.get('knopfdruck') || 0)) {
+      await sleep(Number(q.get('pause') || 2500));
+      for (let k = 0; k < 2; k++) {
+        sway = Number(q.get('knopfWackeln') || 3); swayAt = performance.now(); await sleep(150);
+        const more = [...doc.querySelectorAll('.actions button')].find((x) => x.textContent.includes('Mehr')); if (more) { more.click(); await sleep(100); }
+        const b = [...doc.querySelectorAll('.more-actions button')].find((x) => /Referenzbild neu|Pfeile entfernt/.test(x.textContent));
+        const nT = toastLog.length; if (b) b.click(); else log('Knopf nicht gefunden');
+        await sleep(300);
+        if (!toastLog.slice(nT).some((t) => /scheinen noch Pfeile/.test(t))) break;
+      }
+      await sleep(3000);
+      partLog.push(`nach dem Knopf: ${shownNow()} · Aufnahmen ${await visitsNow()}`);
+    }
+    // botgeist=n (seit v68, Export v67 s5vbb): Nach dem Ziehen der Aufnahme n+1 erscheint im Bot-Zug ein Pfeil (Phantom bzw. Pfeil
+    // eines Zuschauers) und ist noch im Bot-Zug wieder weg. Er darf nicht Dart 1 des Spielers werden (bis v67: Dart 1, der erste
+    // echte Pfeil beendete die Aufnahme dann mit 0, 0). Bot langsam, damit das in seinen Zug passt
+    if (q.get('botgeist') != null && v === Number(q.get('botgeist') || 0)) {
+      const g = D.randomDart(rng, -60, -110, { preset: 'user', up: 20 });
+      setScene([g]); await sleep(1800);
+      partLog.push(`Bot-Zug, Pfeil steckt: ${shownNow()} · Aufnahmen ${await visitsNow()}`);
+      hand = true; await sleep(600); doSlip(); setScene([]); await sleep(200); hand = false; await sleep(2500);
+      partLog.push(`Bot-Zug, Pfeil wieder weg: ${shownNow()} · Aufnahmen ${await visitsNow()}`);
+    }
     if (v === 0 && fall === 'bust') {
       const vs = x01.replay(await repo.matches.get(m.id)).current.visits;
       const leer = vs.length === 1 && vs[0].bust;
@@ -250,6 +292,8 @@
     log(`Modell im Export: ${neu.map((r) => r.steps.map((s) => s.det.model ? `${s.det.model.label}${s.det.model.used ? '✓' : ''} ×${s.det.model.runs}${s.det.model.moved != null ? ` ${s.det.model.moved} mm` : ''}` : '–').join(' ')).join(' · ')}`);
     // Ablauf der Erkennung (seit v63): Einträge je Aufnahme, von der zweiten die letzten vor dem ersten Pfeil
     log(`Ablauf im Export: ${neu.map((r) => (r.trace ? `${r.trace.length} Einträge` : 'fehlt')).join(' · ')}${neu[1] && neu[1].trace ? `; vor der zweiten: ${neu[1].trace.filter((e) => e[0] <= neu[1].at + 50).slice(-14).map(([t, x, n]) => `${((t - neu[1].at) / 1000).toFixed(1)} s ${x}${n > 1 ? ` (${n}×)` : ''}`).join(' | ')}` : ''}`);
+    // seit v68: Knopf „Pfeile entfernt“ im Ablauf
+    log(`Knopf im Ablauf: ${neu.flatMap((r) => r.trace || []).filter((e) => /Knopf/.test(e[1])).map((e) => e[1]).join(' | ') || 'nichts'}`);
     // seit v65: Rauschpegel je Pfeil, Ringlage je Feld, Bilder „Veränderung ohne Pfeil“ und vor dem Ziehen (nur bei Abprallern, Darts von Hand oder unklar)
     log(`Export seit v65: ${neu.map((r) => `Rauschen ${r.steps.map((x) => (x.det && x.det.noise != null ? x.det.noise : '–')).join('/')}, Ringe je Feld ${r.calib && r.calib.pose && r.calib.pose.ringUse ? r.calib.pose.ringUse.filter((x) => x[4]).length : 'fehlt'}, unklar ${(r.unclear || []).length}, vor dem Ziehen ${r.pull && r.pull.image && r.pull.image.size > 1000 ? 'ja' : 'nein'}`).join(' · ')}`);
     for (const r of neu) await dbm.db.del('samples', r.id);

@@ -697,6 +697,12 @@ export async function render(root, params) {
       // offene Rückfragen stehen ohnehin darüber
       // offene Pfeile, die nicht freigelegt wurden: jetzt doch nachfragen
       if (pending.some((pd) => pd.open)) { for (const pd of pending) pd.open = false; sfx('miss'); }
+      // im Bot-Zug erkannt und schon wieder weg: kein Pfeil des Spielers (seit v68, Export v67: ein Phantom nach „Pfeile
+      // entfernt“ wurde sonst Dart 1, und der erste echte Pfeil beendete die Aufnahme mit 0, 0)
+      if (deferred.length && DECISION.dropGoneDeferred !== false) {
+        const gone = deferred.filter((d) => d.round < ev.round);
+        if (gone.length) { deferred = deferred.filter((d) => !gone.includes(d)); toast(`${gone.map((d) => d.dart.label).join(', ')} im Bot-Zug wieder weg – nicht gezählt`); }
+      }
       // weniger als 3 Darts gezählt und alles gezogen: die übrigen sind abgeprallt (seit v49, keine Fehlermeldung mehr)
       closeBounced();
       draw();
@@ -1053,10 +1059,13 @@ export async function render(root, params) {
     if (!lastImg) return;
     if (!detector.seemsEmpty(lastImg) && performance.now() - resetAsked > 6000) {
       resetAsked = performance.now();
+      detector.note('Knopf: es scheinen noch Pfeile zu stecken');
       toast('Es scheinen noch Pfeile zu stecken – bitte zuerst herausziehen. Nochmal drücken übernimmt das Bild trotzdem.', 'err');
       return;
     }
-    detector.rebase(lastImg); pending = []; hideMarkers(); held = null; clearTimeout(heldTimer);
+    // seit v68: das neue Leerbild nimmt die Erkennung aus dem nächsten ruhigen Bild (Antippen wackelt das Handy)
+    if (!detector.rebaseSoon()) detector.rebase(lastImg);
+    pending = []; hideMarkers(); held = null; clearTimeout(heldTimer);
     toast('Referenzbild neu gesetzt'); draw(); scheduleBot();
   }
 

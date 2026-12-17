@@ -806,6 +806,99 @@ test('Vision: alter Pfeil steckt nach der Entnahme noch – kein Pfeil der näch
     ok(r.u.some((e) => e.type === 'takeout') && !r.det.awaitingTakeout && r.det.dartsOnBoard === 0, `${name}: nächste Entnahme erkannt (${typ(r.u)})`);
   }
 });
+test('Vision: dritter Pfeil unbemerkt, die zwei vorderen werden gezogen – er zählt als dritter Dart, nie ins Leerbild (seit v68)', () => {
+  // Echter Fall (Export v67, 95okd → nxnwn): T5 und S20 erkannt, der dritte (in der 1) kam ohne ruhiges Bild davor, der Nutzer
+  // zog die zwei vorderen, damit er gesehen wird. Bis v67: Entnahme, der dritte Abpraller (0) und 0,6 s später im Leerbild
+  const { frame, Hc } = sideScene((img) => img);
+  const P = (n, r = 1) => ({ ...targetPoint(n, r), len: 0.05 });
+  const A0 = P(9), A = P(20), B = P(3), C = P(1), D = P(6), E = P(13);
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => `${e.hit.label}${e.late ? '*' : ''}`).join(',') || 'keiner', has = (evs, t) => evs.some((e) => e.type === t);
+  const play = (opts) => {
+    const det = new DartDetector(opts), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+    run(det, frame([A0]), 8); det.awaitTakeout(); // eine Aufnahme davor (das Leerbild ist dann geprüft)
+    const t0 = [...pullHand(frame, [], 3).flatMap((g) => det.process(g)), ...run(det, frame([]), 12)];
+    const w = [...run(det, frame([A]), 8), ...run(det, frame([A, B]), 8)];
+    // der dritte steckt, während schon die Hand kommt; gezogen werden nur die zwei vorderen
+    const t = [...pullHand(frame, [A, B, C], 2).flatMap((g) => det.process(g)), ...pullHand(frame, [C], 3).flatMap((g) => det.process(g)), ...run(det, frame([C]), 20)];
+    if (det.roundDarts >= 3) det.awaitTakeout(); // wie das Spiel nach dem dritten Dart
+    const u = [...pullHand(frame, [], 3).flatMap((g) => det.process(g)), ...run(det, frame([]), 14)];
+    const c = [...run(det, frame([D]), 10), ...run(det, frame([D, E]), 10)];
+    det.awaitTakeout();
+    const v = [...pullHand(frame, [], 3).flatMap((g) => det.process(g)), ...run(det, frame([]), 14)];
+    return { t0, w, t, u, c, v, det };
+  };
+  const alt = play({ revealLeft: false, ghostGuard: false }), r = play({});
+  visionLog.push(`Dritter Pfeil wird beim Ziehen frei: bis v67 ${lbl(alt.t)}${has(alt.t, 'takeout') ? ' + Entnahme' : ''} / danach ${lbl([...alt.u, ...alt.c])} / Entnahme ${has(alt.v, 'takeout') ? 'ja' : 'NEIN'}; neu ${lbl(r.t)}${has(r.t, 'takeout') ? ' + Entnahme' : ''} / ${lbl([...r.u, ...r.c])} / ${has(r.v, 'takeout') ? 'ja' : 'NEIN'}`);
+  ok(has(r.t0, 'takeout'), 'erste Entnahme erkannt');
+  eq(lbl(r.w), 'S20,S3');
+  eq(lbl(r.t), 'S1*', 'der freie Pfeil zählt als dritter Dart');
+  ok(!has(r.t, 'takeout'), 'keine Entnahme, solange er steckt');
+  ok(has(r.u, 'takeout') && !has(r.u, 'dart'), `Entnahme danach erkannt, kein Phantom (${lbl(r.u)})`);
+  eq(lbl(r.c), 'S6,S13', 'nächste Aufnahme richtig');
+  ok(has(r.v, 'takeout') && r.det.dartsOnBoard === 0, 'nächste Entnahme erkannt');
+  // Gegenprobe: Aufnahme mit 2 Darts, der dritte prallt ab – beim Ziehen bleibt nichts, also wie bisher Entnahme
+  const det = new DartDetector({}), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+  run(det, frame([A0]), 8); det.awaitTakeout(); pullHand(frame, [], 3).forEach((g) => det.process(g)); run(det, frame([]), 12);
+  run(det, frame([A]), 8); run(det, frame([A, B]), 8);
+  const g = [...pullHand(frame, [], 3).flatMap((x) => det.process(x)), ...run(det, frame([]), 14)];
+  ok(has(g, 'takeout') && !has(g, 'dart'), `zwei Darts, beide gezogen: Entnahme, kein Pfeil (${lbl(g)})`);
+});
+
+test('Vision: Geist im Leerbild – Fleck von vor der Aufnahme zählt nicht, nach zwei Entnahmen wird das Leerbild repariert (seit v68)', () => {
+  // Echter Fall (Export v67, dvex7 … obiv6): Im Leerbild steckte ein schon gezogener Pfeil. Nach jeder Entnahme fing leftOver den
+  // Fleck ab, nur in der Referenz. In 6pqs3 deckte ein Pfeil die Stelle vor dem Ziehen ab, danach zählte der Geist als D1 92 %
+  const { frame, Hc } = sideScene((img) => img);
+  const P = (n, r = 1) => ({ ...targetPoint(n, r), len: 0.05 });
+  const G = P(11), A = P(20), B = P(3), C = P(6), D = P(13);
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner', has = (evs, t) => evs.some((e) => e.type === t);
+  const play = (opts) => {
+    // Leerbild mit dem Geist G (Pfeil steckte beim Start, ist aber schon gezogen; absorbPulled hat ihn nicht übernommen)
+    const det = new DartDetector({ absorbPulled: false, ...opts }), f = frame([G]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+    // der Geist zeigt sich als Phantom, der Nutzer wählt „Kein Pfeil“ (wie nxnwn/1): Referenz ohne G, Leerbild mit G
+    for (const e of run(det, frame([]), 10)) if (e.type === 'dart') det.dropDart(det.dartMem.findIndex((m) => m.id === e.id));
+    const out = [];
+    // vier Aufnahmen; in der dritten steckt ein Pfeil genau dort, wo der Geist ist, und verdeckt die Stelle vor dem Ziehen (wie 6pqs3)
+    for (const darts of [[A], [B], [C, G], [D]]) {
+      const evs = [];
+      for (let k = 1; k <= darts.length; k++) evs.push(...run(det, frame(darts.slice(0, k)), 10));
+      det.awaitTakeout();
+      evs.push(...pullHand(frame, [], 3).flatMap((g) => det.process(g)), ...run(det, frame([]), 16));
+      out.push({ evs });
+    }
+    return { out, det };
+  };
+  const alt = play({ ghostGuard: false }), r = play({});
+  const show = (p) => p.out.map((x) => `${lbl(x.evs)}${has(x.evs, 'takeout') ? '' : ' (keine Entnahme)'}`).join(' | ');
+  visionLog.push(`Geist im Leerbild: bis v67 ${show(alt)}; neu ${show(r)}`);
+  eq(show(r), 'S20 | S3 | S6,S11 | S13', 'alle Aufnahmen richtig, jede Entnahme erkannt');
+});
+
+test('Vision: „Pfeile entfernt“ nimmt das Leerbild erst aus einem ruhigen Bild (seit v68)', () => {
+  // Echter Fall (Export v67, s5vbb): Das Bild beim Antippen war 3 px verschoben, danach Phantom „Miss 5 %“ im Bot-Zug
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(6, 1), len: 0.05 };
+  const shift = (img, dx) => { const o = new ImageData(img.width, img.height); for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) { const sx = Math.min(img.width - 1, Math.max(0, x - dx)), i = (y * img.width + x) * 4, j = (y * img.width + sx) * 4; o.data[i] = img.data[j]; o.data[i + 1] = img.data[j + 1]; o.data[i + 2] = img.data[j + 2]; o.data[i + 3] = 255; } return o; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const play = (opts) => {
+    const det = new DartDetector(opts), f = frame([]); det.setCalibration(Hc, f.width, f.height); det.process(f);
+    run(det, frame([A]), 8);
+    // Pfeil gezogen, ohne dass die Erkennung es merkt (hier: Entnahme wird nicht ausgewertet), dann der Knopf mit wackelndem Bild
+    const tap = shift(frame([]), 3);
+    if (!det.rebaseSoon()) det.rebase(tap);
+    const z = [...run(det, tap, 1), ...run(det, shift(frame([]), 2), 1), ...run(det, frame([]), 14)];
+    const c = run(det, frame([B]), 12);
+    return { z, c, det };
+  };
+  const alt = play({ rebaseCalm: 0 }), r = play({});
+  visionLog.push(`„Pfeile entfernt“ beim Wackeln: bis v67 ${lbl(alt.z)} / ${lbl(alt.c)}; neu ${lbl(r.z)} / ${lbl(r.c)}`);
+  eq(lbl(r.z), 'keiner', 'kein Phantom nach dem Knopf');
+  eq(lbl(r.c), 'S6', 'nächster Pfeil richtig');
+  ok((r.det.trace || []).some((e) => /^Knopf: neues Leerbild/.test(e[1])) && r.det.trace.some((e) => /^neues Leerbild \(Knopf, ruhiges Bild\)/.test(e[1])), 'Knopf und neues Leerbild im Ablauf');
+});
+
 test('Vision: Ablauf der Erkennung wird mitgeschrieben und beim Abholen geleert (seit v63)', () => {
   const { frame, Hc } = sideScene((img) => img);
   const A = { ...targetPoint(20, 1), len: 0.05 };

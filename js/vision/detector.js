@@ -643,6 +643,9 @@ export class DartDetector {
     this.clearPull(); this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
     this.lastRefBefore = null;
     this.calmBefore = null; this.evalCtx = null; this.runMax = 0; this.throwRun = false; this.noiseHist = []; // seit v67 (recolor)
+    // seit v68: Entnahmen seit einem ungeprüften Leerbild, Bild vor dem ersten Pfeil der Aufnahme, übrig gebliebene Flecken
+    // (dieser und der letzten Entnahme), gewünschtes neues Leerbild („Pfeile entfernt“)
+    this.emptyVisits = 0; this.visitStart = null; this.leftSel = null; this.leftPrev = null; this.rebaseWant = null;
     this.status = 'init';
   }
 
@@ -710,7 +713,22 @@ export class DartDetector {
     this.roundDarts = 0;
     this.lastRefBefore = null;
     this.throwRun = false; this.calmBefore = null;
+    // seit v68: ungeprüftes Leerbild (es kann ein Pfeil darin stecken)
+    this.emptyVisits = 0; this.visitStart = null; this.leftSel = null; this.leftPrev = null; this.rebaseWant = null;
     this.status = 'bereit';
+  }
+
+  /**
+   * „Pfeile entfernt“ bzw. „Referenz neu“ (seit v68): neues Leerbild erst aus einem ruhigen Bild. Das Antippen wackelt das
+   * Handy; bis v67 kam das Bild aus diesem Moment (Export v67, s5vbb: 3 px verschoben, danach Phantom Miss 5 %). Bis dahin
+   * wertet die Erkennung nichts aus. false: sofort übernehmen (rebaseCalm 0, wie bis v67), das macht der Aufrufer.
+   */
+  rebaseSoon() {
+    this.note('Knopf: neues Leerbild');
+    if (!(this.opts.rebaseCalm > 0)) return false;
+    this.rebaseWant = { at: Date.now(), calm: 0 };
+    this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc(); this.status = 'bereit';
+    return true;
   }
 
   /** Neues Bild der leeren Scheibe. Merkt sich, wie weit es gegenüber der Kalibrierung verrutscht ist. */
@@ -733,6 +751,7 @@ export class DartDetector {
       if (T.ok) this.T0 = T;
     }
     this.emptyRef = c; this.emptyFine = this.curFine; this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
+    this.leftSel = null; this.leftPrev = null; // seit v68: ganz neues Leerbild, alte übrig gebliebene Flecken gelten nicht mehr
     // Drahtringe nachmessen (nur solange das Bild noch genau auf der Kalibrierung liegt)
     if (!this.rings || this.drift() < 0.7) {
       const rings = measureRings(rawOf.get(c) || c, this.w, this.h, this.Hpx), found = (l) => l.filter((q) => q[1] !== 0).length;
@@ -844,6 +863,15 @@ export class DartDetector {
     this.prev = data.slice();
     this.prevFrame = before;
     this.lastMotion = motion; this.lastShake = shake; this.frozen = samePixels(data, before);
+    // seit v68: „Pfeile entfernt“ gedrückt – auf ein ruhiges Bild warten, nichts auswerten
+    if (this.rebaseWant) {
+      const rw = this.rebaseWant;
+      rw.calm = motion <= so.motionFraction ? rw.calm + 1 : 0;
+      if (rw.calm < so.rebaseCalm && Date.now() - rw.at < so.rebaseWaitMs) return [];
+      this.rebase(img);
+      this.note(rw.calm >= so.rebaseCalm ? 'neues Leerbild (Knopf, ruhiges Bild)' : 'neues Leerbild (Knopf, nicht ruhig geworden)');
+      return [];
+    }
     // seit v67: Bewegung in Läufen; ein Lauf bis recolorThrowMax kann ein Wurf sein (für recolor)
     if (motion > so.motionFraction && !shake) this.runMax = Math.max(this.runMax || 0, motion);
     else if (this.runMax) { if (this.runMax <= so.recolorThrowMax) this.throwRun = true; this.runMax = 0; }
@@ -879,13 +907,15 @@ export class DartDetector {
         if (took) { this.calm = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null; this.throwRun = false; return [took.event]; }
       }
       // … oder schon, während die Hand noch zurückgeht: an allen Pfeilstellen ist wieder die leere Scheibe zu sehen
-      if (this.calm < 2 && this.dartMem.length && this.vanishedNow(data)) {
+      // (seit v68 nicht bei einer Aufnahme mit weniger als 3 Darts: Dort könnte ein bisher nicht gesehener Pfeil frei
+      // werden, das zeigt erst ein ruhiges Bild, siehe hiddenLeft)
+      if (this.calm < 2 && this.dartMem.length && !this.revealLeftDue() && this.vanishedNow(data)) {
         if (++this.goneFrames >= 1) {
           const soft = softImage(data.slice(), this.w, this.h), E = this.alignTo(soft, this.emptyRef);
           if (E.ok && this.matchShare(soft, E.img) > 0.7 && this.allGone(soft, E, 0.85)) {
             this.pullTook = true; this.pullT = null; // seit v53, für absorbPulled: ruhiges Bild nach der Entnahme neu merken
             this.keepBeforePull(); this.keepOld(); this.backToEmpty(); this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
-            this.roundDarts = 0;
+            this.roundDarts = 0; this.emptyVisits++; this.visitStart = null;
             this.lastRefBefore = null; this.status = 'bereit'; this.round++; this.bigMotion = false;
             this.calm = 0; this.goneFrames = 0; this.stable = 0; this.hadMotion = true; this.lastEval = null;
             this.needClear = 2; // die Hand kann noch im Bild sein: neue Pfeile erst nach Bestätigung durch ein zweites Bild
@@ -1082,10 +1112,17 @@ export class DartDetector {
     // keine bekannten Pfeile (von Hand eingetragen) und es war jemand an der Scheibe: als Entnahme werten
     const manual = !fast && this.awaitingTakeout && !this.dartMem.length && this.bigMotion && frac < 0.02;
     if (!empty && !gone && !manual) return null;
+    // seit v68: Aufnahme mit weniger als 3 Darts, alle bekannten Pfeile weg, aber es steckt noch etwas: erst in einem ruhigen
+    // Bild nachsehen, ob ein bisher nicht gesehener Pfeil frei geworden ist (hiddenLeft). Liefert dann { events }.
+    if (!empty && !manual && this.revealLeftDue()) {
+      if (fast) return null;
+      const late = this.hiddenLeft(data, raw, E);
+      if (late) return { events: late };
+    }
     const done = empty || manual;
     this.keepBeforePull();
     if (done) { this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine; this.clearPull(); } else { this.pullTook = true; this.pullT = null; this.keepOld(); this.backToEmpty(); }
-    this.roundDarts = 0;
+    this.roundDarts = 0; this.emptyVisits++; this.visitStart = null;
     this.dartsOnBoard = 0; this.awaitingTakeout = false; this.regions = []; this.clearOcc();
     this.lastRefBefore = null;
     this.status = 'bereit';
@@ -1144,8 +1181,78 @@ export class DartDetector {
    */
   backToEmpty() { this.ref = this.emptyRef; this.refRaw = rawOf.get(this.emptyRef) || this.emptyRef; this.refFine = this.emptyFine; }
 
-  /** Bilder mit den alten Pfeilen merken (für leftOver): letzter Stand vor dem Ziehen und letztes ruhiges Bild beim Warten darauf */
-  keepOld() { this.oldRefs = this.opts.leftOver ? [this.waitRef, this.ref].filter((x) => x && x !== this.emptyRef) : null; this.waitRef = null; this.waitRaw = null; }
+  /**
+   * Bilder mit den alten Pfeilen merken (für leftOver): letzter Stand vor dem Ziehen und letztes ruhiges Bild beim Warten
+   * darauf. Seit v68 (ghostGuard) auch das Bild vor dem ersten Pfeil der Aufnahme: Die beiden anderen können die Stelle
+   * verdecken (Export v67, 6pqs3 → obiv6). Übrig gebliebene Flecken der letzten Entnahme werden zu leftPrev.
+   */
+  keepOld() {
+    const g = this.opts.ghostGuard;
+    this.oldRefs = this.opts.leftOver ? [this.waitRef, this.ref, g ? this.visitStart : null].filter((x) => x && x !== this.emptyRef) : null;
+    this.waitRef = null; this.waitRaw = null;
+    this.leftPrev = g ? this.leftSel : null; this.leftSel = null;
+  }
+
+  /** Jetzt hiddenLeft versuchen statt die Entnahme gleich zu werten? (seit v68) */
+  revealLeftDue() {
+    return !!(this.opts.revealLeft && !this.awaitingTakeout && this.dartMem.length && (this.roundDarts || 0) < 3 && this.emptyVisits >= 1 && this.visitStart);
+  }
+
+  /**
+   * Pfeil wird beim Ziehen frei (seit v68). Echter Fall (Export v67, 95okd → nxnwn): T5 und S20 erkannt, der dritte Pfeil
+   * (in der 1, am Draht zur 20) wurde nie ausgewertet, im Ablauf steht nach Dart 2 nichts bis zum Ziehen. Der Nutzer zog die
+   * zwei vorderen, damit er gesehen wird. Bis v67 galt das als Entnahme: Der dritte zählte als Abpraller (0) und kam 0,6 s
+   * später über absorbPulled ins Leerbild. Als er gezogen war, blieb dort ein Geist, der Minuten später die Entnahme
+   * blockierte. Jetzt: Sind alle bekannten Pfeile gezogen, die Aufnahme hat weniger als 3 Darts, und es steckt noch ein klar
+   * pfeilförmiger Fleck (wie checkReveal bei ganz verdeckten Pfeilen), der vor dem ersten Pfeil der Aufnahme nicht da war,
+   * zählt er als fehlender Dart dieser Aufnahme. Liefert die Ereignisse oder null (dann gilt die Entnahme wie bisher).
+   * Aufrufer prüft revealLeftDue (nicht nach dem ersten Besuch seit einem ungeprüften Leerbild: Dort sähe ein gezogener
+   * Pfeil aus dem Leerbild genauso aus, das übernimmt absorbPulled).
+   */
+  hiddenLeft(data, raw, E) {
+    if (!E.ok) return null;
+    const VS = this.alignTo(data, this.visitStart);
+    if (!VS.ok) return null;
+    const M = this.matchSharpness(data, E.img);
+    const count = this.buildMask(M.a, M.b, null), roiN = this.roi.length;
+    if (count < this.opts.minDartFraction * roiN || count > this.opts.maxDartFraction * roiN) return null;
+    const saved = { occ: this.occ && this.occ.slice(), segs: this.segs, dartPx: this.dartPx, dartMem: this.dartMem, regions: this.regions, n: this.dartsOnBoard, lastPixels: this.lastPixels, pair: this.pair };
+    this.occ = this.occ && new Uint8Array(this.occ.length); this.segs = []; this.dartPx = []; this.dartMem = []; this.dartsOnBoard = 0; this.regions = [];
+    this.setFrameTransform(data, E);
+    this.pair = { cur: data, ref: this.emptyRef, T: E.T, raw: M.changed ? { cur: M.a, ref: M.b } : null };
+    const missing = 3 - (this.roundDarts || 0);
+    let dets;
+    this.revealing = true;
+    try { dets = this.analyse(missing); } finally { this.revealing = false; }
+    // klar ein Pfeil, steht still (keine Hand mehr) und war vor dem ersten Pfeil der Aufnahme nicht da
+    const fresh = dets.filter((d) => d.conf >= 0.3 && d.axis.elong >= 2.5 && (!this.prevFrame || this.settled(d.pixelList)) &&
+      this.differShare(data, VS.img, d.pixelList) >= this.opts.pulledChanged).slice(0, missing);
+    if (!fresh.length) {
+      Object.assign(this, { occ: saved.occ, segs: saved.segs, dartPx: saved.dartPx, dartMem: saved.dartMem, regions: saved.regions, dartsOnBoard: saved.n, lastPixels: saved.lastPixels, pair: saved.pair });
+      return null;
+    }
+    // feines Bild und Spitzenmodell wie bei einem neuen Pfeil, gegen die leere Scheibe
+    this.takeFine();
+    const rf = this.refFine; this.refFine = this.emptyFine;
+    for (const det of fresh) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det); }
+    this.refFine = rf;
+    const events = [];
+    for (const det of fresh) {
+      const id = this.dartId = (this.dartId || 0) + 1;
+      this.regions.push(det.bbox); this.segs.push({ tip: det.tipPx, far: det.far, conf: det.conf }); this.dartPx.push(det.pixelList);
+      this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id, model: !!(det.model && det.model.used) }));
+      this.markOcc(det.pixelList);
+      this.roundDarts = (this.roundDarts || 0) + 1;
+      const { pixelList, ...rest } = det;
+      rest.reasons = ['erst nach dem Ziehen der anderen Pfeile frei', ...rest.reasons];
+      events.push({ type: 'dart', ...rest, id, late: true, noise: this.noiseFine });
+    }
+    this.dartsOnBoard = this.dartMem.length;
+    this.lastRefBefore = this.emptyRef; this.lastRawBefore = rawOf.get(this.emptyRef) || this.emptyRef; this.lastFineBefore = this.emptyFine;
+    this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
+    this.bigMotion = false; this.status = 'bereit';
+    return events;
+  }
 
   /**
    * Letztes ruhiges Bild mit den Pfeilen vor der Entnahme (für den Export, seit v65): beim Warten aufs Ziehen das letzte
@@ -1430,7 +1537,7 @@ export class DartDetector {
     // ein wenig Licht- oder Schärfeunterschied darf es geben, aber keine großflächige Veränderung
     if (this.matchShare(cur, E.img) < 0.9) return false;
     this.setEmpty(old); this.ref = old; this.refRaw = rawOf.get(old) || old; this.refFine = null; this.emptyFine = null;
-    this.clearPull();
+    this.clearPull(); this.emptyVisits = 0; // seit v68: ungeprüftes Leerbild
     this.checkNow = true; this.hadMotion = true; this.lastEval = null;
     return true;
   }
@@ -1443,6 +1550,8 @@ export class DartDetector {
     // Pfeile entfernt?
     const took = this.checkTakeout(data, raw, E);
     if (took) {
+      // seit v68: kein Entnahme, sondern ein beim Ziehen frei gewordener Pfeil (hiddenLeft)
+      if (took.events) return took.events;
       // Nicht im selben Bild weitersuchen: Vielleicht ist noch die Hand zu sehen. Steckt schon ein neuer Pfeil,
       // findet ihn die nächste Auswertung.
       if (!took.done) { this.lastEval = null; this.stable = 0; this.checkNow = true; }
@@ -1549,6 +1658,8 @@ export class DartDetector {
       // seit v65 mit Anteil der veränderten Bildpunkte und Rauschpegel (für den Export)
       return [...events, { type: 'unclear', fraction: frac, noise: this.evalNoise }];
     }
+    // seit v68: Bild vor dem ersten Pfeil der Aufnahme (für hiddenLeft und leftOver)
+    if (!this.visitStart) this.visitStart = this.lastRefBefore;
     for (const det of dets) {
       if (this.dartsOnBoard >= 3) { det.conf = Math.min(det.conf, 0.4); det.reasons.push('mehr als drei Pfeile'); }
       this.dartsOnBoard++;
@@ -2160,6 +2271,10 @@ export class DartDetector {
    * Jetzt: Sieht ein Fleck nach der Entnahme genauso aus wie vor dem Ziehen (oldRefs), ist er ein alter Pfeil. Er kommt nur in
    * die Referenz, nicht ins Leerbild. Wird er gezogen, sieht die Stelle wieder wie das Leerbild aus und zählt nicht.
    * Gilt nur, bis die Scheibe einmal leer war. Liefert true, wenn etwas übernommen wurde.
+   * Seit v68 (ghostGuard, Export v67): oldRefs enthält auch das Bild vor dem ersten Pfeil der Aufnahme (in 6pqs3 verdeckte ein
+   * Pfeil die Stelle vor dem Ziehen, danach zählte der Geist eines gezogenen Pfeils als D1 92 %). Bleibt derselbe Fleck nach
+   * der nächsten Entnahme wieder übrig (ghostRepeat), kommt er auch ins Leerbild: Dann ist das Leerbild dort falsch (im Export
+   * v67 viermal hintereinander derselbe Geist), oder ein Pfeil steckt seit zwei Aufnahmen und gehört praktisch zur Scheibe.
    */
   leftOver(data, raw) {
     const old = this.oldRefs;
@@ -2175,6 +2290,20 @@ export class DartDetector {
       for (const p of px) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const q = p + dy * w + dx; if (q >= 0 && q < w * h) sel[q] = 1; }
     }
     if (!any) return false;
+    if (this.opts.ghostGuard) {
+      const prev = this.leftPrev;
+      let n = 0, both = 0;
+      if (prev) for (let p = 0; p < sel.length; p++) if (sel[p]) { n++; if (prev[p]) both++; }
+      if (n && both >= this.opts.ghostRepeat * n) {
+        this.patchRefs(sel, data, raw, true);
+        this.leftPrev = null;
+        this.note('übrig gebliebener Fleck wie nach der letzten Entnahme: ins Leerbild');
+        return true;
+      }
+      const acc = sel.slice();
+      if (this.leftSel) for (let p = 0; p < acc.length; p++) { if (this.leftSel[p]) acc[p] = 1; }
+      this.leftSel = acc;
+    }
     this.patchRefs(sel, data, raw, false);
     return true;
   }

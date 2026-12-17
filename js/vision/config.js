@@ -69,6 +69,22 @@ export const DETECTOR = {
   // Alter Pfeil steckt nach der Entnahme noch (seit v63, `leftOver` in detector.js): Ein Fleck, der schon vor dem Ziehen so
   // aussah (höchstens pulledNewMax anders), ist kein neuer Pfeil und kommt nie ins Leerbild
   leftOver: true, // false = aus (Vergleichsmessung `rest=0`)
+  // Pfeil wird beim Ziehen frei (seit v68, `hiddenLeft` in detector.js; echter Export v67, 95okd): Sind alle bekannten Pfeile
+  // einer Aufnahme mit weniger als 3 Darts gezogen und steckt noch ein klar pfeilförmiger Fleck, der vor dem ersten Pfeil der
+  // Aufnahme nicht da war, zählt er als fehlender Dart. Bis v67 galt das als Entnahme, er zählte als Abpraller (0) und kam
+  // über absorbPulled ins Leerbild. Nicht in der ersten Aufnahme nach einem ungeprüften Leerbild (Kamerastart, „Pfeile
+  // entfernt“): Dort sieht ein gezogener Pfeil aus dem Leerbild genauso aus. Nicht nach Bust, Finish oder „Aufnahme beenden“.
+  revealLeft: true, // false = wie bis v67 (Vergleichsmessung `freigelegt=0`)
+  // Geist-Schutz (seit v68, `leftOver`; Export v67, obiv6): Ein Fleck nach der Entnahme, der schon vor dem ersten Pfeil der
+  // Aufnahme so aussah, ist kein neuer Pfeil (bis v67 nur „wie vor dem Ziehen“, das ein Pfeil davor verdecken kann). Bleibt
+  // derselbe Fleck nach der nächsten Entnahme wieder übrig (ghostRepeat seiner Fläche), ist das Leerbild dort falsch (Geist
+  // eines gezogenen Pfeils) und wird repariert
+  ghostGuard: true, // false = wie bis v67 (Vergleichsmessung `geist=0`)
+  ghostRepeat: 0.5,
+  // „Pfeile entfernt“ (seit v68, `rebaseSoon`): neues Leerbild erst aus dem rebaseCalm-ten ruhigen Bild in Folge, spätestens
+  // nach rebaseWaitMs. Das Antippen wackelt das Handy (Export v67: Bild 3 px verschoben, danach ein Phantom)
+  rebaseCalm: 3, // 0 = sofort das letzte Bild wie bis v67 (Vergleichsmessung `knopf=0`)
+  rebaseWaitMs: 3000,
   // Neues Leerbild gegenüber der Kalibrierung (seit v55, `setEmpty` in detector.js): Hat sich die Lage um mehr als 1 px
   // bewegt (Stativ angestoßen), bis zu trackRepeat weitere Durchläufe der Schätzung; einer allein bleibt bei 7 px auf
   // halbem Weg stehen (echter Export v52)
@@ -160,6 +176,10 @@ export const TIP_MODEL = { name: 'spitze-echt-2026-12-03', url: 'models/spitze-e
 /** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */
 export const DECISION = {
   confThreshold: 0.6, // Standard der Einstellung „Sicherheitsschwelle“: darunter offen bzw. Rückfrage
+  // Pfeil im Bot-Zug erkannt, der noch im Bot-Zug wieder weg ist (Entnahme): zählt nicht (seit v68, game.js). Bis v67 wurde
+  // er Dart 1 des Spielers, dessen erster echter Pfeil die Aufnahme dann mit 0, 0 beendete (Export v67, Phantom nach
+  // „Pfeile entfernt“). false = wie bis v67 (Vergleich im Spieltest `botzug=0`)
+  dropGoneDeferred: true,
   // Draht: Wahrscheinlichkeit, dass das Feld bei der gemessenen Unsicherheit der Spitze stimmt (kein fester mm-Abstand)
   wireNear: 0.93, // darunter Grund „nahe am Draht“
   wireDirect: 0.75, // darunter „direkt am Draht“
