@@ -52,6 +52,9 @@
   if (q.get('farbe') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.recolorNoise = 0; }
   // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
   if (q.get('ring') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.rimEmptyMm = 0; }
+  // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70;
+  // wirkt hier nicht: Jede Aufnahme beginnt mit rebase, also einem ungeprüften Leerbild, dort greift hiddenLeft nicht)
+  if (q.get('anstoss') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.knockTipMm = 0; }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];

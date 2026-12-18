@@ -83,6 +83,8 @@
   if (q.get('botzug') === '0') (await imp('js/vision/config.js')).DECISION.dropGoneDeferred = false;
   // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
   if (q.get('ring') === '0') (await imp('js/vision/config.js')).DETECTOR.rimEmptyMm = 0;
+  // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70)
+  if (q.get('anstoss') === '0') (await imp('js/vision/config.js')).DETECTOR.knockTipMm = 0;
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)

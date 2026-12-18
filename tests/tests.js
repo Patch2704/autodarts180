@@ -1290,8 +1290,8 @@ const stressLog = [];
     for (const { deg, r } of runs) { eq(r.phantom, 0, `${deg}° Phantom`); eq(r.noTakeout || 0, 0, `${deg}° Entnahme fehlt`); ok(r.missed <= 1, `${deg}° verpasst ${r.missed}`); }
   });
   // Spielablauf: Warten auf das Herausziehen darf nie hängen bleiben
-  const flow = () => {
-    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), det = new DartDetector();
+  const flow = (opts) => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h), det = new DartDetector(opts);
     let seed = 1;
     const frame = (darts, hand) => { const img = d3.addNoiseFast(darts.length ? d3.drawDarts(base, cam, darts) : base, 4, seed++); if (hand) for (let y = 400; y < 760; y++) for (let x = 120; x < 330; x++) { const i = (y * w + x) * 4; img.data[i] = 200; img.data[i + 1] = 150; img.data[i + 2] = 120; } return img; };
     det.setCalibration(cam.H, w, h);
@@ -1896,6 +1896,44 @@ const stressLog = [];
     const evs = []; const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
     for (let k = 0; k < 10; k++) evs.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, [a, c]), 4, 950 + k)).filter((e) => e.type === 'dart'));
     eq(evs.length, 1, 'neuer Pfeil'); ok(!evs[0].hit.bounce, `neuer Pfeil als Abpraller (${evs[0].reasons})`);
+  });
+  // Export v69 (x4sl2): Ein Abpraller stößt den T20 an, die Spitze bleibt, der Flight steht danach flacher. Seine alte Stelle
+  // sieht wieder leer aus („alle weg“), und hiddenLeft (v68) zählte ihn als neuen Dart. Seit v70: derselbe Pfeil, keine Entnahme
+  test('Abpraller stößt den einzigen steckenden Pfeil an: kein zweiter Dart, keine Entnahme, der nächste Pfeil zählt (seit v70)', () => {
+    const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => `${e.hit.label}${e.late ? ' spät' : ''}`).join(',') || 'keiner';
+    const play = (opts, tilt, handFirst) => {
+      const { det, run, hand, dart } = flow(opts), out = {};
+      // erste Aufnahme mit Entnahme: danach ist das Leerbild geprüft (hiddenLeft greift erst dann)
+      run([dart(-60, 20)]); det.awaitTakeout(); hand(); run([]);
+      out.first = det.emptyVisits;
+      const a = dart(8, 100), c = dart(20, 143), d = a.dir;
+      // angestoßen: Spitze bleibt, der Pfeil kippt um tilt (rad) zur Seite und flacher
+      const b = { ...a, dir: [d[0] * Math.cos(tilt) + d[2] * Math.sin(tilt), d[1] - 0.6 * tilt, d[2] * Math.cos(tilt) - d[0] * Math.sin(tilt)] };
+      const cam = d3.sideCamera(-23, 540, 960, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, 540, 960);
+      const ev = (darts) => { const e = []; for (let k = 0; k < 10; k++) e.push(...det.process(d3.addNoiseFast(d3.drawDarts(base, cam, darts), 4, 700 + k + darts.length * 20))); return e; };
+      out.a = lbl(ev([a]));
+      // Gegenprobe: Hand vor der Scheibe (Pfeil steckt noch) – dann kein Anstoß, sondern wie bis v69
+      if (handFirst) for (let k = 0; k < 3; k++) { const img = d3.addNoiseFast(d3.drawDarts(base, cam, [a]), 4, 660 + k); for (let y = 600; y < 900; y++) for (let x = 40; x < 260; x++) { const i = (y * 540 + x) * 4; img.data[i] = 200; img.data[i + 1] = 150; img.data[i + 2] = 120; } det.process(img); }
+      const kn = ev([b]);
+      out.knock = lbl(kn); out.took = kn.some((e) => e.type === 'takeout');
+      out.c = lbl(ev([b, c]));
+      det.awaitTakeout(); hand();
+      out.end = run([]).includes('takeout') || !det.awaitingTakeout;
+      return out;
+    };
+    const s = (o) => `${o.a} | angestoßen: ${o.knock}${o.took ? ', Entnahme' : ''} | danach ${o.c} | Entnahme am Ende ${o.end ? 'ja' : 'nein'}`;
+    const rows = [];
+    for (const tilt of [0.25, 0.4]) {
+      const p = play({ knockTipMm: 0 }, tilt), r = play({}, tilt);
+      rows.push(`${tilt} rad: wie bis v69 ${s(p)}; neu ${s(r)}`);
+      ok(p.first >= 1 && r.first >= 1, `erste Entnahme nicht erkannt (${p.first}/${r.first})`);
+      ok(p.knock !== 'keiner' || p.took, `Probe wie bis v69 (${tilt} rad): angestoßener Pfeil zählt oder beendet die Aufnahme (${s(p)})`);
+      ok(r.a === 'T20' && r.knock === 'keiner' && !r.took && r.c === 'S20' && r.end, `${tilt} rad: T20, nichts, S20, Entnahme am Ende (${s(r)})`);
+    }
+    const h0 = play({ knockTipMm: 0 }, 0.25, true), h1 = play({}, 0.25, true);
+    rows.push(`mit Hand davor: wie bis v69 ${s(h0)}; neu ${s(h1)}`);
+    ok(s(h0) === s(h1), `mit Hand vor der Scheibe wie bis v69 (${s(h0)} / ${s(h1)})`);
+    visionLog.push(`Pfeil angestoßen (Spitze bleibt): ${rows.join(' · ')}`);
   });
   // Echter Fall im Export v52 (q1xo4): Miss im Rand und D20 auf einmal, der D20 berührte mit dem Flight den ersten Pfeil
   // (Anteil an steckenden Pfeilen 0,13) und galt bis v54 als angestoßener alter Pfeil: verloren

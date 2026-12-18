@@ -882,6 +882,7 @@ export class DartDetector {
     else if (this.runMax) { if (this.runMax <= so.recolorThrowMax) this.throwRun = true; this.runMax = 0; }
     if (motion > 0.02) {
       this.bigMotion = true; // Hand oder Person vor der Scheibe
+      this.handSinceDart = true; // seit v70, für hiddenLeft: Ein angestoßener Pfeil kommt von einem Wurf, nie von einer Hand
       this.bigRun = (this.bigRun || 0) + 1;
       // seit v53: Besuch an der Scheibe verfolgen (Bild davor, Zahl der Bilder) für Pfeile, die schon im Leerbild steckten
       const o = this.opts;
@@ -1229,12 +1230,41 @@ export class DartDetector {
     let dets;
     this.revealing = true;
     try { dets = this.analyse(missing); } finally { this.revealing = false; }
+    // seit v70: Liegt die Spitze eines gefundenen Pfeils an der eines gerade „weg“ gemeldeten Pfeils dieser Aufnahme, ist es
+    // derselbe Pfeil, nur angestoßen (Export v69, x4sl2: Ein Abpraller stieß den T20 an, die Spitze blieb, der Flight stand
+    // danach flacher, seine alte Stelle sah wieder leer aus). Dann ist nichts gezogen: Erinnerung erneuern, keine Entnahme.
+    // Nur, wenn seit dem letzten gezählten Pfeil keine Hand vor der Scheibe war (x4sl2: Bewegung bis 1,5 %): Nach echtem Ziehen
+    // (ipwdn: bis 29,7 %) kann ein frei gewordener Pfeil dicht neben einem gezogenen stecken, der zählt wie bisher.
+    const kPx = this.handSinceDart ? 0 : (this.opts.knockTipMm || 0) * (this.pxPerMm || 0), knocked = new Map();
+    if (kPx) for (const det of dets) {
+      // nur, was klar wie ein Pfeil aussieht und stillsteht (sonst bliebe z. B. ein Rest nach dem Ziehen als „Pfeil“ stecken)
+      if (det.conf < 0.3 || det.axis.elong < 2.5 || (this.prevFrame && !this.settled(det.pixelList))) continue;
+      let best = -1, bd = kPx;
+      saved.segs.forEach((s, k) => {
+        if (!s || !s.tip || !saved.dartMem[k] || [...knocked.values()].includes(k)) return;
+        const d = Math.hypot(det.tipPx.x - s.tip.x, det.tipPx.y - s.tip.y);
+        if (d <= bd) { bd = d; best = k; }
+      });
+      if (best >= 0) knocked.set(det, best);
+    }
     // klar ein Pfeil, steht still (keine Hand mehr) und war vor dem ersten Pfeil der Aufnahme nicht da
-    const fresh = dets.filter((d) => d.conf >= 0.3 && d.axis.elong >= 2.5 && (!this.prevFrame || this.settled(d.pixelList)) &&
+    const fresh = dets.filter((d) => !knocked.has(d) && d.conf >= 0.3 && d.axis.elong >= 2.5 && (!this.prevFrame || this.settled(d.pixelList)) &&
       this.differShare(data, VS.img, d.pixelList) >= this.opts.pulledChanged).slice(0, missing);
-    if (!fresh.length) {
+    if (!fresh.length && !knocked.size) {
       Object.assign(this, { occ: saved.occ, segs: saved.segs, dartPx: saved.dartPx, dartMem: saved.dartMem, regions: saved.regions, dartsOnBoard: saved.n, lastPixels: saved.lastPixels, pair: saved.pair });
       return null;
+    }
+    if (knocked.size) {
+      // die bekannten Pfeile bleiben, die angestoßenen so, wie sie jetzt stecken (gegen die leere Scheibe gemerkt)
+      Object.assign(this, { occ: saved.occ, segs: saved.segs.slice(), dartPx: saved.dartPx.slice(), dartMem: saved.dartMem.slice(), regions: saved.regions, lastPixels: saved.lastPixels });
+      for (const [det, k] of knocked) {
+        const m = saved.dartMem[k];
+        this.markOcc(this.dartPx[k], -1); this.markOcc(det.pixelList);
+        this.segs[k] = { tip: det.tipPx, far: det.far, conf: det.conf }; this.dartPx[k] = det.pixelList;
+        if (this.regions.length === this.dartMem.length) { this.regions = this.regions.slice(); this.regions[k] = det.bbox; }
+        this.dartMem[k] = Object.assign(this.remember(det.pixelList, m.conf, E.T), { id: m.id, open: m.open, model: m.model, moved: true });
+      }
+      this.note(`Pfeil angestoßen, nicht gezogen (${knocked.size})`);
     }
     // feines Bild und Spitzenmodell wie bei einem neuen Pfeil, gegen die leere Scheibe
     this.takeFine();
@@ -1249,11 +1279,14 @@ export class DartDetector {
       this.markOcc(det.pixelList);
       this.roundDarts = (this.roundDarts || 0) + 1;
       const { pixelList, ...rest } = det;
-      rest.reasons = ['erst nach dem Ziehen der anderen Pfeile frei', ...rest.reasons];
-      events.push({ type: 'dart', ...rest, id, late: true, noise: this.noiseFine });
+      // neben einem angestoßenen Pfeil (seit v70): ein gewöhnlicher neuer Pfeil dieser Aufnahme, nichts wurde gezogen
+      if (!knocked.size) rest.reasons = ['erst nach dem Ziehen der anderen Pfeile frei', ...rest.reasons];
+      events.push({ type: 'dart', ...rest, id, late: !knocked.size, noise: this.noiseFine });
+      this.handSinceDart = false;
     }
     this.dartsOnBoard = this.dartMem.length;
-    this.lastRefBefore = this.emptyRef; this.lastRawBefore = rawOf.get(this.emptyRef) || this.emptyRef; this.lastFineBefore = this.emptyFine;
+    // Bild vor dem letzten Pfeil: für frei gewordene die leere Scheibe; nur angestoßen (seit v70): bleibt, wie es war
+    if (fresh.length) { this.lastRefBefore = this.emptyRef; this.lastRawBefore = rawOf.get(this.emptyRef) || this.emptyRef; this.lastFineBefore = this.emptyFine; }
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.bigMotion = false; this.status = 'bereit';
     return events;
@@ -1680,6 +1713,7 @@ export class DartDetector {
       this.learnDirection(det);
       delete det.pixelList;
       events.push({ type: 'dart', ...det, noise: this.evalNoise });
+      this.handSinceDart = false;
     }
     return events;
   }

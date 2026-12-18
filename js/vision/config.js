@@ -66,6 +66,11 @@ export const DETECTOR = {
   rimEmptyMm: 200, // 0 = aus (Vergleichsmessung `ring=0`)
   rimOuterMin: 0.005,
   rimQuadMin: 0.001,
+  // Pfeil angestoßen statt gezogen (seit v70, Export v69 x4sl2): Ein Abpraller stieß den T20 an, die Spitze blieb, der Flight
+  // stand danach flacher. Seine alte Stelle sah wieder leer aus („alle Pfeile weg“), und hiddenLeft (v68) zählte ihn als
+  // neuen Dart (T20 97 %, Soll Miss). Jetzt gilt ein dort gefundener Pfeil, dessen Spitze höchstens knockTipMm neben der
+  // eines gerade „weg“ gemeldeten Pfeils liegt, als derselbe Pfeil in neuer Lage: kein Dart, keine Entnahme.
+  knockTipMm: 5, // 0 = aus (Vergleichsmessung `anstoss=0`)
   // Pfeil steckte schon im Leerbild (beim Kamerastart) und wird gezogen (seit v53, `absorbPulled` in detector.js): Fleck,
   // der sich beim Besuch an der Scheibe verändert hat (an mindestens pulledChanged der Stellen anders als davor) und schon
   // im ersten ruhigen Bild danach so aussah (höchstens pulledNewMax anders), ins Leerbild übernehmen. Nur bis pulledWindow Bilder
