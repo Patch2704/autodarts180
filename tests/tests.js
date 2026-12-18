@@ -643,6 +643,58 @@ test('Vision: gedrehte Halterung neben der Scheibe – kein Miss, kein Phantom n
     ok(o.took, `${n}: Entnahme erkannt (${s(o)})`);
   }
 });
+// LED-Ring mit vier Armen und Halterungen am Rand der Scheibe (seit v69; Export v68 ab dsbzw): Ring 255–280 mm (gleichmäßig,
+// eine Drehung ändert ihn nicht), Arme 228–300 mm, Halterung (Fuß mit Schraube) 204–228 mm, alles um deg gedreht
+function drawRim(img, H, w, h, deg) {
+  const Hi = invertH([H[0] * w, H[1] * w, H[2] * w, H[3] * h, H[4] * h, H[5] * h, H[6], H[7], H[8]]), d = img.data;
+  const dirs = [0, 1, 2, 3].map((k) => { const a = ((deg + 90 * k) * Math.PI) / 180; return [Math.cos(a), Math.sin(a)]; });
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const b = applyH(Hi, x + 0.5, y + 0.5), r = Math.hypot(b.x, b.y), i = (y * w + x) * 4;
+    if (!(r > 200 && r < 300)) continue;
+    let v = -1;
+    if (r > 255 && r < 280) v = 58;
+    for (const [ux, uy] of dirs) {
+      const t = b.x * ux + b.y * uy, s = -b.x * uy + b.y * ux;
+      if (t >= 228 && t <= 300 && Math.abs(s) <= 9) v = Math.abs(Math.abs(s) - 4.5) < 0.8 || Math.abs(s) < 0.6 ? 38 : 72;
+      else if (t >= 204 && t < 228 && Math.abs(s) <= 7) v = Math.hypot(t - 214, s) < 2.5 ? 160 : 64;
+    }
+    if (v >= 0) { d[i] = v; d[i + 1] = v + 2; d[i + 2] = v + 6; }
+  }
+  return img;
+}
+test('Vision: LED-Ring beim Ziehen verdreht, Halterung am Rand – Scheibe gilt als leer, neues Leerbild (seit v69)', () => {
+  const { frame, Hc } = sideScene((img, H, w, h, deg) => drawRim(img, H, w, h, deg ?? 45));
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(6, 1), len: 0.05 }, C = { ...targetPoint(3, 1), len: 0.05 };
+  const make = (opts) => { const det = new DartDetector(opts); const f = frame([], 45); det.setCalibration(Hc, f.width, f.height); det.process(f); return det; };
+  const run = (det, img, n) => { let evs = []; for (let k = 0; k < n; k++) evs = evs.concat(det.process(img)); return evs; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const hand = (img) => { const f = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height); for (let i = 0; i < f.data.length; i += 4) f.data[i] = 255 - f.data[i]; return f; };
+  // zwei Aufnahmen; bei jedem Ziehen dreht sich der Ring um 1,5° weiter (wie im Export v68: Arme einige Millimeter verschoben)
+  const play = (opts) => {
+    const det = make(opts), out = { darts: [], after: [], fresh: [] };
+    let deg = 45;
+    for (const D of [A, B]) {
+      out.darts.push(lbl(run(det, frame([D], deg), 8)));
+      det.awaitTakeout();
+      const before = det.emptyRef;
+      deg += 1.5;
+      const t = [...run(det, hand(frame([], deg)), 3), ...run(det, frame([], deg), 14)];
+      out.took = (out.took ?? true) && t.some((e) => e.type === 'takeout') && !det.awaitingTakeout;
+      out.after.push([...new Set(t.filter((e) => e.type !== 'waiting-takeout').map((e) => e.type))].join(','));
+      out.fresh.push(det.emptyRef !== before);
+    }
+    out.c = lbl(run(det, frame([C], deg), 8));
+    return out;
+  };
+  const s = (o) => `Pfeile ${o.darts.join(' ')} | nach dem Ziehen ${o.after.join(' / ')} | neues Leerbild ${o.fresh.map((f) => (f ? 'ja' : 'nein')).join(' ')} | Entnahmen ${o.took ? 'ja' : 'nein'} | danach ${o.c}`;
+  const p = play({ rimEmptyMm: 0 }), r = play({});
+  visionLog.push(`Ring beim Ziehen je 1,5° gedreht: wie bis v68 ${s(p)}; neu ${s(r)}`);
+  // wie bis v68 stört die Halterung: nach dem Ziehen „unklar“ oder zurückgestellt („moving“), Phantom oder fehlende Entnahme
+  ok(p.after.some((a) => /unclear|dart|moving/.test(a)) || p.darts.join() !== 'S20,S6' || !p.took, `Probe wie bis v68: Halterung stört (${s(p)})`);
+  ok(r.darts.join() === 'S20,S6' && r.c === 'S3', `echte Pfeile S20, S6, S3 (${s(r)})`);
+  ok(r.took && r.after.every((a) => !/unclear|dart/.test(a)), `nach dem Ziehen kein „unklar“, kein Phantom (${s(r)})`);
+  ok(r.fresh.every(Boolean), `nach jedem Ziehen neues Leerbild (${s(r)})`);
+});
 test('Vision: Licht fällt anders, ein weißes Feld wird heller – kein Pfeil, echte Pfeile dort zählen (seit v60)', () => {
   // Exporte v45 und v58: ein weißes Feld wird rund 8 % heller (Belichtung), v52–v59: gelber (LED-Ring verrutscht), ohne Pfeil.
   // Hier heller: Das Weiß der Simulation ist schon gelblich, gelber erklärt sie dort als Schatten.

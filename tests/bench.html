@@ -40,6 +40,8 @@
   // freigelegt=0: beim Ziehen frei gewordener Pfeil, geist=0: Fleck von vor der Aufnahme, beides wie bis v67 (Vergleich, seit v68)
   if (q.get('freigelegt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.revealLeft = false; }
   if (q.get('geist') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.ghostGuard = false; }
+  // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
+  if (q.get('ring') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.rimEmptyMm = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

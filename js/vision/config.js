@@ -54,6 +54,18 @@ export const DETECTOR = {
   // Kommt in derselben Auswertung ein neuer Fleck auf der Scheibe dazu (Einschlag erschüttert den Ring), nur Flecken, deren
   // Umriss mindestens so weit von ihm und von steckenden Pfeilen entfernt ist (ein Flight ragt bis etwa 50 mm über das Barrel)
   outsideGapMm: 60,
+  // LED-Ring verdreht (seit v69, Export v68): Seine Halterung am Rand der Scheibe (210–222 mm) zählte als Fleck „auf der
+  // Scheibe“. Nach jeder Entnahme blieb deshalb ein Bild „unklar“ statt „leer“, das Leerbild wurde nicht mehr erneuert und
+  // der erste Pfeil jeder Aufnahme zweimal zurückgestellt (1,4 s statt 0,4 s). Jetzt gilt bei leerer Scheibe, wenn sich
+  // zugleich neben der Scheibe (ab 222 mm) rundum etwas verändert hat (zusammen mindestens rimOuterMin der ROI, dort
+  // 2,2–3,3 %, und in mindestens drei der vier Viertel um die Scheibe je rimQuadMin: alle vier Arme), ein Fleck mit weniger
+  // als 12 Bildpunkten bis rimEmptyMm wie einer neben der Scheibe (strengerer Kantenvergleich, verschobener Gegenstand
+  // möglich). Ohne die Viertel reichte schon der Flight eines einzelnen Miss-Pfeils im Zahlenring für die 0,5 %: In den
+  // Exporten v40–v65 gingen so 6 echte Miss (Spitze 185–213 mm) verloren. Die Spitze eines zählenden Pfeils liegt immer
+  // innerhalb von 170 mm.
+  rimEmptyMm: 200, // 0 = aus (Vergleichsmessung `ring=0`)
+  rimOuterMin: 0.005,
+  rimQuadMin: 0.001,
   // Pfeil steckte schon im Leerbild (beim Kamerastart) und wird gezogen (seit v53, `absorbPulled` in detector.js): Fleck,
   // der sich beim Besuch an der Scheibe verändert hat (an mindestens pulledChanged der Stellen anders als davor) und schon
   // im ersten ruhigen Bild danach so aussah (höchstens pulledNewMax anders), ins Leerbild übernehmen. Nur bis pulledWindow Bilder

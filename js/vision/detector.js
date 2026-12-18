@@ -563,12 +563,17 @@ export class DartDetector {
     this.inside = new Uint8Array(w * h);
     // onBoard: Scheibe mit Rand (bis 230 mm); sie verschiebt sich nie gegen die Referenz und erklärt in movedObject nichts
     this.onBoard = new Uint8Array(w * h);
+    // insideNear (seit v69): Scheibe ohne äußeren Rand (bis rimEmptyMm), für Flecken bei leerer Scheibe und verdrehtem Ring
+    const rimR = this.opts.rimEmptyMm || 0;
+    this.insideNear = rimR ? new Uint8Array(w * h) : null;
+    this.boardMid = applyH(this.Hpx, 0, 0); // Bull im Bild, für die Viertel um die Scheibe (rimMode)
     for (const p of roi) {
       const b = applyH(this.Hinv, p % w, (p / w) | 0);
       if (!Number.isFinite(b.x)) continue;
       const r2 = b.x * b.x + b.y * b.y;
       if (r2 <= 222 * 222) this.inside[p] = 1;
       if (r2 <= 230 * 230) this.onBoard[p] = 1;
+      if (rimR && r2 <= rimR * rimR) this.insideNear[p] = 1;
     }
     // Bewegungskontrolle nur auf der Scheibe selbst (Personen, Monitore daneben stören nicht)
     this.boardIdx = Int32Array.from(roi.filter((p, k) => { if (k % 3) return false; const b = applyH(this.Hinv, p % w, (p / w) | 0); return Number.isFinite(b.x) && b.x * b.x + b.y * b.y <= 230 * 230; }));
@@ -2121,12 +2126,18 @@ export class DartDetector {
     const thrMean = Math.min(this.opts.diffThreshold, Math.max(this.opts.minDiffThreshold, 4 * med + 2));
     this.maskThr = thrMean;
     this.lowThr = Math.min(18, Math.max(10, 3.5 * med + 2));
-    let count = 0;
+    let count = 0, outer = 0;
+    const inside = this.inside, quad = [0, 0, 0, 0], c0 = this.boardMid || { x: 0, y: 0 };
     for (let k = 0; k < roi.length; k++) {
       const p = roi[k];
       // die Bilder sind schon geglättet, hier nur noch einzelne Ausreißer unterdrücken
-      if (2 * diff[p] + diff[p - w] + diff[p - 1] + diff[p + 1] + diff[p + w] > 6 * thrMean) { mask[p] = 1; count++; }
+      if (2 * diff[p] + diff[p - w] + diff[p - 1] + diff[p + 1] + diff[p + w] > 6 * thrMean) {
+        mask[p] = 1; count++;
+        if (!inside[p]) { outer++; quad[(p % w > c0.x ? 1 : 0) + ((p / w | 0) > c0.y ? 2 : 0)]++; }
+      }
     }
+    // veränderte Bildpunkte neben der Scheibe (ab 222 mm), gesamt und je Viertel um die Scheibe, für rimMode (seit v69)
+    this.maskOuter = outer; this.maskOuterQ = quad;
     return count;
   }
 
@@ -2134,7 +2145,7 @@ export class DartDetector {
    * Anteil der Pixel, die sich nicht durch minimal verschobene oder anders scharfe Kanten erklären lassen:
    * Ihre Farbe kommt in der 5×5-Umgebung der Referenz nicht vor. Kantenreste ≈ 0, Pfeile deutlich mehr.
    */
-  unexplained(px) {
+  unexplained(px, inside = this.inside) {
     const { w, cur, refImg } = this, step = Math.max(1, Math.floor(px.length / 300)), M = 10;
     let n = 0, out = 0;
     for (let k = 0; k < px.length; k += step) {
@@ -2142,7 +2153,7 @@ export class DartDetector {
       for (let c = 0; c < 3; c++) {
         const v = cur[i + c];
         let lo = 255, hi = 0;
-        const r = this.inside[px[k]] ? 2 : 4; // LED-Arme liegen näher an der Kamera und verschieben sich stärker
+        const r = inside[px[k]] ? 2 : 4; // LED-Arme liegen näher an der Kamera und verschieben sich stärker
         for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const q = refImg[i + c + (dy * w + dx) * 4]; if (q < lo) lo = q; if (q > hi) hi = q; }
         if (v < lo - M || v > hi + M) { out++; break; }
       }
@@ -2188,9 +2199,21 @@ export class DartDetector {
     return false;
   }
 
+  /**
+   * Ring verdreht (seit v69, Export v68): Scheibe leer und neben ihr viel verändert. Dann gilt die Halterung am Rand
+   * (bis 222 mm) nicht als Fleck auf der Scheibe, sondern wird wie die Arme daneben geprüft (insideNear statt inside).
+   */
+  rimMode() {
+    if (!this.insideNear || this.dartsOnBoard || !this.maskOuterQ || !(this.maskOuter >= this.opts.rimOuterMin * this.roi.length)) return false;
+    // rundum: in mindestens drei der vier Viertel um die Scheibe (ein einzelner Pfeil neben der Scheibe liegt in einem)
+    const q = this.opts.rimQuadMin * this.roi.length;
+    return this.maskOuterQ.filter((n) => n >= q).length >= 3;
+  }
+
   /** Zusammenhängende Regionen der Maske, größte zuerst */
   components() {
     const { mask, w, h } = this;
+    const near = this.rimMode() ? this.insideNear : this.inside;
     const seen = new Uint8Array(w * h);
     const comps = [];
     const stack = new Int32Array(w * h);
@@ -2214,8 +2237,8 @@ export class DartDetector {
       // Neben der Scheibe (LED-Arme, Wand) müssen Veränderungen eindeutig neu sein: Die Arme liegen näher an der
       // Kamera und verschieben sich beim Wackeln stärker. Herausragende Flights sind klar neu.
       let inside = 0;
-      for (const p of px) inside += this.inside[p];
-      if (this.unexplained(px) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut) && !(inside < 12 && this.movedObject(px))) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
+      for (const p of px) inside += near[p];
+      if (this.unexplained(px, near) >= (inside >= 12 ? this.opts.minUnexplained : this.opts.minUnexplainedOut) && !(inside < 12 && this.movedObject(px))) comps.push({ px, bbox: { minX, minY, maxX, maxY } });
     }
     return comps.sort((a, b) => b.px.length - a.px.length);
   }
