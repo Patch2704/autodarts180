@@ -1935,6 +1935,39 @@ const stressLog = [];
     ok(s(h0) === s(h1), `mit Hand vor der Scheibe wie bis v69 (${s(h0)} / ${s(h1)})`);
     visionLog.push(`Pfeil angestoßen (Spitze bleibt): ${rows.join(' · ')}`);
   });
+  // Export v70 (uu8nm/3, im Abspieltest T8 statt Miss): Ein steckender Pfeil verdeckt die Mitte des neuen, Flight und Barrel
+  // sind zwei Flecken. Die Lücke galt als Schatten, das Barrel blieb liegen, die Achse lag quer über dem Flight
+  test('Barrel hinter einem steckenden Pfeil gehört zum Flight davor, ein Teil hinter einem Schatten nicht (seit v71)', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 });
+    // Flight 24 × 22 px, 28 px Lücke (ganz „Schatten“), Barrel 4 × 40 px genau in Pfeilrichtung darunter
+    const teil = (x0, y0, bw, bh) => { const px = []; for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) px.push(y * w + x); return { px, bbox: { minX: x0, minY: y0, maxX: x0 + bw - 1, maxY: y0 + bh - 1 }, dark: false }; };
+    const merged = (opts, hidden) => {
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      const fl = teil(258, 400, 24, 22), ba = teil(268, 450, 4, 40);
+      det.mask.fill(0); for (const c of [fl, ba]) for (const p of c.px) det.mask[p] = 1;
+      det.shade = new Uint8Array(w * h); det.occ = new Uint8Array(w * h);
+      // steckender Pfeil: Streifen quer durch die Lücke, `hidden` ihrer Höhe
+      for (let y = 422; y < 450; y++) for (let x = 230; x < 310; x++) { const p = y * w + x; det.shade[p] = 1; if (y < 422 + 28 * hidden) det.occ[p] = 1; }
+      det.dartsOnBoard = hidden ? 1 : 0;
+      return det.mergeParts([fl, ba]).merged.length === 2;
+    };
+    ok(merged({}, 1), 'Barrel hinter dem steckenden Pfeil nicht angehängt');
+    ok(!merged({ shadowOcc: 0 }, 1), 'Probe wie bis v70: Lücke gilt als Schatten');
+    ok(!merged({}, 0), 'Schatten ohne steckenden Pfeil davor bleibt ein Schatten');
+    ok(!merged({}, 0.15), 'Schatten, der einen steckenden Pfeil nur streift, bleibt ein Schatten');
+  });
+  test('Pfeil in der Gruppe: Achse nicht quer zur gelernten Pfeilrichtung über den Flight (Reihe 5301, seit v71)', () => {
+    const play = (opts) => { const m = new Map(); d3.simulate({ deg: -20, tilt: 0, visits: 3, seed: 5301, style: { ...d3.REAL_SCENARIOS[2][1], pull: 'sure' }, detectorOpts: opts, log: ({ v, k, t, ev }) => m.set(`${v}/${k}`, { want: scoreAt(t.x, t.y).label, got: ev.hit.label, conf: ev.conf }) }); return m; };
+    const now = play({}), old = play({ shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 }), txt = (e) => (e ? `${e.got} ${Math.round(e.conf * 100)} %` : 'nichts'), rows = [];
+    for (const key of ['1/1', '1/2']) {
+      const a = old.get(key), b = now.get(key); rows.push(`${(b || a).want}: wie bis v70 ${txt(a)}, jetzt ${txt(b)}`);
+      ok(a && a.got !== a.want, `Probe wie bis v70 ${key}: falsches Feld (${txt(a)})`);
+      ok(b && b.got === b.want, `${key}: ${txt(b)} statt ${(b || a).want}`);
+    }
+    const sure = [...now.values()].filter((e) => e.conf >= 0.6 && e.got !== e.want);
+    ok(!sure.length, `falsch ohne Rückfrage: ${sure.map((e) => `${e.want} als ${txt(e)}`).join(', ')}`);
+    visionLog.push(`Achse quer zum Pfeil (Gruppe): ${rows.join(' · ')}`);
+  });
   // Echter Fall im Export v52 (q1xo4): Miss im Rand und D20 auf einmal, der D20 berührte mit dem Flight den ersten Pfeil
   // (Anteil an steckenden Pfeilen 0,13) und galt bis v54 als angestoßener alter Pfeil: verloren
   test('Zwei Pfeile auf einmal, einer im Rand neben der Scheibe, der andere berührt einen steckenden: der auf der Scheibe zählt (seit v55)', () => {

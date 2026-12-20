@@ -160,13 +160,15 @@ function elongation(pixels, w) {
 
 /**
  * Dominante Gerade (Hough): Richtung in 2°-Schritten, Abstand in 2-px-Klassen; die Gerade mit
- * den meisten Pixeln im ±4-px-Band. Liefert die Pixel in diesem Band.
+ * den meisten Pixeln im ±4-px-Band. Liefert die Pixel in diesem Band. Mit `dir` (Einheitsvektor) nur
+ * Geraden, deren Richtung dazu passt (Skalarprodukt ab `minDot`, seit v71).
  */
-function dominantLine(pixels, w, minExtent = 0) {
+function dominantLine(pixels, w, minExtent = 0, dir = null, minDot = 0) {
   const step = Math.max(1, Math.floor(pixels.length / 3000));
   const cands = [];
   for (let a = 0; a < 180; a += 2) {
     const t = (a * Math.PI) / 180, nx = -Math.sin(t), ny = Math.cos(t);
+    if (dir && Math.abs(ny * dir.x - nx * dir.y) < minDot) continue;
     const bins = new Map();
     for (let k = 0; k < pixels.length; k += step) {
       const p = pixels[k], d = Math.round(((p % w) * nx + ((p / w) | 0) * ny) / 2);
@@ -2867,15 +2869,17 @@ export class DartDetector {
     for (const m of merged) { const st = Math.max(1, Math.floor(m.px.length / 400)); for (let k = 0; k < m.px.length; k += st) { const p = m.px[k], dx = (p % w) - cs.x, dy = ((p / w) | 0) - cs.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = p; } } }
     if (best == null) return false;
     const x1 = best % w, y1 = (best / w) | 0, L = Math.hypot(cs.x - x1, cs.y - y1);
-    let out = 0, sh = 0;
+    // seit v71: Lücke hinter einem steckenden Pfeil (hid) ist kein Schatten
+    const occ = this.opts.shadowOcc > 0 && this.dartsOnBoard > 0 ? this.occ : null;
+    let out = 0, sh = 0, hid = 0;
     for (let t = 0; t <= L; t += 0.7) {
       const x = Math.round(x1 + ((cs.x - x1) * t) / L), y = Math.round(y1 + ((cs.y - y1) * t) / L), p = y * w + x;
       if (mask[p]) continue;
-      out++;
+      out++; if (occ && occ[p]) hid++;
       let f = 0; for (let o = -1; o <= 1 && !f; o++) for (let q = -1; q <= 1 && !f; q++) if (this.shade[p + o * w + q]) f = 1;
       sh += f;
     }
-    return out >= 4 && sh >= 0.5 * out;
+    return out >= 4 && sh >= 0.5 * out && !(occ && hid >= this.opts.shadowOcc * out);
   }
 
   /** Gruppe von Bildpunkten → Pfeil (Spitze, Feld, Konfidenz) oder null */
@@ -2891,8 +2895,15 @@ export class DartDetector {
       if (touchOcc > 3 && elongation(pixels, w) < 2.5) {
         // mind. gut die Hälfte eines ganzen Pfeils (ca. 140 mm) muss auf der Geraden liegen
         const exp = this.expectedDir(pixels[0] % w, (pixels[0] / w) | 0);
-        const line = dominantLine(pixels, w, exp && exp.len > 12 ? 0.55 * exp.len * 1.4 : 0);
-        if (line && line.inliers.length >= Math.max(minPx, 0.15 * pixels.length)) {
+        const minExt = exp && exp.len > 12 ? 0.55 * exp.len * 1.4 : 0, need = Math.max(minPx, 0.15 * pixels.length);
+        const along = this.opts.lineDirDot > 0 ? this.priorDir() : null;
+        let line = dominantLine(pixels, w, minExt);
+        // seit v71: quer zur gelernten Pfeilrichtung (Flightkante) → Gerade in Pfeilrichtung, wenn genug Bildpunkte darauf liegen
+        if (along && line && Math.abs(line.ny * along.x - line.nx * along.y) < this.opts.lineDirDot) {
+          const l2 = dominantLine(pixels, w, minExt, along, this.opts.lineDirNew || 0.8);
+          if (l2 && l2.inliers.length >= need) line = l2;
+        }
+        if (line && line.inliers.length >= need) {
           pixels = line.inliers; cluster = true;
           let x0 = w, y0 = this.h, x1 = 0, y1 = 0;
           for (const p of pixels) { const x = p % w, y = (p / w) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -3248,7 +3259,13 @@ export class DartDetector {
     // Gerade mit den meisten Pixeln.
     let lineAxis = false;
     if (elong < 2.4 && exp && exp.len > 12) {
-      const line = dominantLine(pixels, w, 0.75 * exp.len);
+      const along = this.opts.axisDirDot > 0 ? this.priorDir() : null;
+      let line = dominantLine(pixels, w, 0.75 * exp.len);
+      // seit v71 wie in groupToDart: nicht quer zur gelernten Pfeilrichtung
+      if (along && line && Math.abs(line.ny * along.x - line.nx * along.y) < this.opts.axisDirDot) {
+        const l2 = dominantLine(pixels, w, 0.75 * exp.len, along, this.opts.lineDirNew || 0.8);
+        if (l2 && l2.inliers.length >= 0.2 * n) line = l2;
+      }
       if (line && line.inliers.length >= 0.2 * n) {
         const lx = line.ny, ly = -line.nx;
         // Barrelstück auf einer Seite: schmaler Teil der Geraden, der nicht zum Flight gehört

@@ -44,6 +44,8 @@
   if (q.get('ring') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.rimEmptyMm = 0; }
   // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70)
   if (q.get('anstoss') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.knockTipMm = 0; }
+  // quer=0: verdeckt ein steckender Pfeil die Mitte des neuen, Pfeilachse wie bis v70 auch quer über dem Flight (Vergleich, seit v71)
+  if (q.get('quer') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); Object.assign(DETECTOR, { shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 }); }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

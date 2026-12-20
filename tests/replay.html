@@ -55,6 +55,8 @@
   // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70;
   // wirkt hier nicht: Jede Aufnahme beginnt mit rebase, also einem ungeprüften Leerbild, dort greift hiddenLeft nicht)
   if (q.get('anstoss') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); DETECTOR.knockTipMm = 0; }
+  // quer=0: verdeckt ein steckender Pfeil die Mitte des neuen, Pfeilachse wie bis v70 auch quer über dem Flight (Vergleich, seit v71)
+  if (q.get('quer') === '0') { const { DETECTOR } = await import(`${base || '..'}/js/vision/config.js`); Object.assign(DETECTOR, { shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 }); }
   async function run(buffers) {
     out.textContent = `Stand: ${base ? 'veröffentlicht (dist)' : 'aktuell'} · Schwelle ${pct(thr)}${opts.tipNet ? ` · mit Spitzenmodell${q.get('modellUrl') ? ` ${q.get('modellUrl').split('/').pop()}` : ''}${q.get('draht') === '0' ? ' (ohne Drahtfälle)' : ''}` : ''}\n`;
     const results = [];

@@ -71,6 +71,18 @@ export const DETECTOR = {
   // neuen Dart (T20 97 %, Soll Miss). Jetzt gilt ein dort gefundener Pfeil, dessen Spitze höchstens knockTipMm neben der
   // eines gerade „weg“ gemeldeten Pfeils liegt, als derselbe Pfeil in neuer Lage: kein Dart, keine Entnahme.
   knockTipMm: 5, // 0 = aus (Vergleichsmessung `anstoss=0`)
+  // Ein steckender Pfeil verdeckt die Mitte des neuen (seit v71, Export v70 uu8nm/3 im Abspieltest): Flight und Barrel sind
+  // zwei getrennte Flecken. (1) Die Lücke galt als Schatten, das Barrel wurde nicht angehängt. Liegt mindestens der Anteil
+  // shadowOcc der Lücke auf steckenden Pfeilen, ist sie kein Schatten (Exporte v34–v70: echte Schatten höchstens 6 %,
+  // Teile hinter einem steckenden Pfeil 96–97 %). (2) Die Gerade mit den meisten Bildpunkten lag quer über dem Flight.
+  // Weicht sie so weit von der gelernten Pfeilrichtung ab (Skalarprodukt unter lineDirDot in einer Gruppe, unter axisDirDot
+  // beim einzelnen breiten Fleck), wird eine Gerade in Pfeilrichtung gesucht (ab lineDirNew) und genommen, wenn genug
+  // Bildpunkte darauf liegen. In Gruppen war eine Gerade unter 0,6 immer falsch (5 von 160), richtige lagen ab 0,69.
+  // Ohne gelernte Richtung (erste Pfeile) bleibt (2) aus. Vergleichsmessung `quer=0`: shadowOcc, lineDirDot, axisDirDot 0
+  shadowOcc: 0.3,
+  lineDirDot: 0.6,
+  axisDirDot: 0.5,
+  lineDirNew: 0.8,
   // Pfeil steckte schon im Leerbild (beim Kamerastart) und wird gezogen (seit v53, `absorbPulled` in detector.js): Fleck,
   // der sich beim Besuch an der Scheibe verändert hat (an mindestens pulledChanged der Stellen anders als davor) und schon
   // im ersten ruhigen Bild danach so aussah (höchstens pulledNewMax anders), ins Leerbild übernehmen. Nur bis pulledWindow Bilder
