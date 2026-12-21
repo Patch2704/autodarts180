@@ -1003,6 +1003,35 @@ test('Vision: Kamera wackelt dauernd – verteilte Veränderung gilt als ruhig, 
   const txt = r.det.takeTrace().map((e) => e[1]).join(' | ');
   ok(txt.includes('Wackeln, ') && txt.includes('Bewegung, '), `Ablauf trennt Wackeln und Bewegung: ${txt}`);
 });
+test('Vision: Pfeil, der wie Wackeln aussieht, wird ausgewertet, sobald das Bild so bleibt (seit v72)', () => {
+  // Echter Fall (Export v71 vom 21.12.2026, 15ute): Ein dünner, schräger S18 veränderte 0,21 % der Scheibe, aber keine Zelle
+  // über 29 %. Er galt beim Einschlag und in jeder regelmäßigen Prüfung als Wackeln und kam erst 13 s später mit dem nächsten
+  // Pfeil, in falscher Reihenfolge. Hier erzwungen: shakeCellShare über 1, dann ist keine Zelle dicht und jede kleine
+  // Veränderung gilt als Wackeln (die Bilder sind ohne Rauschen gleich)
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const play = (opts) => {
+    const det = new DartDetector({ shakeCellShare: 1.01, ...opts }), f0 = frame([]); det.setCalibration(Hc, f0.width, f0.height); det.process(f0);
+    const feed = (img, n) => {
+      const evs = [], kind = []; let at = -1;
+      for (let k = 0; k < n; k++) { const e = det.process(img); if (at < 0 && e.some((x) => x.type === 'dart')) at = k; evs.push(...e); kind.push(det.lastShake ? 'w' : det.lastMotion > det.opts.motionFraction ? 'b' : '-'); }
+      return { evs, kind: kind.join(''), at };
+    };
+    const leer = feed(f0, 15), a = feed(frame([A]), 40), b = feed(frame([A, B]), 40);
+    return { det, leer, a, b };
+  };
+  const alt = play({ shakeStay: 0 }), r = play({});
+  visionLog.push(`Pfeil wie Wackeln: bis v71 ${lbl(alt.a.evs)} / ${lbl(alt.b.evs)}; neu ${lbl(r.a.evs)} nach ${r.a.at} Bildern / ${lbl(r.b.evs)} nach ${r.b.at} (Bilder: ${r.a.kind.slice(0, 3)} ${r.b.kind.slice(0, 3)})`);
+  ok(alt.a.kind[0] === 'w' && alt.b.kind[0] === 'w', `Probe: Einschlag gilt als Wackeln (${alt.a.kind.slice(0, 3)}, ${alt.b.kind.slice(0, 3)})`);
+  ok(lbl(alt.a.evs) === 'keiner' && lbl(alt.b.evs) === 'keiner', `Probe: bis v71 bleiben die Pfeile liegen (${lbl(alt.a.evs)}, ${lbl(alt.b.evs)})`);
+  eq(lbl(r.leer.evs), 'keiner', 'leere Scheibe: kein Pfeil');
+  eq(lbl(r.a.evs), 'S20', 'erster Pfeil gefunden');
+  eq(lbl(r.b.evs), 'S3', 'zweiter Pfeil allein gefunden (richtige Reihenfolge)');
+  const lim = 12 + r.det.opts.stableFrames;
+  ok(r.a.at >= 0 && r.a.at <= lim && r.b.at >= 0 && r.b.at <= lim, `gefunden nach höchstens ${lim} Bildern (${r.a.at}, ${r.b.at})`);
+  ok(r.det.takeTrace().some((e) => e[1] === 'Veränderung bleibt, kein Wackeln'), 'Ablauf nennt die zweite Prüfung');
+});
 test('Vision: Startbild der Aufnahme zeigt nach dem Ziehen nie die alten Pfeile (seit v63)', () => {
   // Bis v62 blieb das ungeglättete Vergleichsbild stehen, wenn nach der Entnahme gleich der nächste Pfeil kam: Im Export
   // war das Startbild dann das letzte Bild der Aufnahme davor (6 von rund 420 echten Aufnahmen)

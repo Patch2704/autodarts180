@@ -15,6 +15,12 @@ export const DETECTOR = {
   shakeDense: 0.0001, // 0 = wie bis v65 (Vergleichsmessung `wackeln=0`)
   shakeCell: 16,
   shakeCellShare: 0.3,
+  // Seit v72 (Export v71 vom 21.12.2026, 15ute): Ein dünner Pfeil schräg zur Kamera sieht auch ruhig steckend manchmal wie
+  // verteiltes Wackeln aus (0,21 % verändert, keine Zelle über 29 %; in allen Exporten 11 von 2321 Pfeilbildern). Dann überging
+  // ihn auch die regelmäßige Prüfung alle 12 ruhigen Bilder, bis die nächste Bewegung kam (dort 13 s, danach zwei Pfeile auf
+  // einmal in falscher Reihenfolge). Wackeln vergeht, ein Pfeil bleibt: Sieht die Prüfung nur Wackeln, sieht sie stableFrames
+  // Bilder später noch einmal nach; hat sich das Bild bis dahin um höchstens shakeStay verändert, wird ausgewertet.
+  shakeStay: 0.0003, // 0 = wie bis v71 (Vergleichsmessung `bleibt=0`)
   shakeMax: 0.012, // darüber immer Bewegung (Hand, Person)
   // Seit v67 (Export v66 vom 15.12.2026: nach einem Aussetzer der Kamera blieben Grün dunkler, Rot kräftiger, Schwarz heller;
   // Weißabgleich und Tonwerte lassen sich in Safari nicht festhalten): Dann weicht jedes Bild überall vom alten Leerbild ab.

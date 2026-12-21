@@ -950,16 +950,23 @@ export class DartDetector {
     if (this.pullPre && !this.pullT && !this.dartsOnBoard && !this.awaitingTakeout && this.sinceBig <= this.opts.pulledWindow) { this.pullT = softImage(data.slice(), this.w, this.h); this.pullAge = 0; }
     // nach Bewegung sofort auswerten, sonst periodisch (falls ein Pfeil ohne messbare Bewegung landete)
     if (!this.hadMotion && !this.checkNow) {
-      if (this.stable % 12 !== 0) return [];
+      if (this.stable % 12 !== 0 && this.stable !== this.stayAt) return [];
       // beim Warten auf das Entfernen auch ohne neue Bewegung nachsehen (alle paar Sekunden)
       if (this.awaitingTakeout && this.stable % 24 === 0) this.lastEval = null;
       if (this.lastEval) {
         const m = this.motionFraction(data, this.lastEval);
         if (m < 0.0003) return []; // nichts Neues
-        if (so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense) return []; // seit v66: nur verteilt (Wackeln)
+        if (so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense) { // seit v66: nur verteilt (Wackeln)
+          // seit v72: … aber ein dünner Pfeil kann genauso aussehen. Wackeln vergeht, ein Pfeil bleibt: nach stableFrames
+          // Bildern noch einmal nachsehen und auswerten, wenn sich das Bild bis dahin nicht mehr verändert hat
+          if (!so.shakeStay) return [];
+          const last = this.stayImg;
+          if (!last || this.motionFraction(data, last) > so.shakeStay) { this.stayImg = data.slice(); this.stayAt = this.stable + so.stableFrames; return []; }
+          this.note('Veränderung bleibt, kein Wackeln');
+        }
       }
     }
-    this.hadMotion = false; this.checkNow = false;
+    this.hadMotion = false; this.checkNow = false; this.stayImg = null; this.stayAt = 0;
     this.lastEval = data.slice();
     // für recolor: seit der letzten Auswertung geworfen? letztes ruhiges Bild davor (ohne diese Angaben: wie nach einem Wurf)
     this.evalCtx = { throwRun: this.throwRun, calm: calmUse };

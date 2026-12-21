@@ -87,6 +87,8 @@
   if (q.get('anstoss') === '0') (await imp('js/vision/config.js')).DETECTOR.knockTipMm = 0;
   // quer=0: verdeckt ein steckender Pfeil die Mitte des neuen, Pfeilachse wie bis v70 auch quer über dem Flight (Vergleich, seit v71)
   if (q.get('quer') === '0') Object.assign((await imp('js/vision/config.js')).DETECTOR, { shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 });
+  // bleibt=0: Veränderung, die wie Wackeln aussieht, wie bis v71 auch dann nicht auswerten, wenn sie stehen bleibt (Vergleich, seit v72)
+  if (q.get('bleibt') === '0') (await imp('js/vision/config.js')).DETECTOR.shakeStay = 0;
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
@@ -299,6 +301,8 @@
     // Ablauf der Erkennung (seit v63): Einträge je Aufnahme, von der zweiten die letzten vor dem ersten Pfeil
     log(`Ablauf im Export: ${neu.map((r) => (r.trace ? `${r.trace.length} Einträge` : 'fehlt')).join(' · ')}${neu[1] && neu[1].trace ? `; vor der zweiten: ${neu[1].trace.filter((e) => e[0] <= neu[1].at + 50).slice(-14).map(([t, x, n]) => `${((t - neu[1].at) / 1000).toFixed(1)} s ${x}${n > 1 ? ` (${n}×)` : ''}`).join(' | ')}` : ''}`);
     // seit v68: Knopf „Pfeile entfernt“ im Ablauf
+    // seit v72: Wackeln, das stehen bleibt, wird ausgewertet (je Aufnahme: wie oft, und was danach kam)
+    log(`Wackeln bleibt im Ablauf: ${neu.map((r) => { const t = r.trace || [], i = t.map((e, k) => (/bleibt/.test(e[1]) ? k : -1)).filter((k) => k >= 0); return i.length ? i.map((k) => `${((t[k][0] - r.at) / 1000).toFixed(1)} s → ${t[k + 1] ? t[k + 1][1] : '–'}`).join(', ') : '0'; }).join(' · ')}`);
     log(`Knopf im Ablauf: ${neu.flatMap((r) => r.trace || []).filter((e) => /Knopf/.test(e[1])).map((e) => e[1]).join(' | ') || 'nichts'}`);
     // seit v65: Rauschpegel je Pfeil, Ringlage je Feld, Bilder „Veränderung ohne Pfeil“ und vor dem Ziehen (nur bei Abprallern, Darts von Hand oder unklar)
     log(`Export seit v65: ${neu.map((r) => `Rauschen ${r.steps.map((x) => (x.det && x.det.noise != null ? x.det.noise : '–')).join('/')}, Ringe je Feld ${r.calib && r.calib.pose && r.calib.pose.ringUse ? r.calib.pose.ringUse.filter((x) => x[4]).length : 'fehlt'}, unklar ${(r.unclear || []).length}, vor dem Ziehen ${r.pull && r.pull.image && r.pull.image.size > 1000 ? 'ja' : 'nein'}`).join(' · ')}`);
