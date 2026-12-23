@@ -274,6 +274,22 @@ test('X01: Korrektur mit Protokoll und Bust-Neubewertung', () => {
   ok(replay(m2).current.visits[0].bust, 'Bust nach Korrektur');
   eq(m2.legs[0].visits[0].darts.length, 1, 'Darts nach Bust entfernt');
 });
+test('X01: Dart des gerade beendeten Legs ändern, solange im neuen noch nichts geworfen ist (seit v75)', () => {
+  const zwei = () => createMatch({ settings: { startScore: 40, legsToWin: 2 }, players: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] });
+  const m = zwei(); addDart(m, parseLabel('D20'));
+  eq([m.legs.length, replay(m).legsTotal], [2, [1, 0]], 'Leg gewonnen, neues Leg angelegt');
+  replaceDart(m, 0, 0, 0, parseLabel('S20'));
+  eq([m.legs.length, replay(m).legsTotal, replay(m).current.rem, replay(m).currentPlayer], [1, [0, 0], [20, 40], 0], 'korrigiert: Leg läuft weiter');
+  addDart(m, parseLabel('D10'));
+  eq([m.legs.length, replay(m).legsTotal, m.legs[1].starter], [2, [1, 0], 1], 'danach richtig beendet, der andere beginnt');
+  deleteDart(m, 0, 0, 1);
+  eq([m.legs.length, replay(m).current.rem[0]], [1, 20], 'letzter Dart gelöscht: Leg wieder offen');
+  addDart(m, parseLabel('D10')); addDart(m, parseLabel('S1'));
+  let err = ''; try { replaceDart(m, 0, 0, 0, parseLabel('S5')); } catch (e) { err = e.message; }
+  ok(/aktuellen Legs/.test(err) && m.legs.length === 2 && m.legs[1].visits.length === 1, 'im neuen Leg schon geworfen: gesperrt, nichts verändert');
+  const e = createMatch({ settings: { startScore: 40, legsToWin: 1 }, players: [{ id: 'a', name: 'A' }] }); addDart(e, parseLabel('D20'));
+  eq(e.status, 'finished'); replaceDart(e, 0, 0, 0, parseLabel('S20')); eq([e.status, replay(e).current.rem[0]], ['running', 20], 'Match wieder offen');
+});
 test('X01: unsicher gezählter Dart: Markierung bleibt gespeichert, Bestätigen und Korrigieren nehmen sie weg (seit v43)', () => {
   const m = createMatch({ players: P2 });
   addDart(m, { ...D('S20'), source: 'camera', conf: 0.42, unsure: true, camId: 'k:1' });
@@ -1816,6 +1832,9 @@ const stressLog = [];
     eq(loopFps({ ready: true, stable: 0 }), LOOP.fps, 'Bewegung');
     eq(loopFps({ ready: true, stable: LOOP.idleAfter - 1 }), LOOP.fps, 'kurz ruhig');
     eq(loopFps({ ready: true, stable: LOOP.idleAfter }), LOOP.idleFps, 'lange ruhig');
+    eq(loopFps({ ready: true, stable: LOOP.sleepAfter - 1 }), LOOP.idleFps, 'noch nicht 2 min ruhig');
+    eq(loopFps({ ready: true, stable: LOOP.sleepAfter }), LOOP.sleepFps, '2 min ruhig, niemand spielt (seit v75)');
+    ok((LOOP.sleepAfter - LOOP.idleAfter) / LOOP.idleFps >= 110 && LOOP.cameraFps >= LOOP.fps, `Schlaftakt erst nach rund 2 min, Kamera liefert genug Bilder: ${JSON.stringify(LOOP)}`);
     eq(loopFps({ ready: false, stable: 500 }), LOOP.fps, 'Autofokus noch nicht fertig');
     eq(loopFps({ paused: true, stable: 0 }), LOOP.pausedFps, 'Pause');
     ok(LOOP.idleFps < LOOP.fps && LOOP.pausedFps <= LOOP.idleFps, 'Ruhe- und Pausetakt langsamer als normal');
@@ -2042,6 +2061,28 @@ const stressLog = [];
     ok(!merged({ shadowOcc: 0 }, 1), 'Probe wie bis v70: Lücke gilt als Schatten');
     ok(!merged({}, 0), 'Schatten ohne steckenden Pfeil davor bleibt ein Schatten');
     ok(!merged({}, 0.15), 'Schatten, der einen steckenden Pfeil nur streift, bleibt ein Schatten');
+  });
+  // Export v74 (m9m8a, 7rrvg, a0d4v): Der dunkle Schaft vor der schwarzen Umrandung sah aus wie ein Schatten. Der Flight zählte als
+  // eigener Pfeil („Miss“), das Barrel als zweiter
+  test('Helles Barrel hinter einem dunklen Schaft gehört zum Flight, ein nur dunklerer Fleck nicht (seit v75)', () => {
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 });
+    const teil = (x0, y0, bw, bh) => { const px = []; for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) px.push(y * w + x); return { px, bbox: { minX: x0, minY: y0, maxX: x0 + bw - 1, maxY: y0 + bh - 1 }, dark: false }; };
+    // Barrel: Anteil `share` der Bildpunkte um `up` Stufen heller als vorher, der Rest dunkler
+    const merged = (opts, share, up) => {
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      const fl = teil(258, 400, 24, 22), ba = teil(268, 450, 4, 40);
+      det.mask.fill(0); for (const c of [fl, ba]) for (const p of c.px) det.mask[p] = 1;
+      det.shade = new Uint8Array(w * h); det.occ = null; det.dartsOnBoard = 0;
+      for (let y = 422; y < 450; y++) for (let x = 230; x < 310; x++) det.shade[y * w + x] = 1;
+      det.refImg = new Uint8ClampedArray(w * h * 4).fill(70); det.cur = det.refImg.slice();
+      ba.px.forEach((p, i) => { for (let k = 0; k < 3; k++) det.cur[p * 4 + k] = i < share * ba.px.length ? 70 + up : 40; });
+      return det.mergeParts([fl, ba]).merged.length === 2;
+    };
+    ok(merged({}, 0.8, 90), 'silbernes Barrel gehört zum Flight');
+    ok(merged({}, 0.25, 60), 'auch wenn nur ein Viertel aufhellt (gestreiftes Barrel)');
+    ok(!merged({ shadowBright: 0 }, 0.8, 90), 'Probe wie bis v74: Lücke gilt als Schatten');
+    ok(!merged({}, 0, 0), 'nur dunklerer Fleck: Ende des Schattens');
+    ok(!merged({}, 1, 20), 'kaum hellerer Fleck (Rauschen, Licht): Ende des Schattens');
   });
   test('Pfeil in der Gruppe: Achse nicht quer zur gelernten Pfeilrichtung über den Flight (Reihe 5301, seit v71)', () => {
     const play = (opts) => { const m = new Map(); d3.simulate({ deg: -20, tilt: 0, visits: 3, seed: 5301, style: { ...d3.REAL_SCENARIOS[2][1], pull: 'sure' }, detectorOpts: opts, log: ({ v, k, t, ev }) => m.set(`${v}/${k}`, { want: scoreAt(t.x, t.y).label, got: ev.hit.label, conf: ev.conf }) }); return m; };
@@ -2363,10 +2404,12 @@ const stressLog = [];
 {
   const NAME = 'Handyformat: jede Ansicht passt auf 320 bis 430 px Breite und ins Querformat (seit v74)';
   const WECHSEL = 'Schnell weitertippen, während eine Ansicht lädt: nur die neue ist zu sehen (seit v74)';
-  const { pruefeHandy, schnellWechseln } = await import('./handy.js');
-  const hier = !TEIL || nr % TEIL[1] === TEIL[0] - 1; // beide im selben Teil: Sie benutzen dieselbe Beispiel-Datenbank
-  let r = null, err = null, w = null, errW = null;
+  const ABLAUF = 'Spielablauf mit Kamera: nie eine Frage, Korrektur bis zum Ziehen, danach nichts mehr aus der Vorrunde (seit v75)';
+  const { pruefeHandy, schnellWechseln } = await import('./handy.js'), { pruefeAblauf } = await import('./ablauf.js');
+  const hier = !TEIL || nr % TEIL[1] === TEIL[0] - 1; // alle drei im selben Teil: Sie benutzen dieselbe Beispiel-Datenbank
+  let r = null, err = null, w = null, errW = null, s = null, errS = null;
   if (hier && (!ONLY || WECHSEL.includes(ONLY))) try { w = await schnellWechseln(); } catch (e) { errW = e; }
+  if (hier && (!ONLY || ABLAUF.includes(ONLY))) try { s = await pruefeAblauf(); } catch (e) { errS = e; }
   if (hier && (!ONLY || NAME.includes(ONLY))) try { r = await pruefeHandy(); } catch (e) { err = e; }
   test(WECHSEL, () => { if (errW) throw errW; eq(w, []); });
   if (TEIL) nr += TEIL[1] - 1;
@@ -2375,7 +2418,9 @@ const stressLog = [];
     ok(r.geprueft >= 100, `nur ${r.geprueft} Ansichten geprüft`);
     eq(r.fehler, [], 'steht über oder ist abgeschnitten');
   });
-  if (TEIL) nr -= TEIL[1] - 1;
+  if (TEIL) nr += TEIL[1] - 1;
+  test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 35, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
+  if (TEIL) nr -= 2 * (TEIL[1] - 1);
 }
 
 // ---------- Ausgabe ----------

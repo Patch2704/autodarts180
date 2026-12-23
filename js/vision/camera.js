@@ -4,11 +4,12 @@ import { LOOP } from './config.js';
 
 /**
  * Takt der Kameraschleife im Spiel (seit v47): pausiert → LOOP.pausedFps; nach LOOP.idleAfter ruhigen Bildern in Folge
- * (Erkennung bereit) → LOOP.idleFps; sonst LOOP.fps.
+ * (Erkennung bereit) → LOOP.idleFps, nach LOOP.sleepAfter → LOOP.sleepFps (seit v75); sonst LOOP.fps.
  * @param {{ paused?: boolean, ready?: boolean, stable?: number }} [s]
  */
 export function loopFps({ paused = false, ready = true, stable = 0 } = {}) {
   if (paused) return LOOP.pausedFps;
+  if (ready && stable >= LOOP.sleepAfter) return LOOP.sleepFps;
   return ready && stable >= LOOP.idleAfter ? LOOP.idleFps : LOOP.fps;
 }
 
@@ -50,7 +51,9 @@ class CameraService {
     this.fellBack = false;
     // Hohe Auflösung: Die Erkennung rechnet weiter mit einem verkleinerten Bild, die Spitze wird im feinen nachgemessen
     this.high = high;
-    const size = high ? { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } : { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    // Bildrate (seit v75, Akku): Die Kamera muss nicht mehr Bilder liefern, als die Schleife auswertet
+    const frameRate = { ideal: LOOP.cameraFps };
+    const size = high ? { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate } : { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate };
     const open = (video) => navigator.mediaDevices.getUserMedia({ video: { ...video, ...size }, audio: false });
     if (!deviceId) {
       this.stream = await open({ facingMode: { ideal: 'environment' } });

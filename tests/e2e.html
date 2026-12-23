@@ -5,6 +5,8 @@
 <script>
   // handy=390x844: Größe des App-Fensters wie ein Handy (Breite × Höhe in CSS-Pixeln)
   { const m = /^(\d+)x(\d+)$/.exec(new URLSearchParams(location.search).get('handy') || ''); if (m) { const f = document.getElementById('app'); f.style.width = m[1] + 'px'; f.style.height = m[2] + 'px'; } }
+  // base=dist: veröffentlichter Stand zum Vergleich (seit v75)
+  if (new URLSearchParams(location.search).get('base') === 'dist') document.getElementById('app').src = '../dist/autodarts180/index.html#/dashboard';
 </script>
 <script type="module">
   // Spielt die echte App (iframe) mit einem künstlichen Kamerastream durch: Pfeile landen, Hand zieht sie heraus.
@@ -16,15 +18,20 @@
   const q = new URLSearchParams(location.search);
   // fall=bust (seit v54): erste Aufnahme fest S1, S20, S5 bei Start 22, jeder Pfeil unsicher (thr 1.1). S20 würde überwerfen
   // und wartet deshalb (offen), S5 wartet dahinter. Der Spieler tippt den wartenden Pfeil an und wählt sein Feld → Bust.
+  // So mit immer=0 (wie bis v74); seit v75 zählt S20 im Normalfall sofort (Bust ohne Frage), wird dann auf S1 korrigiert, und S5 zählt noch.
   // Geprüft wird, dass die nächste Aufnahme nach dem Ziehen leer beginnt (bis v53 rutschte S5 als Dart 1 hinein, Export
   // vom 06.12.2026: D11 → Bust, danach der wartende S11 in der nächsten Aufnahme)
   const fall = q.get('fall') || '';
   // fall=rand (seit v73, Export v72 kx6ft): erste Aufnahme fest S20 und zwei Miss dicht nebeneinander im Zahlenring, im Abstand
   // pause ms (Standard 1300). Damit jeder Einschlag wie am Gerät unter der Bewegungsschwelle liegt, wird sie auf schwelle
   // gesetzt (Standard 0,02 = 2 % der Scheibe). Geprüft wird, dass beide Miss einzeln zählen und wie schnell (mit leise=0: wie bis v72)
-  const FIXED = fall === 'bust' ? [[41.7, 128.4], [0, 140], [-41.7, 128.4]] : fall === 'rand' ? [[0, 140], [20, 192], [32, 190]] : null;
-  const thrQ = q.get('thr') ?? (fall === 'bust' ? '1.1' : null);
-  const deg = Number(q.get('deg') ?? -23), tilt = Number(q.get('tilt') ?? -8), visits = Number(q.get('visits') ?? (fall ? 2 : 3)), W = Number(q.get('w') ?? 1080), H = Math.round(W * 16 / 9);
+  // fall=60 (seit v75, Nutzer 23.12.2026): Rest 60, jeder Pfeil unsicher, gegen den Bot. S1, D20, D15 (überwirft). Dann wie der Nutzer
+  // Dart 1 → D20 (überwirft wieder), Dart 2 → Miss, Dart 3 → Miss. Geprüft: nie eine Frage, der Bot wirft erst nach dem Ziehen, der
+  // Pfeil hinter dem Bust geht nicht verloren, die nächste Aufnahme beginnt leer.
+  // fall=finish: Rest 40, D20 beendet das Leg (legs=1: das Match) und wird auf S20 korrigiert, dann D10
+  const FIXED = fall === '60' ? [[41.7, 128.4], [0, 166], [134.3, -97.6]] : fall === 'finish' ? [[0, 166], [157.9, -51.3], null] : fall === 'bust' ? [[41.7, 128.4], [0, 140], [-41.7, 128.4]] : fall === 'rand' ? [[0, 140], [20, 192], [32, 190]] : null;
+  const thrQ = q.get('thr') ?? (['bust', '60', 'finish'].includes(fall) ? '1.1' : null);
+  const deg = Number(q.get('deg') ?? -23), tilt = Number(q.get('tilt') ?? -8), visits = Number(q.get('visits') ?? (fall === 'finish' ? 1 : fall ? 2 : 3)), W = Number(q.get('w') ?? 1080), H = Math.round(W * 16 / 9);
   const out = document.getElementById('out'), lines = [];
   const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
   window.__e2e = { lines, done: false };
@@ -63,7 +70,7 @@
   await new Promise((r) => { if (fr.contentDocument?.readyState === 'complete' && fr.contentWindow.location.href !== 'about:blank') r(); else fr.onload = r; });
   await sleep(800);
   const w = fr.contentWindow;
-  const imp = (p) => w.eval(`import('${new URL('../' + p, location.href).href}')`);
+  const imp = (p) => w.eval(`import('${new URL((q.get('base') === 'dist' ? '../dist/autodarts180/' : '../') + p, location.href).href}')`);
   w.addEventListener('error', (e) => log('JS-FEHLER: ' + e.message));
   const ce = w.console.error; w.console.error = (...a) => { log('console.error: ' + a.map((x) => x?.message || x).join(' ')); ce(...a); };
   w.navigator.mediaDevices.getUserMedia = async () => stream.clone();
@@ -84,6 +91,10 @@
   if (q.get('geist') === '0') (await imp('js/vision/config.js')).DETECTOR.ghostGuard = false;
   if (q.get('knopf') === '0') (await imp('js/vision/config.js')).DETECTOR.rebaseCalm = 0;
   if (q.get('botzug') === '0') (await imp('js/vision/config.js')).DECISION.dropGoneDeferred = false;
+  // immer=0: ein unsicherer Pfeil, der das Leg beenden oder überwerfen würde, wird wie bis v74 nachgefragt; barrel=0: Lücke im
+  // dunklen Schaft gilt wie bis v74 auch vor einem hellen Barrel als Schatten (Vergleich, seit v75)
+  if (q.get('immer') === '0') (await imp('js/vision/config.js')).DECISION.alwaysCount = false;
+  if (q.get('barrel') === '0') (await imp('js/vision/config.js')).DETECTOR.shadowBright = 0;
   // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
   if (q.get('ring') === '0') (await imp('js/vision/config.js')).DETECTOR.rimEmptyMm = 0;
   // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70)
@@ -149,7 +160,7 @@
   const bc = cal.boardCrop(auto.H), cimg = D.grabCrop(frames[0], bc, 640);
   await st.calibration.save({ H: auto.H, points: auto.points, quality: auto.quality ?? 1, cropQuality: cal.calibrationQuality(cimg, cal.cropH(auto.H, bc)).score, brightness: cal.frameMetrics(cimg).brightness, aspect: W / H, createdAt: Date.now(), version: 3 });
   // start=…: Startpunkte (klein, z. B. 60: Checkout und Bust kommen vor; dort wird auch im Modus „auto“ gefragt)
-  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : 1001)), legsToWin: Number(q.get('legs') ?? 1), ...(q.get('botgeist') != null ? { botSpeed: 'slow' } : {}) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
+  const m = x01.createMatch({ settings: { startScore: Number(q.get('start') ?? (fall === 'bust' ? 22 : fall === '60' ? 60 : fall === 'finish' ? 40 : 1001)), legsToWin: Number(q.get('legs') ?? (fall === 'finish' ? 2 : 1)), ...(q.get('botgeist') != null ? { botSpeed: 'slow' } : {}) }, players: [{ id: 'e2e', name: 'Test' }, ...(q.get('bot') || fall === '60' ? [{ id: 'e2ebot', name: 'Bot', isBot: true, bot: { avg: 40, personality: 'constant' } }] : [])] });
   m.inputMode = 'camera';
   await repo.matches.save(m);
   w.location.hash = `#/game/${m.id}`; window.__tGame = performance.now();
@@ -182,9 +193,20 @@
     hand = true; await sleep(Number(q.get('altHand') || 1500)); doSlip(); extra = []; setScene([]); await sleep(300); hand = false; await sleep(3000);
     log(`… danach: ${shownNow()}`);
   }
+  // Dart k der Aufnahme antippen und ein anderes Feld wählen (wie der Nutzer)
+  const setze = async (k, label) => {
+    const slot = doc.querySelectorAll('.visit .dslot')[k]; if (!slot) { log(`Dart ${k + 1} nicht gefunden`); return; }
+    slot.click(); await sleep(400);
+    const box = [...doc.querySelectorAll('.modal')].pop(), mult = { S: 1, D: 2, T: 3 }[label[0]], b = box && [...box.querySelectorAll('.pad .nums button')].find((x) => x.textContent === (mult ? label.slice(1) : label));
+    if (!b) { log(`Feld ${label} nicht gefunden`); return; }
+    if (mult > 1) box.querySelector(`.pad .mods button[data-m="${mult}"]`).click();
+    b.click(); await sleep(400);
+  };
+  const stand = async () => { const mt = await repo.matches.get(m.id), r = x01.replay(mt); return `${shownNow()} · Rest ${r.current.rem.join('/')} · Legs ${r.legsTotal.join('/')} · Aufnahmen ${r.legs.map((l) => l.visits.map((x) => `${x.p ? 'B' : 'T'} ${x.darts.map((d) => d.label).join(' ')}${x.bust ? ' (Bust)' : ''}`).join(' | ') || '–').join(' ‖ ')} · Fragen ${doc.querySelectorAll('.pending-box').length} · ${doc.querySelector('.cam-status')?.textContent || w.location.hash}`; };
   for (let v = 0; v < visits; v++) {
     const darts = [];
     for (let k = 0; k < 3; k++) {
+      if (v === 0 && FIXED && !FIXED[k]) continue;
       const a = rng() * 2 * Math.PI, r = 12 + rng() * 150, fx = v === 0 && FIXED?.[k], x = fx ? fx[0] : r * Math.cos(a), y = fx ? fx[1] : r * Math.sin(a);
       const dart = D.randomDart(rng, x, y, q.get('preset') ? { preset: q.get('preset'), maxTilt: 25 } : { preset: 'user', up: 20 });
       // abpraller=N: in der ersten Aufnahme prallen die letzten N Pfeile ab (stecken nicht, zählen 0; seit v49)
@@ -211,11 +233,22 @@
         continue;
       }
       await sleep(2500);
+      if (v === 0 && fall === 'finish') {
+        log(`Fall Finish: Dart ${k + 1} ${truth[truth.length - 1]}: ${await stand()}`);
+        if (k === 0) { await setze(0, 'S20'); await sleep(1500); log(`Fall Finish: Dart 1 → S20: ${await stand()}`); }
+      }
       // mode=late: Rückfragen erst nach dem Herausziehen bestätigen; mode=manual: alles verwerfen und von Hand eintragen
       if (mode !== 'late' && !(v === 0 && FIXED)) for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
     }
     const visitsNow = async () => x01.replay(await repo.matches.get(m.id)).current.visits.map((x) => `${x.darts.map((d) => d.label).join(' ')}${x.bust ? ' (Bust)' : ''}`).join(' | ') || '–';
-    if (v === 0 && fall === 'bust') {
+    if (v === 0 && fall === '60') {
+      log(`Fall 60: drei Pfeile stecken: ${await stand()}`);
+      for (const [k, f] of [[0, 'D20'], [1, 'Miss'], [2, 'Miss']]) { await setze(k, f); await sleep(2500); log(`Fall 60: Dart ${k + 1} → ${f}: ${await stand()}`); }
+    } else if (v === 0 && fall === 'bust' && (q.get('unsicher') || 'auto') === 'auto' && q.get('immer') !== '0') {
+      log(`Fall Bust: ${await stand()}`);
+      await setze(1, 'S1'); await sleep(3500);
+      log(`Fall Bust: Dart 2 → S1, danach zählt der dritte Pfeil: ${await stand()}`);
+    } else if (v === 0 && fall === 'bust') {
       // wie der Nutzer: den wartenden Pfeil antippen und sein Feld wählen (erster Auswahlknopf = Vorschlag)
       const slot = [...doc.querySelectorAll('.visit .dslot')].find((e) => /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || ''));
       log(`Fall Bust: vor dem Antippen ${shownNow()} · Aufnahmen ${await visitsNow()}`);
@@ -272,9 +305,10 @@
     }
     if (v === 0 && fall === 'bust') {
       const vs = x01.replay(await repo.matches.get(m.id)).current.visits;
-      const leer = vs.length === 1 && vs[0].bust;
+      const leer = vs.length === 1 && (vs[0].bust || vs[0].darts.length === 3);
       log(`Fall Bust: nach dem Ziehen ${shownNow()} · Aufnahmen ${await visitsNow()} → nächste Aufnahme leer: ${leer ? 'ja' : 'NEIN'}`);
     }
+    if (v === 0 && (fall === '60' || fall === 'finish')) log(`Fall ${fall}: nach dem Ziehen: ${await stand()}`);
     markLog.push(`${m0}→${marks()}`); shownLog.push(`[${s0}] → [${shown()}]`); blocks.push(`${tk ? Math.round(tk[1] - tFree) : '–'}/${Math.round(worst)}`);
     if (mode) {
       for (let c; (c = confirmBtn());) { asked.push('spät'); c.click(); await sleep(300); }

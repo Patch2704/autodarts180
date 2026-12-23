@@ -1,7 +1,7 @@
 import { h, fmt, icon, confirmDialog, download, toast } from '../dom.js';
 import { matches as M } from '../../data/repo.js';
 import { matchStats } from '../../core/stats.js';
-import { createMatch } from '../../core/x01.js';
+import { createMatch, undoDart } from '../../core/x01.js';
 import { uid } from '../../core/rng.js';
 
 export async function render(root, params) {
@@ -19,6 +19,8 @@ export async function render(root, params) {
       h('div', { class: 'muted small' }, `${fmt.dateTime(m.createdAt)} · Dauer ${fmt.duration(ms.duration)} · ${rules}`)),
     h('div', { class: 'row no-print' },
       m.status === 'running' ? h('a', { class: 'btn primary', href: `#/game/${m.id}` }, icon('play'), 'Fortsetzen') : null,
+      // seit v75: Die Kamera fragt nicht mehr nach, also kann ein falsch erkannter Pfeil das Match beenden. Der Weg zurück
+      m.status === 'finished' && Date.now() - (m.finishedAt || 0) < 15 * 60e3 ? h('button', { class: 'btn', onclick: reopen, title: 'Den letzten Dart zurücknehmen und weiterspielen' }, icon('undo'), 'Letzter Dart falsch') : null,
       h('button', { class: 'btn', onclick: rematch }, icon('refresh'), 'Revanche'),
       h('button', { class: 'btn', onclick: () => window.print(), title: 'Drucken oder als PDF speichern' }, icon('print'), 'PDF'),
       h('button', { class: 'btn', onclick: () => download(`autodarts180-match-${fmt.date(m.createdAt)}.json`, JSON.stringify(m, null, 2)) }, icon('download'), 'Export'),
@@ -98,6 +100,12 @@ export async function render(root, params) {
       h('div', { class: 'list' }, m.corrections.map((c) => h('div', { class: 'list-item small' },
         h('span', { class: 'muted' }, new Date(c.at).toLocaleTimeString('de-DE')),
         h('span', { class: 'grow' }, c.action === 'replace' ? `Leg ${c.leg + 1}, Aufnahme ${c.visit + 1}, Dart ${c.dart + 1}: ${c.from} → ${c.to}` : `Leg ${c.leg + 1}, Aufnahme ${c.visit + 1}: ${c.from} gelöscht`))))));
+  }
+
+  async function reopen() {
+    if (!undoDart(m)) return;
+    await M.save(m);
+    location.hash = `#/game/${m.id}`;
   }
 
   async function rematch() {

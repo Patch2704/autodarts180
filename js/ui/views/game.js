@@ -2,7 +2,7 @@
 import { h, icon, clear, toast, modal, confirmDialog, avatar, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
-import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart } from '../../core/x01.js';
+import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, canEdit } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
 import { makeDart, parseLabel } from '../../core/board.js';
@@ -128,27 +128,33 @@ export async function render(root, params) {
   let closedRound = null;
   // Herausgezogene Pfeile werden nicht mehr eingezeichnet: hidden = { key: Aufnahme, n: so viele Darts davon }
   let hidden = { key: '', n: 0 };
-  const shownVisit = (st) => st.openVisit || st.current.visits[st.current.visits.length - 1];
-  const visitKey = (st, v) => `${match.legs.length}/${st.current.visits.indexOf(v)}`;
+  /** Letzte Aufnahme des Matches: { li, vi, v, key }; hat das neue Leg noch keine, die letzte des beendeten (seit v75) */
+  function lastVisit(st) {
+    for (let li = st.legs.length - 1; li >= Math.max(0, st.legs.length - 2); li--) {
+      const vi = st.legs[li].visits.length - 1;
+      if (vi >= 0) return { li, vi, v: st.legs[li].visits[vi], key: `${li}/${vi}` };
+    }
+    return null;
+  }
   function hideMarkers() {
-    const st = replay(match), v = shownVisit(st);
-    hidden = v ? { key: visitKey(st, v), n: v.darts.length } : { key: '', n: 0 };
+    const last = lastVisit(replay(match));
+    hidden = last ? { key: last.key, n: last.v.darts.length } : { key: '', n: 0 };
   }
   // Eine fertige Aufnahme bleibt in der Anzeige (Darts und aktiver Spieler), bis ihre Pfeile gezogen sind
-  // bzw. beim Bot noch eine kurze Pause lang. Erst dann wird auf den nächsten Spieler umgeschaltet.
+  // bzw. beim Bot noch eine kurze Pause lang. Erst dann wird auf den nächsten Spieler umgeschaltet. Seit v75 auch, wenn
+  // sie das Leg oder das Match beendet: So lange lässt sich ein falsch erkannter Pfeil antippen und korrigieren.
   let held = null, heldTimer = null;
   const botSpeed = () => BOT_SPEEDS[match.settings.botSpeed] || { ...BOT_SPEEDS.normal, dart: settings.get('botDelay') || BOT_SPEEDS.normal.dart };
   function heldVisit(st) {
-    if (!held || st.openVisit || match.status !== 'running') return null;
-    const v = st.current.visits[st.current.visits.length - 1];
-    return v && visitKey(st, v) === held ? v : null;
+    if (!held || st.openVisit) return null;
+    const last = lastVisit(st);
+    return last && last.key === held ? last : null;
   }
   function holdVisit(ms) {
-    const st = replay(match);
-    const v = !st.openVisit && st.current.visits[st.current.visits.length - 1];
+    const st = replay(match), last = !st.openVisit && lastVisit(st);
     clearTimeout(heldTimer);
-    held = v && match.status === 'running' ? visitKey(st, v) : null;
-    if (held && ms) heldTimer = setTimeout(releaseHold, ms);
+    held = last ? last.key : null;
+    if (held && ms && match.status === 'running') heldTimer = setTimeout(releaseHold, ms);
   }
   function releaseHold() {
     clearTimeout(heldTimer);
@@ -218,7 +224,68 @@ export async function render(root, params) {
   /** Rückgängig, Löschen, Wiederholen: die Aufnahme ist wieder offen, Pfeile dieser Runde zählen wieder */
   function reopenRound() { closedRound = null; detector.cancelWait(); }
 
-  /** Würde dieser Pfeil das Leg beenden oder überwerfen? (Probelauf auf einer Kopie des Matches) */
+  // Pfeile der laufenden Runde, die hinter dem Ende der Aufnahme liegen (nach Bust, Finish oder drei Darts erkannt oder durch
+  // eine Korrektur dahinter geraten). Öffnet eine Korrektur die Aufnahme wieder, zählen sie dort weiter; mit dem Ziehen der
+  // Pfeile sind sie weg (seit v75)
+  let beyond = [];
+
+  /**
+   * Die Aufnahme eines Menschen ist zu Ende (drei Darts, Bust, Finish). Im Kameramodus bleibt sie stehen, und der Bot wartet,
+   * bis die Pfeile gezogen sind; Wartendes dieser Runde verfällt. Bis v74 galt das nur, wenn ein neuer Dart sie beendete,
+   * nicht nach einer Korrektur (Nutzer 23.12.2026: Miss → D20 überwarf, die Anzeige sprang sofort zum Bot, und die Frage
+   * nach dem dritten Pfeil stand noch da, als er wieder dran war).
+   */
+  function closeRound(corrected = false) {
+    const cam = inputMode === 'camera';
+    if (cam) {
+      dropPendingOf(visitRound); closedRound = visitRound;
+      // Nur warten, wenn die Pfeile dieser Aufnahme noch stecken (spät bestätigte Treffer)
+      // (nach einer Korrektur nicht neu ansetzen, wenn die Erkennung schon aufs Ziehen wartet: vielleicht ist die Hand schon da)
+      if (detector.round === visitRound && !(corrected && detector.awaitingTakeout)) detector.awaitTakeout();
+    }
+    holdVisit(cam && detector.awaitingTakeout ? 0 : 1500);
+  }
+
+  /**
+   * Dart ändern oder löschen und den Stand der Aufnahme nachziehen (seit v75, für jede Art von Korrektur).
+   * change: ändert das Match; drop: Index eines gelöschten Darts; pulling: Nachwertung, während die Pfeile gezogen werden.
+   */
+  function correct(li, vi, change, { drop = -1, pulling = false } = {}) {
+    const last = lastVisit(replay(match)), newest = !!last && last.li === li && last.vi === vi;
+    const visit = match.legs[li].visits[vi], p = visit.p, before = visit.darts.filter((_, i) => i !== drop);
+    clearTimeout(resultTimer);
+    change();
+    if (newest && !isBot(p)) {
+      const now = replay(match), still = lastVisit(now), same = still?.key === `${li}/${vi}` ? still : null;
+      // hinter einem neuen Bust oder Finish liegende Darts merken (bis v74 waren sie nach einer zweiten Korrektur verloren)
+      if (inputMode === 'camera' && visitRound === detector.round) beyond.unshift(...before.slice(visit.darts.length).map((dart) => ({ dart, round: visitRound })));
+      if (same?.v.closed) closeRound(true);
+      else if (now.currentPlayer === p) {
+        held = null; clearTimeout(heldTimer);
+        if (pulling) closedRound = null; else reopenRound();
+        refill();
+      }
+    }
+    save(); draw();
+    resume();
+  }
+  /** Nach einer Änderung weiterspielen: Match vorbei → Ergebnis, sonst Bot; die Kamera läuft wieder, falls sie schon aus war */
+  function resume() {
+    if (match.status === 'finished') { onFinished(); return; }
+    if (camOff && inputMode === 'camera') { camOff = false; startCamera(); }
+    scheduleBot();
+  }
+  /** Aufnahme wieder offen: die gemerkten Pfeile dahinter zählen wieder, in der Reihenfolge der Würfe */
+  function refill() {
+    while (beyond.length && match.status === 'running') {
+      const st = replay(match), p = st.currentPlayer;
+      if (closedRound != null || p == null || isBot(p) || beyond[0].round !== detector.round) break;
+      const { dart, round } = beyond.shift();
+      commit(dart, round);
+    }
+  }
+
+  /** Würde dieser Pfeil das Leg beenden oder überwerfen? (nur noch für die Einstellung „Nachfragen“; Probelauf auf einer Kopie) */
   function decides(dart) {
     if (match.status !== 'running') return false;
     try {
@@ -243,10 +310,7 @@ export async function render(root, params) {
     // Aufnahme vorbei (Bust, Finish, 3 Darts): Pfeile dieser Runde, die noch warten, zählen nicht mehr und kommen nie in
     // die nächste Aufnahme (bis v53 buchte flushPending sie dort als Dart 1, Export 06.12.2026: D11 von Hand → Bust,
     // danach der noch wartende Doppelfund S11 in der nächsten Aufnahme)
-    if (res.visit?.closed && !isBot(p) && inputMode === 'camera') { dropPendingOf(visitRound); closedRound = visitRound; }
-    // Nur warten, wenn die Pfeile dieser Aufnahme noch nicht herausgezogen wurden (spät bestätigte Treffer)
-    if (res.visit?.closed && !isBot(p) && inputMode === 'camera' && detector.round === visitRound) detector.awaitTakeout();
-    if (res.visit?.closed) { holdVisit(isBot(p) ? botSpeed().hold : inputMode === 'camera' && detector.awaitingTakeout ? 0 : 1500); draw(); }
+    if (res.visit?.closed) { if (isBot(p)) holdVisit(botSpeed().hold); else closeRound(); draw(); }
     if (match.status === 'finished') { onFinished(); return; }
     scheduleBot();
     announceTurn(res, p);
@@ -285,12 +349,18 @@ export async function render(root, params) {
     if (info.possible) setTimeout(() => say(`${match.players[p].name}, noch ${rem}. Empfehlung: ${info.routes[0].darts.map((d) => spoken(d.label)).join(', ')}`), 1200);
   }
 
+  // Match vorbei: zum Ergebnis nach 2,6 s, im Kameramodus erst, wenn die Pfeile gezogen sind (seit v75, spätestens nach 60 s).
+  // Bis dahin steht die letzte Aufnahme da und lässt sich korrigieren: Gefragt wird nicht mehr, also könnte auch ein falsch
+  // erkannter Pfeil das Match beenden.
+  let resultTimer = null, camOff = false;
+  const toResult = () => { clearTimeout(resultTimer); if (!destroyed && match.status === 'finished') location.hash = `#/match/${match.id}`; };
   async function onFinished() {
-    clearTimeout(botTimer);
-    stopCamera();
-    await save();
+    clearTimeout(botTimer); clearTimeout(resultTimer);
+    const wait = inputMode === 'camera' && camera.active && detector.awaitingTakeout;
+    if (!wait) { stopCamera(); camOff = true; }
+    resultTimer = setTimeout(toResult, wait ? 60000 : 2600);
     draw();
-    setTimeout(() => { if (!destroyed) location.hash = `#/match/${match.id}`; }, 2600);
+    await save();
   }
 
   // ---------- Bot ----------
@@ -318,7 +388,7 @@ export async function render(root, params) {
   function undo() {
     clearTimeout(botTimer);
     held = null; clearTimeout(heldTimer);
-    clearPending();
+    clearPending(); clearTimeout(resultTimer);
     reopenRound();
     if (!hasHuman) undoDart(match);
     else {
@@ -329,7 +399,7 @@ export async function render(root, params) {
       }
       if (!any) toast('Nichts zum Rückgängigmachen');
     }
-    save(); draw(); scheduleBot();
+    save(); draw(); resume();
   }
 
   function editDart(li, vi, di) {
@@ -346,9 +416,8 @@ export async function render(root, params) {
         if (ev.conf < (settings.get('confThreshold') ?? DECISION.confThreshold)) { toast(`Neu erkannt: ${nd.label} (${Math.round(ev.conf * 100)} %) – zu unsicher, bitte das Feld wählen`); return; }
         close();
         if (nd.label === raw.label) { toast(`Neu erkannt: ${nd.label} bestätigt`, 'ok'); return; }
-        replaceDart(match, li, vi, di, { ...nd, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: raw.camId, revealed: true });
         camInfo.set(camNum, { conf: ev.conf, reasons: [] });
-        save(); draw(); scheduleBot();
+        correct(li, vi, () => replaceDart(match, li, vi, di, { ...nd, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: raw.camId, revealed: true }));
         toast(`Neu erkannt: ${raw.label} → ${nd.label}`, 'ok');
       },
     }, icon('refresh'), 'Neu erkennen (Pfeil steckt noch)') : null;
@@ -357,8 +426,7 @@ export async function render(root, params) {
     const pickField = (label) => {
       close();
       noteTruth(raw, label);
-      replaceDart(match, li, vi, di, { ...parseLabel(label), camId: raw.camId });
-      save(); draw(); scheduleBot();
+      correct(li, vi, () => replaceDart(match, li, vi, di, { ...parseLabel(label), camId: raw.camId }));
       toast(`Korrigiert: ${raw.label} → ${label}`, 'ok');
     };
     const others = alts ? choiceLabels(raw.label, alts).filter((l) => l !== raw.label) : [];
@@ -370,23 +438,18 @@ export async function render(root, params) {
         inputPad((d) => {
           close();
           if (raw.source === 'camera') noteTruth(raw, d.label);
-          replaceDart(match, li, vi, di, d);
-          save(); draw(); scheduleBot();
+          // camId behalten (seit v75): „Kein Pfeil“ danach muss den Pfeil in der Erkennung wiederfinden
+          correct(li, vi, () => replaceDart(match, li, vi, di, raw.camId ? { ...d, camId: raw.camId } : d));
           toast(`Korrigiert: ${raw.label} → ${d.label}`, 'ok');
         }),
         h('button', { class: 'btn danger', onclick: () => {
           close();
           if (raw.source === 'camera') noteTruth(raw, 'Kein Pfeil');
-          const leg = match.legs[li], visitPlayer = leg.visits[vi].p, lastVisit = li === match.legs.length - 1 && vi === leg.visits.length - 1;
-          deleteDart(match, li, vi, di);
-          if (inputMode === 'camera') {
-            // seit v52: Die Erkennung vergisst den Pfeil ebenfalls. Sonst hält z. B. ein gelöschtes Phantom (verschobene
-            // Halterung) die Entnahme auf, weil es nie herausgezogen wird.
-            if (camNum != null) detector.forgetId(camNum);
-            // Aufnahme dadurch wieder offen (derselbe Spieler ist dran): nicht länger auf das Ziehen warten
-            if (lastVisit && replay(match).currentPlayer === visitPlayer) reopenRound();
-          }
-          save(); draw(); scheduleBot(); toast('Dart gelöscht');
+          // seit v52: Die Erkennung vergisst den Pfeil ebenfalls. Sonst hält z. B. ein gelöschtes Phantom (verschobene
+          // Halterung) die Entnahme auf, weil es nie herausgezogen wird.
+          if (inputMode === 'camera' && camNum != null) detector.forgetId(camNum);
+          correct(li, vi, () => deleteDart(match, li, vi, di), { drop: di });
+          toast('Dart gelöscht');
         } }, icon('trash'), 'Dart löschen')),
     });
   }
@@ -429,7 +492,7 @@ export async function render(root, params) {
       await camera.start(cal.deviceId || undefined, cal.label, settings.get('cameraHigh') !== false && !highOff);
       if (camera.fellBack) toast('Die gespeicherte Kamera wurde nicht gefunden – bitte unter „Kamera“ neu kalibrieren.', 'err');
       if (cal.zoom && camera.zoomInfo()) await camera.setZoom(cal.zoom);
-      camera.attach(camStage);
+      camera.attach(camStage); overlayKey = '';
       // Anderes Bildformat als beim Kalibrieren (z. B. 4:3 statt 16:9) → Kalibrierung passt nicht mehr
       if (cal.aspect && Math.abs(camera.aspect - cal.aspect) > 0.02) {
         toast('Die Kamera liefert ein anderes Bildformat als beim Kalibrieren – es wird automatisch neu ausgerichtet.', 'err');
@@ -693,9 +756,11 @@ export async function render(root, params) {
     if (ev.type === 'takeout') {
       hideMarkers();
       held = null; clearTimeout(heldTimer);
+      beyond = []; // die Runde ist vorbei, nichts davon gehört in die nächste
+      if (match.status === 'finished') { toResult(); return; }
       // kein „Pfeile entfernt – bereit“ mehr bei jedem Wechsel (seit v48): die Statuszeile im Kamerabild zeigt „bereit“,
       // offene Rückfragen stehen ohnehin darüber
-      // offene Pfeile, die nicht freigelegt wurden: jetzt doch nachfragen
+      // offene Pfeile, die nicht freigelegt wurden: jetzt doch nachfragen (nur Einstellung „Nachfragen“)
       if (pending.some((pd) => pd.open)) { for (const pd of pending) pd.open = false; sfx('miss'); }
       // im Bot-Zug erkannt und schon wieder weg: kein Pfeil des Spielers (seit v68, Export v67: ein Phantom nach „Pfeile
       // entfernt“ wurde sonst Dart 1, und der erste echte Pfeil beendete die Aufnahme mit 0, 0)
@@ -716,16 +781,24 @@ export async function render(root, params) {
     const d = makeDart(ev.hit.seg, ev.hit.mult);
     // aus einer Runde, deren Aufnahme schon vorbei ist (z. B. spät gefunden, nachdem ein Pfeil von Hand eingetragen wurde
     // und die Aufnahme überworfen hat): nicht der nächsten Aufnahme oder dem nächsten Spieler zubuchen (bis v53 schon)
-    if (closedRound != null && closedRound === detector.round) { toast(`${d.label} gehört zur beendeten Aufnahme – nicht gezählt`); return; }
+    const over = closedRound != null && closedRound === detector.round;
     const dart = { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: camKey(ev.id) };
     const thr = settings.get('confThreshold') ?? DECISION.confThreshold;
     const sure = ev.conf >= thr;
     camInfo.set(ev.id, { conf: ev.conf, reasons: ev.reasons || [], alts: sure ? null : detector.alternatives(ev) });
+    if (over) {
+      // gemerkt, falls eine Korrektur die Aufnahme wieder öffnet (seit v75)
+      if (!sure && settings.get('uncertain') !== 'ask') dart.unsure = true;
+      beyond.push({ dart, round: detector.round });
+      toast(`${d.label} gehört zur beendeten Aufnahme – nicht gezählt`);
+      return;
+    }
     if (ev.late) toast(`Verdeckter Pfeil nachträglich erkannt: ${d.label}`, 'ok');
-    // Unsichere Pfeile automatisch zählen (seit v43, Standard): sofort mit dem wahrscheinlichsten Feld, markiert mit „?“,
-    // per Antippen korrigierbar, beim Ziehen still nachgewertet. Gefragt wird nur noch, wenn der Pfeil das Leg beenden
-    // oder überwerfen würde (sonst könnte ein falscher Treffer still ein Leg entscheiden).
-    const auto = !sure && settings.get('uncertain') !== 'ask' && !decides(dart);
+    // Unsichere Pfeile automatisch zählen (seit v43, Standard): sofort mit dem wahrscheinlichsten Feld, per Antippen
+    // korrigierbar, beim Ziehen still nachgewertet. Seit v75 ohne Ausnahme (Nutzer 23.12.2026: „es sollen allgemein keine
+    // Abfragen kommen“): Auch ein unsicherer Pfeil, der das Leg beendet oder überwirft, zählt sofort. Die Aufnahme bleibt
+    // dann stehen, bis die Pfeile gezogen sind, und lässt sich so lange korrigieren. DECISION.alwaysCount false: wie bis v74.
+    const auto = !sure && settings.get('uncertain') !== 'ask' && (DECISION.alwaysCount !== false || !decides(dart));
     if (auto) dart.unsure = true;
     if (!sure) rounds.problem(dart.camId);
     if ((sure || auto) && !pending.length) {
@@ -785,7 +858,12 @@ export async function render(root, params) {
 
   /** Schon gezählter Pfeil, jetzt frei zu sehen: korrigieren, wenn die freie Sicht sicher etwas anderes zeigt */
   function correctCounted(ev) {
-    const li = match.legs.length - 1, key = camKey(ev.id), visits = match.legs[li]?.visits || [];
+    const key = camKey(ev.id), li = [match.legs.length - 1, match.legs.length - 2].find((l) => l >= 0 && canEdit(match, l) && match.legs[l].visits.some((v) => v.darts.some((x) => x.camId === key)));
+    // hinter dem Ende der Aufnahme gemerkt: dort das bessere Feld übernehmen
+    const q = beyond.find((x) => x.dart.camId === key);
+    if (q && ev.conf > (q.dart.conf ?? 0)) q.dart = { ...makeDart(ev.hit.seg, ev.hit.mult), x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true };
+    if (li == null) return;
+    const visits = match.legs[li].visits;
     for (let vi = visits.length - 1; vi >= 0; vi--) {
       const di = visits[vi].darts.findIndex((x) => x.camId === key);
       if (di < 0) continue;
@@ -798,34 +876,40 @@ export async function render(root, params) {
         return;
       }
       const d = makeDart(ev.hit.seg, ev.hit.mult);
-      try { replaceDart(match, li, vi, di, { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true }); } catch { return; }
       camInfo.set(ev.id, { conf: ev.conf, reasons: [] });
-      save(); draw(); scheduleBot();
+      correct(li, vi, () => replaceDart(match, li, vi, di, { ...d, x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true }), { pulling: true });
       toast(`Nachgewertet: ${old.label} → ${d.label}`, 'ok');
       return;
     }
   }
 
+  let overlayKey = '';
   function drawOverlay() {
     const cal = calibration.current;
     if (!cal || inputMode !== 'camera') return;
+    const st = replay(match);
+    // ersetzt die früheren Hinweiszeilen unter dem Bild (seit v48): Pfeile ziehen, danach wirft ggf. der Bot
+    const takeout = detStatus === 'warte auf Entfernen', botNext = takeout && match.status === 'running' && st.currentPlayer != null && isBot(st.currentPlayer);
+    const text = `Erkennung: ${takeout ? 'Pfeile ziehen' : detStatus || '…'}${botNext ? ' · dann wirft der Bot' : ''}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
+    if (camStatus.textContent !== text) camStatus.textContent = text;
+    const last = lastVisit(st), v = last?.v;
+    // Würfe des Bots stecken nicht in der Scheibe
+    const skip = v && isBot(v.p) ? Infinity : last?.key === hidden.key ? hidden.n : 0;
+    // Nur neu zeichnen, wenn sich etwas geändert hat (seit v75, Akku; bis v74 mit jedem Kamerabild, 10–15-mal pro Sekunde)
+    const key = JSON.stringify([camStage.clientWidth, camStage.clientHeight, devicePixelRatio, camera.aspect, viewCrop, cal.H, skip, (v?.darts || []).map((d) => [d.label, d.x, d.y]),
+      pending.map((pd) => [pd.round === undefined || pd.round === detector.round, pd.ev.tip, pd.dart.label])]);
+    if (key === overlayKey && camera.video.parentNode === camStage) return;
+    overlayKey = key;
     const rect = zoomRect(camStage, camera.aspect, viewCrop);
     placeVideo(camera.video, rect);
     const ctx = sizeCanvas(camCanvas, camStage);
     drawBoard(ctx, cal.H, rect, { color: 'rgba(61,220,132,0.35)', numbers: false });
-    const st = replay(match);
-    const v = shownVisit(st);
-    // Würfe des Bots stecken nicht in der Scheibe
-    const skip = v && isBot(v.p) ? Infinity : v && visitKey(st, v) === hidden.key ? hidden.n : 0;
     for (const [i, d] of (v?.darts || []).entries()) {
       if (i < skip || !Number.isFinite(d.x)) continue;
       const q = applyH(cal.H, d.x, d.y);
       drawMarker(ctx, rect, q.x, q.y, `${d.label} – ${d.score}`);
     }
     for (const pd of pending) if (pd.round === undefined || pd.round === detector.round) drawMarker(ctx, rect, pd.ev.tip.x, pd.ev.tip.y, `${pd.dart.label}?`, '#f5b83d');
-    // ersetzt die früheren Hinweiszeilen unter dem Bild (seit v48): Pfeile ziehen, danach wirft ggf. der Bot
-    const takeout = detStatus === 'warte auf Entfernen', botNext = takeout && match.status === 'running' && st.currentPlayer != null && isBot(st.currentPlayer);
-    camStatus.textContent = `Erkennung: ${takeout ? 'Pfeile ziehen' : detStatus || '…'}${botNext ? ' · dann wirft der Bot' : ''}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
   }
 
   // ---------- Darstellung ----------
@@ -849,9 +933,9 @@ export async function render(root, params) {
     const st = replay(match);
     const ms = matchStats(match);
     const s = match.settings;
-    const cur = st.current;
     const p = st.currentPlayer;
-    const hv = heldVisit(st); // fertige Aufnahme, die noch angezeigt wird
+    const hold = heldVisit(st), hv = hold?.v || null; // fertige Aufnahme, die noch angezeigt wird (auch die letzte eines Legs)
+    const cur = hold ? st.legs[hold.li] : st.current;
     const shownP = hv ? hv.p : p;
 
     // Kopfzeile
@@ -868,7 +952,8 @@ export async function render(root, params) {
     match.players.forEach((pl, i) => {
       const ps = ms.players[i];
       const lastV = [...cur.visits].reverse().find((v) => v.p === i && v.closed);
-      const legsTxt = s.setsToWin > 1 ? `S ${st.setsWon[i]} · L ${st.legsInSet[i]}` : `Legs ${st.legsInSet[i]}`;
+      // ohne Sets alle gewonnenen Legs (seit v75): legsInSet springt mit dem letzten Leg auf 0, der Sieger stand dann mit „Legs 0“ da
+      const legsTxt = s.setsToWin > 1 ? `S ${st.setsWon[i]} · L ${st.legsInSet[i]}` : `Legs ${st.legsTotal[i]}`;
       playersEl.append(h('div', { class: `pcard ${i === shownP ? 'active' : ''}` },
         h('div', { class: 'phead' },
           h('div', { class: 'name' }, pl.isBot ? icon('bot') : null, h('span', {}, pl.name), cur.starter === i ? h('span', { class: 'badge', title: 'Hat das Leg begonnen' }, '●') : null),
@@ -884,7 +969,7 @@ export async function render(root, params) {
     // Aktuelle Aufnahme
     clear(visitEl);
     const ov = st.openVisit, sv = ov || hv;
-    const li = match.legs.length - 1;
+    const li = hold ? hold.li : match.legs.length - 1;
     const vi = sv ? match.legs[li].visits.length - 1 : -1;
     // geworfene Darts; in den freien Feldern steht der Weg zum Finish (nach jedem Wurf neu berechnet)
     const plan = hv ? [] : targetPlan(st);
@@ -916,7 +1001,8 @@ export async function render(root, params) {
     // Match beendet
     clear(checkoutEl);
     if (match.status === 'finished') {
-      checkoutEl.append(h('div', { class: 'checkout' }, h('span', { class: 'lbl' }, 'Match beendet'), h('span', { class: 'route' }, `${match.players[match.winner].name} gewinnt`)));
+      checkoutEl.append(h('div', { class: 'checkout' }, h('span', { class: 'lbl' }, 'Match beendet'), h('span', { class: 'route' }, `${match.players[match.winner].name} gewinnt`),
+        inputMode === 'camera' && detector.awaitingTakeout ? h('button', { class: 'btn sm', onclick: toResult }, 'Ergebnis') : null));
     }
 
     drawPending();
@@ -1066,7 +1152,8 @@ export async function render(root, params) {
     }
     // seit v68: das neue Leerbild nimmt die Erkennung aus dem nächsten ruhigen Bild (Antippen wackelt das Handy)
     if (!detector.rebaseSoon()) detector.rebase(lastImg);
-    pending = []; hideMarkers(); held = null; clearTimeout(heldTimer);
+    pending = []; beyond = []; hideMarkers(); held = null; clearTimeout(heldTimer);
+    if (match.status === 'finished') { toResult(); return; }
     toast('Referenzbild neu gesetzt'); draw(); scheduleBot();
   }
 
@@ -1141,8 +1228,7 @@ export async function render(root, params) {
       if (pd.replaces) {
         pending.splice(pending.indexOf(pd), 1);
         const { li, vi, di } = pd.replaces;
-        replaceDart(match, li, vi, di, dart);
-        save(); draw(); scheduleBot();
+        correct(li, vi, () => replaceDart(match, li, vi, di, dart));
       } else {
         // steht fest; verbucht wird in der Reihenfolge der Würfe
         pd.dart = dart; pd.sure = true; pd.open = false;
@@ -1231,7 +1317,7 @@ export async function render(root, params) {
 
   return () => {
     destroyed = true;
-    clearTimeout(botTimer);
+    clearTimeout(botTimer); clearTimeout(resultTimer);
     stopCamera();
     document.removeEventListener('visibilitychange', onVis);
     document.removeEventListener('keydown', onKey);

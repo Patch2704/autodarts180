@@ -233,9 +233,20 @@ export function clearOpenVisit(match) {
   return true;
 }
 
-function assertEditable(match, li) {
-  if (li !== match.legs.length - 1) throw new Error('Nur Darts des aktuellen Legs können bearbeitet werden');
+/**
+ * Ist dieses Leg noch änderbar? Das laufende immer; seit v75 auch das gerade beendete, solange im neuen noch kein Dart
+ * geworfen ist (ein falsch erkannter Pfeil kann ein Leg beenden, gefragt wird nicht mehr).
+ */
+export function canEdit(match, li) {
+  const n = match.legs.length;
+  return li === n - 1 || (li === n - 2 && !match.legs[n - 1].visits.length);
 }
+
+/** Vor jeder Änderung: prüfen und ein noch leeres neues Leg wegnehmen (afterChange legt es bei Bedarf neu an) */
+function assertEditable(match, li) {
+  if (!canEdit(match, li)) throw new Error('Nur Darts des aktuellen Legs können bearbeitet werden');
+}
+function openLeg(match, li) { if (li === match.legs.length - 2) match.legs.pop(); }
 
 function normalize(match) {
   reopen(match);
@@ -256,6 +267,7 @@ export function replaceDart(match, li, vi, di, newDart) {
   const v = match.legs[li].visits[vi];
   const old = v.darts[di];
   if (!old) throw new Error('Dart nicht gefunden');
+  openLeg(match, li);
   const original = old.original || { label: old.label, source: old.source, x: old.x, y: old.y, conf: old.conf };
   v.darts[di] = cleanDart({ ...newDart, source: old.source, original, corrected: true, t: old.t });
   match.corrections.push({ at: Date.now(), action: 'replace', leg: li, visit: vi, dart: di, from: old.label, to: newDart.label });
@@ -279,6 +291,7 @@ export function deleteDart(match, li, vi, di) {
   const v = leg.visits[vi];
   const old = v.darts[di];
   if (!old) throw new Error('Dart nicht gefunden');
+  openLeg(match, li);
   v.darts.splice(di, 1);
   if (vi === leg.visits.length - 1) {
     if (!v.darts.length) leg.visits.pop();

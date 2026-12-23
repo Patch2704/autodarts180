@@ -3,7 +3,7 @@
 // war breiter als das Display, dadurch passte die ganze Seite nicht mehr.
 // Läuft in einem iframe mit eigener Datenbank (Name des Fensters, siehe js/data/db.js), echte Spieler und Spiele bleiben unberührt.
 
-const PRUEF = 'autodarts180-pruefung';
+export const PRUEF = 'autodarts180-pruefung';
 export const GROESSEN = [[320, 568], [360, 740], [375, 667], [390, 844], [430, 932], [844, 390]];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,7 +45,7 @@ export function layoutFehler(doc) {
 }
 
 /** Startet die App im iframe mit eigener Datenbank und Beispieldaten. */
-async function starten(host, url) {
+export async function starten(host, url) {
   const fr = document.createElement('iframe');
   fr.name = PRUEF; fr.style.cssText = 'width:390px;height:844px;border:1px solid #333;background:#000';
   await new Promise((r) => { const q = indexedDB.deleteDatabase(PRUEF); q.onsuccess = q.onerror = q.onblocked = r; });
@@ -75,7 +75,7 @@ async function starten(host, url) {
     const m = x01.createMatch({ id, settings: set, players });
     for (let k = 0; k < wuerfe && m.status === 'running'; k++) { const st = x01.replay(m); x01.addDart(m, parseLabel(wurf(st.current.rem[st.currentPlayer]))); }
     if (wuerfe >= 600 && m.status !== 'finished') throw new Error('Beispielspiel wurde nicht fertig');
-    m.createdAt = m.updatedAt = T + Number(id.slice(1)) * 1e6; if (m.status === 'finished') m.finishedAt = m.createdAt + 6e5;
+    m.createdAt = m.updatedAt = T + Number(id.slice(1)) * 1e6; if (m.status === 'finished') m.finishedAt = id === 'm1' ? Date.now() : m.createdAt + 6e5; // m1 gerade beendet: „Letzter Dart falsch“ ist zu sehen
     return m;
   };
   const S = spieler.map(([id, name]) => ({ id, name })), bot = { id: 'bot-1', name: 'Bot 120', isBot: true, bot: { avg: 120, personality: 'constant' } };
@@ -86,11 +86,11 @@ async function starten(host, url) {
   for (let k = 0; k < 40; k++) await db.put('samples', { id: `s${k}`, kind: 'aufnahme', at: T + k, problem: k < 11, start: { size: 565000 }, steps: [1, 2, 3].map(() => ({ after: { size: 565000 }, det: {} })), unclear: [], truth: [] });
   await calibration.save({ H: [1, 0, 0, 0, 1, 0, 0, 0, 1], points: [], quality: 0.9, aspect: 9 / 16, createdAt: T, version: 3 });
   await settings.set('mainPlayer', 'p1'); await settings.set('collectRounds', 'all'); await settings.set('speech', true); await settings.set('sounds', false);
-  return { fr, w, doc: () => fr.contentDocument, ende: () => { clearInterval(takt); strom?.getTracks().forEach((t) => t.stop()); } };
+  return { fr, w, imp, doc: () => fr.contentDocument, ende: () => { clearInterval(takt); strom?.getTracks().forEach((t) => t.stop()); } };
 }
 
 /** Ansicht öffnen und warten, bis sie fertig aufgebaut ist. @param {Window} w @param {string} weg */
-async function oeffne(w, weg) {
+export async function oeffne(w, weg) {
   const main = w.document.getElementById('main'), was = main.firstElementChild;
   w.location.hash = `#/${weg}`;
   for (let k = 0; k < 500; k++) {

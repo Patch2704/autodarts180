@@ -96,6 +96,10 @@ export const DETECTOR = {
   // Bildpunkte darauf liegen. In Gruppen war eine Gerade unter 0,6 immer falsch (5 von 160), richtige lagen ab 0,69.
   // Ohne gelernte Richtung (erste Pfeile) bleibt (2) aus. Vergleichsmessung `quer=0`: shadowOcc, lineDirDot, axisDirDot 0
   shadowOcc: 0.3,
+  // Lücke zwischen zwei Teilen gilt nicht als Schatten, wenn mindestens dieser Anteil des Teils dahinter heller wurde (Barrel,
+  // seit v75; Export v74: dunkler Schaft vor schwarzer Umrandung, Flight zählte als „Miss“ und Barrel als zweiter Pfeil).
+  // 0 = wie bis v74 (Vergleich `barrel=0`)
+  shadowBright: 0.2,
   lineDirDot: 0.6,
   axisDirDot: 0.5,
   lineDirNew: 0.8,
@@ -206,9 +210,16 @@ export const DETECTOR = {
  * in Ruhe genügen weniger Bilder, die erste Bewegung schaltet sofort zurück.
  */
 export const LOOP = {
+  // Akku (Nutzer 23.12.2026: „geht schneller leer als bei anderen Apps“): Ein Bild zu holen dauert auf dem iPhone 44 ms, bei
+  // 10 Bildern/s ist es damit fast die halbe Zeit beschäftigt. Seit v75 liefert die Kamera 15 statt 30 Bilder/s (mehr wertet
+  // die Schleife nie aus), und der Ruhetakt beginnt nach 15 statt 30 ruhigen Bildern. Zwischen zwei Würfen vergehen im
+  // Median 2,5 s: Bis v74 lief dabei fast durchgehend der volle Takt.
+  cameraFps: 15, // von der Kamera angeforderte Bilder pro Sekunde (bis v74 30)
   fps: 15, // normal (bis v46 immer)
   idleFps: 5, // nach idleAfter ruhigen Bildern in Folge (Zähler `stable` der Erkennung) …
-  idleAfter: 30, // … (2 s bei 15 Bildern/s); ein Pfeil erscheint dann höchstens ca. 0,2 s später
+  idleAfter: 15, // … (1 s bei 15 Bildern/s; bis v74 30); ein Pfeil erscheint dann höchstens ca. 0,2 s später
+  sleepFps: 2, // nach sleepAfter ruhigen Bildern (2 min, niemand spielt; seit v75), die erste Bewegung schaltet zurück
+  sleepAfter: 600,
   pausedFps: 2, // Spiel pausiert: Bild nur noch für Anzeige und „neu erkennen“ holen, nicht auswerten
 };
 
@@ -220,6 +231,9 @@ export const TIP_MODEL = { name: 'spitze-echt-2026-12-03', url: 'models/spitze-e
 
 /** Entscheidungen: Draht, Sicherheit, Nachwertung beim Ziehen */
 export const DECISION = {
+  // Unsichere Pfeile zählen auch dann ohne Rückfrage, wenn sie das Leg beenden oder überwerfen (seit v75, Nutzer 23.12.2026);
+  // false = dann fragen wie bis v74 (Vergleich im Spieltest `immer=0`)
+  alwaysCount: true,
   confThreshold: 0.6, // Standard der Einstellung „Sicherheitsschwelle“: darunter offen bzw. Rückfrage
   // Pfeil im Bot-Zug erkannt, der noch im Bot-Zug wieder weg ist (Entnahme): zählt nicht (seit v68, game.js). Bis v67 wurde
   // er Dart 1 des Spielers, dessen erster echter Pfeil die Aufnahme dann mit 0, 0 beendete (Export v67, Phantom nach

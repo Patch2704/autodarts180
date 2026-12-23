@@ -14,7 +14,7 @@ const DEFAULTS = {
   keepAwake: true,
   cameraHigh: true,
   confThreshold: DECISION.confThreshold,
-  uncertain: 'auto', // unsichere Pfeile: 'auto' (sofort zählen, markiert; gefragt nur bei Checkout/Bust; seit v43) | 'ask'
+  uncertain: 'auto', // unsichere Pfeile: 'auto' (sofort zählen, nie fragen; seit v43, bei Checkout/Bust seit v75) | 'ask'
   revealLater: true,
   collectRounds: 'problem', // Aufnahmen sammeln: 'off' | 'problem' (unsicher oder korrigiert) | 'all'
   tipModel: true, // eigenes Spitzenmodell bei der Pfeilerkennung verwenden (seit v39; v43–v44 Standard aus, seit v45 wieder an)

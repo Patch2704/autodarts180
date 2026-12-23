@@ -50,6 +50,8 @@
   if (q.get('bleibt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shakeStay = 0; }
   // leise=0: Einschlag unter der Bewegungsschwelle (Pfeil am Rand) wie bis v72 erst in der regelmäßigen Prüfung (Vergleich, seit v73)
   if (q.get('leise') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.softHit = 0; }
+  // barrel=0: Lücke im dunklen Schaft gilt wie bis v74 auch vor einem hellen Barrel als Schatten (Vergleich, seit v75)
+  if (q.get('barrel') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shadowBright = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

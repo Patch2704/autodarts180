@@ -2757,7 +2757,8 @@ export class DartDetector {
         }
         // Liegt zwischen beiden Teilen ein Schatten (Raumlicht: der Schatten des Pfeils läuft in Pfeilrichtung weiter)?
         // Dann ist der entfernte Fleck das Ende des Schattens, nicht die abgesetzte Spitze
-        if (ok && gap > 3 && this.shadowBetween(cs, gs, c, merged)) ok = false;
+        // … außer das Teil dahinter hellt das Bild auf: Dann ist es ein Barrel und kein Schatten (seit v75)
+        if (ok && gap > 3 && this.shadowBetween(cs, gs, c, merged) && !this.brightPart(c)) ok = false;
         // Das Teilstück selbst ist nur ein Schatten (schwach und nur abgedunkelt; echte Aufnahmen v34: Streifen hinter
         // der Spitze über dem grünen/roten Triple-Ring, Spitze dadurch 4–5 cm zu weit, 5 statt 20)
         if (c.dark === undefined) c.dark = this.darkOnlyPart(c.px);
@@ -2898,6 +2899,24 @@ export class DartDetector {
     // nur auf farbigem Grund (Rot, Grün): Auf fast neutralem Grund sieht eine graue Spitze genauso aus
     const cmin = o.darkPartChroma ?? 0;
     return !(cmin > 0) || Math.hypot(b[i] / pb - 1 / 3, b[i + 1] / pb - 1 / 3, b[i + 2] / pb - 1 / 3) >= cmin;
+  }
+
+  /**
+   * Hellt dieses Teil das Bild deutlich auf (seit v75)? Ein Schatten macht nur dunkler. Echter Fall (Export v74, neue
+   * schwarze Umrandung): Der dunkle Schaft vor schwarzem Grund sieht aus wie ein Schatten, deshalb wurde das silberne Barrel
+   * nicht an den Flight gehängt. Der Flight zählte als eigener Pfeil („Miss“ mit 5–14 %) und das Barrel als zweiter.
+   * Gemessen an allen Exporten (Teile ab 60 Bildpunkten hinter einem „Schatten“): Barrel mindestens 23 % der Bildpunkte
+   * um mehr als 30 Stufen heller, dunkle Teile höchstens 0 %.
+   */
+  brightPart(c) {
+    const share = this.opts.shadowBright, a = this.cur, b = this.refImg;
+    if (!(share > 0) || !a || !b || c.px.length < 60) return false;
+    if (c.bright === undefined) {
+      let n = 0;
+      for (const p of c.px) { const i = p * 4; if (Math.max(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 30) n++; }
+      c.bright = n / c.px.length;
+    }
+    return c.bright >= share;
   }
 
   /** Besteht die Strecke zwischen einem Teil und der Gruppe (außerhalb beider) überwiegend aus erkanntem Schatten? */
