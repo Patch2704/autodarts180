@@ -9,8 +9,13 @@ import { createMatch as _cm } from '../js/core/x01.js';
 const results = [];
 // ?only=Text: nur Tests, deren Name den Text enthält (zum schnellen Prüfen einzelner Tests)
 const ONLY = typeof location !== "undefined" ? new URLSearchParams(location.search).get("only") : null;
+// ?teil=1/3: nur jeder dritte Test; die drei Teile zusammen, je in einem eigenen Tab, sind die ganze Suite (seit v74)
+const TEIL = typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('teil')?.split('/').map(Number) || null) : null;
+let nr = 0; // laufende Nummer, zählt auch ausgelassene Tests
 function test(name, fn) {
+  const n = nr++;
   if (ONLY && !name.includes(ONLY)) return;
+  if (TEIL && n % TEIL[1] !== TEIL[0] - 1) return;
   try { fn(); results.push({ name, ok: true }); }
   catch (e) { results.push({ name, ok: false, err: e.message }); }
 }
@@ -2354,15 +2359,34 @@ const stressLog = [];
   });
 }
 
+// ---------- Handyformat (seit v74) ----------
+{
+  const NAME = 'Handyformat: jede Ansicht passt auf 320 bis 430 px Breite und ins Querformat (seit v74)';
+  const WECHSEL = 'Schnell weitertippen, während eine Ansicht lädt: nur die neue ist zu sehen (seit v74)';
+  const { pruefeHandy, schnellWechseln } = await import('./handy.js');
+  const hier = !TEIL || nr % TEIL[1] === TEIL[0] - 1; // beide im selben Teil: Sie benutzen dieselbe Beispiel-Datenbank
+  let r = null, err = null, w = null, errW = null;
+  if (hier && (!ONLY || WECHSEL.includes(ONLY))) try { w = await schnellWechseln(); } catch (e) { errW = e; }
+  if (hier && (!ONLY || NAME.includes(ONLY))) try { r = await pruefeHandy(); } catch (e) { err = e; }
+  test(WECHSEL, () => { if (errW) throw errW; eq(w, []); });
+  if (TEIL) nr += TEIL[1] - 1;
+  test(NAME, () => {
+    if (err) throw err;
+    ok(r.geprueft >= 100, `nur ${r.geprueft} Ansichten geprüft`);
+    eq(r.fehler, [], 'steht über oder ist abgeschnitten');
+  });
+  if (TEIL) nr -= TEIL[1] - 1;
+}
+
 // ---------- Ausgabe ----------
 const out = document.getElementById('out');
 const failed = results.filter((r) => !r.ok);
 document.getElementById('summary').innerHTML = failed.length
   ? `<span class="fail">${failed.length} von ${results.length} Tests fehlgeschlagen</span>`
-  : `<span class="pass">Alle ${results.length} Tests bestanden</span>`;
+  : `<span class="pass">Alle ${results.length} Tests bestanden${TEIL ? ` (Teil ${TEIL.join(' von ')}, ganze Suite: ${nr} Tests)` : ''}</span>`;
 out.innerHTML = results.map((r) => `<div class="${r.ok ? 'pass' : 'fail'}">${r.ok ? '✔' : '✘'} ${r.name}${r.ok ? '' : `<pre>${r.err}</pre>`}</div>`).join('')
   + `<h2>Bot-Kalibrierung</h2><pre>${botResults.join('\n')}</pre>`
   + `<h2>Erkennung (synthetisch)</h2><pre>${visionLog.join('\n')}</pre>`
   + `<h2>Kalibrierung (realistische Szene)</h2><pre>${calLog.join('\n')}</pre>`
   + `<h2>Robustheit (${stressLog.length} Bedingungen)</h2><pre>${stressLog.join('\n')}</pre>`;
-window.__testResults = { total: results.length, failed: failed.map((f) => `${f.name}: ${f.err}`), bot: botResults, vision: visionLog, cal: calLog, stress: stressLog };
+window.__testResults = { total: results.length, suite: nr, names: results.map((r) => r.name), failed: failed.map((f) => `${f.name}: ${f.err}`), bot: botResults, vision: visionLog, cal: calLog, stress: stressLog };

@@ -32,6 +32,8 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+/* Handy (seit v74): Text im Querformat nicht vergrößern, Doppeltippen zoomt nicht */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -39,6 +41,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+  overflow-wrap: break-word;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); }
@@ -49,6 +52,7 @@ h3 { font-size: 15px; color: var(--muted); font-weight: 600; text-transform: upp
 .num { font-variant-numeric: tabular-nums; }
 .ic { width: 18px; height: 18px; flex: none; vertical-align: -3px; }
 .cam-empty .ic { width: 40px; height: 40px; color: var(--accent); }
+.cam-empty .btn .ic { width: 18px; height: 18px; color: inherit; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .hidden { display: none !important; }
@@ -100,7 +104,7 @@ body.in-game main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 720px) { .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .grid-2.stack-sm { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .grid-2.stack-sm { grid-template-columns: 1fr; } }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
@@ -110,7 +114,7 @@ body.in-game main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
   border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
-  font-weight: 650; cursor: pointer; text-decoration: none; white-space: nowrap; user-select: none;
+  font-weight: 650; cursor: pointer; text-decoration: none; white-space: nowrap; user-select: none; max-width: 100%;
   transition: background 0.15s, transform 0.05s;
 }
 .btn:hover { background: var(--surface-3); }
@@ -124,6 +128,9 @@ body.in-game main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 .btn.big { min-height: 56px; font-size: 17px; padding: 0 22px; }
 .btn.block { width: 100%; }
 .btn.sm { min-height: 34px; padding: 0 12px; font-size: 13px; }
+/* zweite Zeile im Knopf (z. B. Größe des Exports) */
+.btn .two { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: 1.25; text-align: left; }
+.btn .two small { font-size: 12.5px; font-weight: 500; color: var(--muted); }
 
 .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 700; background: var(--surface-3); color: var(--muted); }
 .badge.green { background: var(--accent-soft); color: var(--accent); }
@@ -144,7 +151,7 @@ label.row:has(> input[type='checkbox']) { flex-wrap: nowrap; }
 .seg-control { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg-control button {
   min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--border);
-  background: var(--surface-2); color: var(--muted); font-weight: 650; cursor: pointer;
+  background: var(--surface-2); color: var(--muted); font-weight: 650; cursor: pointer; white-space: nowrap;
 }
 .seg-control button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .seg-control button:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -185,6 +192,47 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tbl td.r, .tbl th.r { text-align: right; white-space: nowrap; }
 .tbl-wrap { overflow-x: auto; }
 
+/* ---------- Handy: nichts breiter als das Display (seit v74, geprüft mit tests/handy.html) ---------- */
+@media (max-width: 899px) {
+  /* Knöpfe brechen um, statt die Seite breiter zu drücken; ein zu breiter Knopf verschob bis v73 die ganze Seite */
+  .btn { white-space: normal; text-align: center; line-height: 1.2; padding-top: 4px; padding-bottom: 4px; overflow-wrap: break-word; }
+  main { overflow-x: clip; }
+  /* sehr lange Namen umbrechen; Tabellen scrollen stattdessen in sich */
+  .card, .notice, .list-item, .modal { overflow-wrap: anywhere; }
+  .grid > *, .quick > * { min-width: 0; }
+  .tbl { overflow-wrap: normal; }
+  .tbl th.name { white-space: normal; overflow-wrap: anywhere; }
+  .list-item > .badge { flex: 0 1 auto; max-width: 42%; border-radius: 10px; }
+  /* unter 16 px zoomt iOS beim Antippen eines Eingabefelds hinein und bleibt dort */
+  input[type='text'], input[type='number'], select, textarea { font-size: 16px; }
+}
+@media (max-width: 560px) {
+  /* Auswahl oder Schieber neben langem Text: untereinander, sonst bleibt für den Text nur ein schmaler Streifen */
+  .switch-row:has(> .seg-control), .switch-row:has(> div > input[type='range']) { flex-direction: column; align-items: stretch; }
+  .switch-row > .seg-control button { flex: 1 1 auto; }
+  .switch-row > div:has(> input[type='range']) { width: 100% !important; }
+  /* Knöpfe untereinander, alle gleich breit */
+  .btn-list { flex-direction: column; align-items: stretch; }
+  .btn-list .btn { justify-content: flex-start; }
+  .tbl th, .tbl td { padding: 8px 4px; }
+  .tbl th { font-size: 11px; letter-spacing: 0; }
+  /* die drei Knöpfe im Spiel: Wörter bleiben ganz */
+  .actions .btn { padding: 4px; gap: 5px; font-size: 13px; }
+  .actions .btn svg { width: 16px; height: 16px; }
+}
+/* sehr schmale Handys */
+@media (max-width: 380px) {
+  .players .pcard { padding-left: 10px; padding-right: 10px; }
+  .players .pcard .name, .players .pcard .legs { font-size: 13.5px; }
+}
+@media (max-width: 350px) {
+  .actions .btn svg { display: none; }
+  table.tbl { font-size: 12.5px; }
+  .tbl th, .tbl td { padding: 8px 3px; }
+  .tbl th { font-size: 11px; text-transform: none; }
+  .tbl .badge { padding: 2px 5px; font-size: 11px; }
+}
+
 /* ---------- Dashboard ---------- */
 .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; background: linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%); }
 .hero .big-logo { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; }
@@ -198,13 +246,18 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 /* ---------- Spielansicht ---------- */
 .game { display: flex; flex-direction: column; gap: 10px; }
 .game-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.game-top .info { font-weight: 700; color: var(--muted); font-size: 14px; }
+.game-top > .row { flex: none; flex-wrap: nowrap; }
+.game-top .info { min-width: 0; font-weight: 700; color: var(--muted); font-size: 14px; }
 .players { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .pcard { background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); padding: 10px 12px; position: relative; transition: border-color 0.2s, opacity 0.2s; }
 .pcard.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .pcard:not(.active) { opacity: 0.75; }
-.pcard .name { padding-right: 70px; font-weight: 750; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pcard .legs { position: absolute; top: 10px; right: 12px; font-weight: 800; font-size: 14px; color: var(--muted); }
+/* Name und Legs teilen sich die Zeile; nur ein zu langer Name wird mit … gekürzt (seit v74) */
+.pcard .phead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pcard .name { flex: 1 1 auto; min-width: 0; font-weight: 750; display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; }
+.pcard .name > span:not(.badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pcard .name .badge { flex: none; padding: 0; background: none; color: var(--accent); font-size: 11px; }
+.pcard .legs { flex: none; font-weight: 800; font-size: 14px; color: var(--muted); }
 .pcard .rem { font-size: clamp(48px, 13vw, 92px); font-weight: 900; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; margin: 6px 0 4px; }
 .pcard.active .rem { color: var(--text); }
 .pcard .meta { display: flex; gap: 10px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
@@ -285,7 +338,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .game.cam-mode .game-cam { flex: 1 1 0; min-height: 140px; max-height: none; aspect-ratio: auto !important; }
   .pcard { padding: 8px 12px; }
   .pcard .rem { font-size: clamp(40px, 12vw, 72px); margin: 2px 0; }
-  .pcard .legs { top: 8px; }
   /* feste Höhe der Spielerkarten: Werte und „Letzte“ dürfen das Kamerabild nicht verschieben (seit v48) */
   .game.cam-mode .pcard .meta { row-gap: 0; height: 2.9em; overflow: hidden; align-content: flex-start; }
 }

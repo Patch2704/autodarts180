@@ -74,14 +74,24 @@ async function route() {
   const navId = NAV_PARENT[key] || key;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navId));
   const main = document.getElementById('main');
+  main.setAttribute('aria-busy', 'true');
+  // Eigener Behälter je Ansicht (seit v74): Tippt man weiter, während eine Ansicht noch lädt, landet ihr Rest nicht mehr
+  // unter der neuen, und ihr Aufräumen ersetzt nicht das der neuen.
+  const root = h('div', { class: 'view' });
   try {
     const mod = await VIEWS[key]();
     if (token !== routing) return;
     clear(main);
+    main.append(root);
     window.scrollTo(0, 0);
-    cleanup = (await mod.render(main, params)) || null;
+    const done = (await mod.render(root, params)) || null;
+    if (token !== routing) { try { done?.(); } catch (e) { console.error(e); } return; }
+    cleanup = done;
+    main.setAttribute('aria-busy', 'false');
   } catch (e) {
     console.error(e);
+    if (token !== routing) return;
+    main.setAttribute('aria-busy', 'false');
     clear(main);
     main.append(h('div', { class: 'notice err' }, `Fehler beim Laden der Ansicht: ${e.message}`));
   }

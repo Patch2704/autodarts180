@@ -1,5 +1,6 @@
 // Lokale Datenbank (IndexedDB). Alle Daten bleiben auf dem Gerät.
-const DB_NAME = 'autodarts180';
+// Die Layoutprüfung (tests/handy.js) öffnet die App in einem Fenster mit diesem Namen und bekommt eine eigene Datenbank (seit v74)
+const DB_NAME = globalThis.name === 'autodarts180-pruefung' ? 'autodarts180-pruefung' : 'autodarts180';
 const DB_VERSION = 1;
 const STORES = ['players', 'matches', 'kv', 'samples'];
 
@@ -39,6 +40,7 @@ function tx(store, mode, fn) {
 }
 
 export const db = {
+  name: DB_NAME,
   get: (store, key) => tx(store, 'readonly', (s) => s.get(key)),
   all: (store) => tx(store, 'readonly', (s) => s.getAll()),
   put: (store, value) => tx(store, 'readwrite', (s) => s.put(structuredClone(value))),

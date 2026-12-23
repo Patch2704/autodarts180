@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Handyformat</title>
+<style>body{font:14px/1.5 system-ui;background:#15171a;color:#e8eaed;margin:8px} pre{white-space:pre-wrap} .f{color:#ff5c5c} .p{color:#3ddc84}</style></head>
+<body><h1>Passt jede Ansicht aufs Handy?</h1><div id="sum">läuft …</div><div id="host"></div><pre id="out"></pre>
+<script type="module">
+  // ?g=390x844: nur diese Größe; ?ansicht=Einstellungen&g=390x844&bleib=1: Ansicht offen lassen zum Ansehen
+  import { pruefeHandy, ZUSTAENDE, GROESSEN } from './handy.js';
+  const q = new URLSearchParams(location.search), out = document.getElementById('out');
+  const g = q.get('g') ? [q.get('g').split('x').map(Number)] : GROESSEN;
+  if (q.get('ansicht')) ZUSTAENDE.splice(0, ZUSTAENDE.length, ...ZUSTAENDE.filter((z) => z[0] === q.get('ansicht')));
+  const r = await pruefeHandy({
+    host: document.getElementById('host'), groessen: g,
+    melden: (t) => { const s = document.createElement('div'); s.className = t.endsWith('passt') ? 'p' : 'f'; s.textContent = t; out.append(s); },
+    bild: q.get('bleib') ? () => new Promise((weiter) => { window.__weiter = weiter; }) : undefined,
+  });
+  window.__handy = r;
+  document.getElementById('sum').textContent = r.fehler.length ? `${r.fehler.length} Fehler in ${r.geprueft} geprüften Ansichten` : `Alle ${r.geprueft} Ansichten passen`;
+</script></body></html>

@@ -96,16 +96,17 @@ export async function render(root) {
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Aufnahmen sammeln'),
       h('div', { class: 'd' }, `Speichert lokal die Bilder einer Aufnahme (vor dem ersten Pfeil, nach jedem Pfeil, beim Ziehen) mit Erkennung und dem Feld, das am Ende zählt – für den Abspieltest und späteres Training. „Problemfälle“: nur Aufnahmen mit unsicherem Pfeil, Rückfrage, Korrektur, Abpraller, von Hand eingetragenem Dart oder einer Veränderung ohne erkannten Pfeil. Höchstens ${MAX_ROUNDS} Aufnahmen, die ältesten werden gelöscht. Die Bilder verlassen das Gerät nur über „Aufnahmen exportieren“.`)),
       segControl([{ value: 'off', label: 'Aus' }, { value: 'problem', label: 'Problemfälle' }, { value: 'all', label: 'Alle' }], settings.get('collectRounds') || 'problem', (v) => settings.set('collectRounds', v))),
-    h('div', { class: 'row', style: { marginTop: '10px' } },
+    h('div', { class: 'row btn-list', style: { marginTop: '10px' } },
       h('button', { class: 'btn', onclick: async () => download(`autodarts180-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await db.exportAll())) }, icon('download'), 'Datensicherung exportieren'),
       h('button', { class: 'btn', onclick: () => fileIn.click() }, icon('upload'), 'Sicherung importieren'), fileIn,
       h('button', { class: 'btn', disabled: !samples, title: 'ZIP mit Bildern und info.json je Aufnahme', onclick: async (e) => {
         e.currentTarget.disabled = true;
         try { await shareFile(await exportTraining(), `autodarts180-aufnahmen-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.zip`); } catch (err) { toast(`Export fehlgeschlagen: ${err.message}`, 'err'); }
         e.currentTarget.disabled = false;
-      } }, icon('download'), `Aufnahmen exportieren (${ts.rounds}${ts.problems < ts.rounds ? `, davon ${ts.problems} Problemfälle` : ''}${ts.old ? ` + ${ts.old} ältere Einzelbilder` : ''}, ${ts.mb.toFixed(1).replace('.', ',')} MB)`),
+      } }, icon('download'), h('span', { class: 'two' }, 'Aufnahmen exportieren',
+        h('small', {}, `${ts.rounds} Aufnahmen${ts.problems < ts.rounds ? `, ${ts.problems} Problemfälle` : ''}${ts.old ? ` + ${ts.old} ältere Einzelbilder` : ''} · ${ts.mb.toFixed(1).replace('.', ',')}\u00a0MB`))),
       samples ? h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog(`${samples} gespeicherte Aufnahmen und Bilder löschen? Das kann nicht rückgängig gemacht werden.`, { okLabel: 'Löschen', danger: true })) { await clearTraining(); location.reload(); } } }, 'Aufnahmen löschen') : null),
-    h('div', { class: 'row', style: { marginTop: '10px' } },
+    h('div', { class: 'row btn-list', style: { marginTop: '10px' } },
       h('button', { class: 'btn danger', onclick: async () => {
         if (!(await confirmDialog('Alle Spieler, Matches, Einstellungen und die Kalibrierung endgültig löschen? Das kann nicht rückgängig gemacht werden.', { okLabel: 'Alles löschen', danger: true }))) return;
         await db.wipe();

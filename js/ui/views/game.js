@@ -870,8 +870,9 @@ export async function render(root, params) {
       const lastV = [...cur.visits].reverse().find((v) => v.p === i && v.closed);
       const legsTxt = s.setsToWin > 1 ? `S ${st.setsWon[i]} · L ${st.legsInSet[i]}` : `Legs ${st.legsInSet[i]}`;
       playersEl.append(h('div', { class: `pcard ${i === shownP ? 'active' : ''}` },
-        h('div', { class: 'name' }, pl.isBot ? icon('bot') : null, pl.name, cur.starter === i ? h('span', { class: 'badge', title: 'Hat das Leg begonnen' }, '●') : null),
-        h('div', { class: 'legs' }, legsTxt),
+        h('div', { class: 'phead' },
+          h('div', { class: 'name' }, pl.isBot ? icon('bot') : null, h('span', {}, pl.name), cur.starter === i ? h('span', { class: 'badge', title: 'Hat das Leg begonnen' }, '●') : null),
+          h('div', { class: 'legs' }, legsTxt)),
         h('div', { class: 'rem' }, cur.rem[i]),
         h('div', { class: 'meta' },
           h('span', {}, 'Ø ', h('b', {}, fmt.avg(ps.average))),

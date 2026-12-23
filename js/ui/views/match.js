@@ -42,7 +42,7 @@ export async function render(root, params) {
     return h('tr', {}, h('td', {}, label), vals.map((v) => h('td', { class: 'r num', style: v === b && P.length > 1 ? { color: 'var(--accent)', fontWeight: 800 } : {} }, show(v))));
   };
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Statistik'), h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-    h('thead', {}, h('tr', {}, h('th', {}, ''), P.map((p) => h('th', { class: 'r' }, p.name)))),
+    h('thead', {}, h('tr', {}, h('th', {}, ''), P.map((p) => h('th', { class: 'r name' }, p.name)))),
     h('tbody', {},
       row('3-Dart-Average', (p) => p.average, fmt.avg),
       row('First-9-Average', (p) => p.first9, fmt.avg),
