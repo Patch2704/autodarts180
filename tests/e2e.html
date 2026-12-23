@@ -19,7 +19,10 @@
   // Geprüft wird, dass die nächste Aufnahme nach dem Ziehen leer beginnt (bis v53 rutschte S5 als Dart 1 hinein, Export
   // vom 06.12.2026: D11 → Bust, danach der wartende S11 in der nächsten Aufnahme)
   const fall = q.get('fall') || '';
-  const FIXED = fall === 'bust' ? [[41.7, 128.4], [0, 140], [-41.7, 128.4]] : null;
+  // fall=rand (seit v73, Export v72 kx6ft): erste Aufnahme fest S20 und zwei Miss dicht nebeneinander im Zahlenring, im Abstand
+  // pause ms (Standard 1300). Damit jeder Einschlag wie am Gerät unter der Bewegungsschwelle liegt, wird sie auf schwelle
+  // gesetzt (Standard 0,02 = 2 % der Scheibe). Geprüft wird, dass beide Miss einzeln zählen und wie schnell (mit leise=0: wie bis v72)
+  const FIXED = fall === 'bust' ? [[41.7, 128.4], [0, 140], [-41.7, 128.4]] : fall === 'rand' ? [[0, 140], [20, 192], [32, 190]] : null;
   const thrQ = q.get('thr') ?? (fall === 'bust' ? '1.1' : null);
   const deg = Number(q.get('deg') ?? -23), tilt = Number(q.get('tilt') ?? -8), visits = Number(q.get('visits') ?? (fall ? 2 : 3)), W = Number(q.get('w') ?? 1080), H = Math.round(W * 16 / 9);
   const out = document.getElementById('out'), lines = [];
@@ -89,6 +92,9 @@
   if (q.get('quer') === '0') Object.assign((await imp('js/vision/config.js')).DETECTOR, { shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 });
   // bleibt=0: Veränderung, die wie Wackeln aussieht, wie bis v71 auch dann nicht auswerten, wenn sie stehen bleibt (Vergleich, seit v72)
   if (q.get('bleibt') === '0') (await imp('js/vision/config.js')).DETECTOR.shakeStay = 0;
+  // leise=0: Einschlag unter der Bewegungsschwelle (Pfeil am Rand) wie bis v72 erst in der regelmäßigen Prüfung (Vergleich, seit v73)
+  if (q.get('leise') === '0') (await imp('js/vision/config.js')).DETECTOR.softHit = 0;
+  if (fall === 'rand') Object.assign((await imp('js/vision/config.js')).DETECTOR, { motionFraction: Number(q.get('schwelle') || 0.02), shakeMax: 0.02 });
   // leerbild=0: gezogene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich, seit v53)
   if (q.get('leerbild') === '0') (await imp('js/vision/config.js')).DETECTOR.absorbPulled = false;
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf ausrichten (Vergleich, seit v55)
@@ -197,6 +203,13 @@
         partLog.push(`versteckt, nach dem Ziehen der zwei vorderen: ${shownNow()} · Aufnahmen ${x01.replay(await repo.matches.get(m.id)).current.visits.map((x) => x.darts.map((d) => d.label).join(' ')).join(' | ')}`);
         continue;
       }
+      if (fall === 'rand' && v === 0) { // Zeit vom Einschlag bis zur Anzeige
+        const t0 = performance.now(), n = () => [...doc.querySelectorAll('.visit .dslot')].filter((e) => /\d|Miss|Bull/.test([...e.childNodes].find((c) => c.nodeType === 3)?.textContent || '')).length, warte = k === 1 ? Number(q.get('pause') || 1300) : 4000;
+        while (n() < k + 1 && performance.now() - t0 < warte) await sleep(30);
+        partLog.push(`Rand, Dart ${k + 1} (${truth[truth.length - 1]}): ${n() >= k + 1 ? `gezählt nach ${((performance.now() - t0) / 1000).toFixed(1)} s` : `nach ${(warte / 1000).toFixed(1)} s nicht gezählt`} · ${shownNow()}`);
+        await sleep(Math.max(0, (k === 0 ? 4000 : warte) - (performance.now() - t0)));
+        continue;
+      }
       await sleep(2500);
       // mode=late: Rückfragen erst nach dem Herausziehen bestätigen; mode=manual: alles verwerfen und von Hand eintragen
       if (mode !== 'late' && !(v === 0 && FIXED)) for (let c; (c = mode === 'manual' ? btn('Kein Pfeil') : confirmBtn());) { asked.push(truth.length); c.click(); await sleep(300); }
@@ -303,6 +316,8 @@
     // seit v68: Knopf „Pfeile entfernt“ im Ablauf
     // seit v72: Wackeln, das stehen bleibt, wird ausgewertet (je Aufnahme: wie oft, und was danach kam)
     log(`Wackeln bleibt im Ablauf: ${neu.map((r) => { const t = r.trace || [], i = t.map((e, k) => (/bleibt/.test(e[1]) ? k : -1)).filter((k) => k >= 0); return i.length ? i.map((k) => `${((t[k][0] - r.at) / 1000).toFixed(1)} s → ${t[k + 1] ? t[k + 1][1] : '–'}`).join(', ') : '0'; }).join(' · ')}`);
+    // seit v73: Einschläge unter der Bewegungsschwelle (Pfeile am Rand), je Aufnahme, und was danach kam
+    log(`Leise Einschläge im Ablauf: ${neu.map((r) => { const t = r.trace || [], i = t.map((e, k) => (/leiser Einschlag/.test(e[1]) ? k : -1)).filter((k) => k >= 0); return i.length ? i.map((k) => `${((t[k][0] - r.at) / 1000).toFixed(1)} s → ${t[k + 1] ? t[k + 1][1] : '–'}`).join(', ') : '0'; }).join(' · ')}`);
     log(`Knopf im Ablauf: ${neu.flatMap((r) => r.trace || []).filter((e) => /Knopf/.test(e[1])).map((e) => e[1]).join(' | ') || 'nichts'}`);
     // seit v65: Rauschpegel je Pfeil, Ringlage je Feld, Bilder „Veränderung ohne Pfeil“ und vor dem Ziehen (nur bei Abprallern, Darts von Hand oder unklar)
     log(`Export seit v65: ${neu.map((r) => `Rauschen ${r.steps.map((x) => (x.det && x.det.noise != null ? x.det.noise : '–')).join('/')}, Ringe je Feld ${r.calib && r.calib.pose && r.calib.pose.ringUse ? r.calib.pose.ringUse.filter((x) => x[4]).length : 'fehlt'}, unklar ${(r.unclear || []).length}, vor dem Ziehen ${r.pull && r.pull.image && r.pull.image.size > 1000 ? 'ja' : 'nein'}`).join(' · ')}`);

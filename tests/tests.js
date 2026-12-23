@@ -1032,6 +1032,59 @@ test('Vision: Pfeil, der wie Wackeln aussieht, wird ausgewertet, sobald das Bild
   ok(r.a.at >= 0 && r.a.at <= lim && r.b.at >= 0 && r.b.at <= lim, `gefunden nach höchstens ${lim} Bildern (${r.a.at}, ${r.b.at})`);
   ok(r.det.takeTrace().some((e) => e[1] === 'Veränderung bleibt, kein Wackeln'), 'Ablauf nennt die zweite Prüfung');
 });
+test('Vision: Einschlag unter der Bewegungsschwelle (Pfeil am Rand) wird so schnell ausgewertet wie jeder andere (seit v73)', () => {
+  // Echter Fall (Export v72 vom 23.12.2026, kx6ft): Zwei Miss dicht nebeneinander im Zahlenring veränderten je weniger als
+  // 0,15 % der Scheibe. Erst die regelmäßige Prüfung alle 12 ruhigen Bilder sah nach, beide steckten schon, einer blieb
+  // ungezählt. Hier erzwungen: Bewegungsschwelle 5 % (jeder Pfeil liegt darunter), Wackelregel aus
+  const { frame, Hc } = sideScene((img) => img);
+  const A = { ...targetPoint(20, 1), len: 0.05 }, B = { ...targetPoint(3, 1), len: 0.05 };
+  const f0 = frame([]), fA = frame([A]), fAB = frame([A, B]);
+  const mix = (a, b, q) => { const o = new ImageData(a.width, a.height); for (let i = 0; i < o.data.length; i++) o.data[i] = a.data[i] * (1 - q) + b.data[i] * q; return o; };
+  const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner';
+  const make = (opts, lead) => {
+    const det = new DartDetector({ motionFraction: 0.05, shakeDense: 0, ...opts }); det.setCalibration(Hc, f0.width, f0.height); det.process(f0);
+    const seen = [], ev0 = det.evaluate.bind(det); det.evaluate = (d) => { seen.push(d); return ev0(d); };
+    for (let k = 0; k < lead; k++) det.process(f0);
+    return { det, seen };
+  };
+  const feed = (det, img, n) => { const evs = []; let at = -1, max = 0; for (let k = 0; k < n; k++) { const e = det.process(img); max = Math.max(max, det.lastMotion); if (at < 0 && e.some((x) => x.type === 'dart')) at = k; evs.push(...e); } return { evs, at, max }; };
+  // 1) Zwei Pfeile nacheinander, der erste gleich nach einer regelmäßigen Prüfung, der zweite 7 Bilder später
+  const zwei = (opts) => { const { det, seen } = make(opts, 12), n0 = seen.length, a = feed(det, fA, 7), b = feed(det, fAB, 20); return { det, a, b, evals: seen.length - n0 }; };
+  const alt = zwei({ softHit: 0 }), r = zwei({});
+  visionLog.push(`Einschlag unter der Schwelle: bis v72 ${lbl(alt.a.evs)} (nach ${alt.a.at}) / ${lbl(alt.b.evs)} (nach ${alt.b.at}); neu ${lbl(r.a.evs)} (nach ${r.a.at}) / ${lbl(r.b.evs)} (nach ${r.b.at}), Veränderung ${(100 * r.a.max).toFixed(2)} %`);
+  ok(r.a.max > 0.0003 && r.a.max < 0.05 && r.b.max > 0.0003 && r.b.max < 0.05, `Probe: beide unter der Schwelle (${r.a.max}, ${r.b.max})`);
+  eq(lbl(alt.a.evs), 'keiner', 'Probe: bis v72 kommt der erste nicht vor dem zweiten');
+  eq(alt.b.evs.filter((e) => e.type === 'dart').length, 1, `Probe: bis v72 geht wie im echten Fall ein Pfeil verloren (${lbl(alt.b.evs)})`);
+  eq(lbl(r.a.evs), 'S20', 'erster Pfeil sofort'); eq(lbl(r.b.evs), 'S3', 'zweiter Pfeil allein');
+  const want = r.det.opts.stableFrames;
+  ok(r.a.at === want && r.b.at === want, `je nach ${want} ruhigen Bildern (${r.a.at}, ${r.b.at})`);
+  eq(r.evals, 2, 'nicht öfter ausgewertet als nötig');
+  ok(r.det.takeTrace().some((e) => e[1] === 'leiser Einschlag'), 'steht im Ablauf');
+  // 2) Der Einschlag fällt genau auf eine regelmäßige Prüfung, der Pfeil ist erst halb zu sehen: Das Bild wird nicht ausgewertet
+  const half = mix(f0, fA, 0.5), quer = (opts) => { const { det, seen } = make(opts, 23); const evs = [...det.process(half), ...feed(det, fA, 8).evs]; return { evs, halb: seen.some((d) => d === half.data) }; };
+  const qAlt = quer({ softHit: 0 }), q = quer({});
+  ok(qAlt.halb, 'Probe: bis v72 wurde das halbe Bild ausgewertet');
+  ok(!q.halb && lbl(q.evs) === 'S20', `halbes Bild nicht ausgewertet, danach ${lbl(q.evs)}`);
+  // 3) Dauernde leichte Unruhe (in jedem Bild ein Fleck an anderer Stelle, erst nach 7 Bildern wieder an derselben, also nicht im
+  // Abstand der zweiten Prüfung): nie lange ruhig, die regelmäßige Prüfung bleibt gleich oft
+  const flicker = (img, k) => { const o = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height); const cx = Math.round(o.width * 0.5), cy = Math.round(o.height * 0.5); for (let y = -7; y < 7; y++) for (let x = -7; x < 7; x++) { const i = 4 * ((cy + y) * o.width + cx + x + 20 * (k % 7) - 60); o.data[i] = o.data[i + 1] = 255 - o.data[i]; } return o; };
+  const wert = (opts) => { const { det, seen } = make(opts, 12), n0 = seen.length; let min = 1; for (let k = 0; k < 96; k++) { det.process(flicker(f0, k)); min = Math.min(min, det.lastMotion); } return { n: seen.length - n0, min }; };
+  const wAlt = wert({ softHit: 0 }), w = wert({});
+  ok(w.min >= 0.0003, `Probe: in jedem Bild unruhig (${w.min})`);
+  ok(w.n <= wAlt.n && w.n >= wAlt.n - 1 && w.n >= 5, `gleich oft ausgewertet (bis v72 ${wAlt.n}, neu ${w.n})`);
+  // 4) Sehr kleine Veränderung, auch unter der Schwelle für den leisen Einschlag (lar1o, hier softHit 4 %): öfter nachsehen, aber erst
+  // auswerten, wenn das Bild 5 Bilder später noch genauso aussieht – auch wenn der halbe Pfeil genau auf ein Nachsehen fällt
+  const winzig = (lead, opts) => { const { det, seen } = make({ softHit: 0.04, ...opts }, lead), e0 = det.process(half), r = feed(det, fA, 14); return { at: r.at + 1, l: lbl([...e0, ...r.evs]), halb: seen.some((d) => d === half.data), max: r.max }; };
+  const W = [12, 13, 14, 15, 23].map((lead) => winzig(lead, {}));
+  visionLog.push(`Winzige Veränderung: gezählt nach ${W.map((x) => x.at).join('/')} Bildern je nach Zeitpunkt`);
+  ok(W.every((x) => x.l === 'S20' && !x.halb && x.max < 0.04), `gefunden, nie das halbe Bild (${W.map((x) => `${x.l} ${x.halb}`).join(', ')})`);
+  ok(W.every((x) => x.at >= 5 && x.at <= 14), `Dauer (${W.map((x) => x.at).join()})`);
+  // Veränderung, die wieder vergeht (Schatten für 4 Bilder): nie ausgewertet
+  const { det: dv, seen: sv } = make({ softHit: 0.04 }, 12), nv = sv.length; feed(dv, fA, 4); feed(dv, f0, 20); eq(sv.length, nv, 'vergangene Veränderung nicht ausgewertet');
+  // 5) Takt der Kameraschleife: nach einem leisen Einschlag voller Takt, danach wieder Ruhetakt
+  const { det } = make({}, 40); eq(det.restFrames, det.stable, 'Ruhe'); ok(det.stable >= 40, 'lange ruhig');
+  det.process(fA); eq(det.restFrames, 0, 'leiser Einschlag'); feed(det, fA, 6); eq(det.restFrames, det.stable, 'wieder Ruhe');
+});
 test('Vision: Startbild der Aufnahme zeigt nach dem Ziehen nie die alten Pfeile (seit v63)', () => {
   // Bis v62 blieb das ungeglättete Vergleichsbild stehen, wenn nach der Entnahme gleich der nächste Pfeil kam: Im Export
   // war das Startbild dann das letzte Bild der Aufnahme davor (6 von rund 420 echten Aufnahmen)

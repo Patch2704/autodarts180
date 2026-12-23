@@ -22,6 +22,16 @@ export const DETECTOR = {
   // Bilder später noch einmal nach; hat sich das Bild bis dahin um höchstens shakeStay verändert, wird ausgewertet.
   shakeStay: 0.0003, // 0 = wie bis v71 (Vergleichsmessung `bleibt=0`)
   shakeMax: 0.012, // darüber immer Bewegung (Hand, Person)
+  // Seit v73 (Export v72 vom 23.12.2026, kx6ft): Ein Pfeil im Doppel oder daneben verändert oft weniger als motionFraction der
+  // Scheibe (6 % aller Pfeilbilder, ab 171 mm jeder dritte Pfeil). Bis v72 fand ihn nur die regelmäßige Prüfung alle calmEvery
+  // ruhigen Bilder, im Ruhetakt nach bis zu 2,4 s; zwei schnell nacheinander kamen dann in dasselbe Bild. Jetzt merkt sich die
+  // Erkennung schon eine Veränderung ab softHit („leiser Einschlag“) und wertet nach stableFrames ruhigen Bildern aus, wie
+  // nach einer Bewegung. Dauerndes Wackeln wird nie so lange ruhig, dafür bleibt die regelmäßige Prüfung.
+  softHit: 0.0003, // 0 = wie bis v72 (Vergleichsmessung `leise=0`)
+  // Verteilt sich der Einschlag auf mehrere Bilder unter softHit (sehr kleine Veränderung, lar1o), hilft öfter nachsehen: alle
+  // lookEvery ruhigen Bilder; ausgewertet wird, wenn das Bild stableFrames Bilder später noch genauso aussieht.
+  lookEvery: 4, // 0 = nur alle calmEvery Bilder
+  calmEvery: 12, // regelmäßige Prüfung wie bis v72
   // Seit v67 (Export v66 vom 15.12.2026: nach einem Aussetzer der Kamera blieben Grün dunkler, Rot kräftiger, Schwarz heller;
   // Weißabgleich und Tonwerte lassen sich in Safari nicht festhalten): Dann weicht jedes Bild überall vom alten Leerbild ab.
   // Rauschpegel (Median der Differenz) dort 2,2–2,8, sonst um 0,6, bei Wackeln bis 1,5. Ohne steckende Pfeile gilt ab

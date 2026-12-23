@@ -642,7 +642,7 @@ export class DartDetector {
 
   reset() {
     this.ref = null; this.emptyRef = null; this.prev = null; this.refFine = null; this.emptyFine = null; this.lastFineBefore = null;
-    this.stable = 0; this.hadMotion = false;
+    this.stable = 0; this.hadMotion = false; this.softAt = 0; this.softFrom = 0; this.softLast = -1; this.stayImg = null; this.stayAt = 0; this.stayFrom = 0; // seit v72/v73
     this.roundDarts = 0;
     this.dartsOnBoard = 0; this.awaitingTakeout = false;
     this.checkNow = false; this.bigMotion = false; this.calm = 0; this.goneFrames = 0; this.needClear = 0; this.round = this.round || 0; // round zählt die Entnahmen (läuft weiter)
@@ -851,6 +851,20 @@ export class DartDetector {
     return ev;
   }
 
+  /** Seit v73: leiser Einschlag gemerkt, das Bild danach noch nicht lange genug ruhig (bei Dauerwackeln nur kurz) */
+  get softPending() { const n = this.softAt - this.stable; return this.softAt > 0 && n > 0 && n <= this.opts.stableFrames && this.stable - this.softFrom < this.opts.calmEvery; }
+
+  /**
+   * Ruhige Bilder in Folge für den Takt der Kameraschleife (seit v73): 0 nach einem leisen Einschlag und während eine Veränderung
+   * noch einmal geprüft wird, damit der Pfeil im vollen Takt ausgewertet wird. Bei Dauerwackeln nicht (Ruhetakt wie bisher)
+   */
+  get restFrames() {
+    const o = this.opts;
+    if (!o.softHit) return this.stable;
+    const wackelt = this.softLast >= 0 && this.stable >= this.softLast && this.stable - this.softLast <= o.stableFrames && this.stable - this.softFrom >= o.calmEvery;
+    return this.softPending || (this.stayImg && !wackelt && this.stable - this.stayFrom < o.calmEvery) ? 0 : this.stable;
+  }
+
   processFrame(img) {
     if (!this.roi || img.width !== this.w || img.height !== this.h) return [];
     const data = img.data;
@@ -935,11 +949,18 @@ export class DartDetector {
       } else this.goneFrames = 0;
     } else { this.calm = 0; this.goneFrames = 0; }
     if (motion > this.opts.motionFraction && !shake) {
-      this.stable = 0; this.hadMotion = true;
+      this.stable = 0; this.hadMotion = true; this.softAt = 0; this.softLast = -1;
       if (this.status !== 'warte auf Entfernen') this.status = 'Bewegung';
       return [];
     }
     this.stable++;
+    // seit v73: leiser Einschlag (Pfeil am Rand, unter der Bewegungsschwelle, oder wie Wackeln) – gemerkt, bis das Bild danach
+    // stableFrames Bilder lang ruhig war. softFrom: Beginn der Unruhe; sie endet erst, wenn es so lange ruhig ist, nicht schon mit
+    // einer Auswertung (sonst käme die regelmäßige Prüfung bei Dauerwackeln nur halb so oft)
+    if (so.softHit && motion >= so.softHit) {
+      if (this.softLast < 0 || this.softLast > this.stable || this.stable - this.softLast > so.stableFrames) this.softFrom = this.stable;
+      this.softLast = this.stable; this.softAt = this.stable + so.stableFrames;
+    }
     // seit v67: letztes ruhiges Bild seit der letzten Auswertung, vor jeder Bewegung (für recolor; aus Bildern vor diesem)
     const calmUse = this.calmBefore;
     if (!this.hadMotion && !this.checkNow) this.calmBefore = { img: this.prev, round: this.round, darts: this.dartsOnBoard };
@@ -948,25 +969,37 @@ export class DartDetector {
     // seit v53: erstes ruhiges Bild nach einem Besuch an der Scheibe (keine Pfeile bekannt) merken, unabhängig davon, was die
     // Auswertung findet: Ein danach geworfener Pfeil ist darin nicht zu sehen (absorbPulled übernimmt ihn dann nicht)
     if (this.pullPre && !this.pullT && !this.dartsOnBoard && !this.awaitingTakeout && this.sinceBig <= this.opts.pulledWindow) { this.pullT = softImage(data.slice(), this.w, this.h); this.pullAge = 0; }
-    // nach Bewegung sofort auswerten, sonst periodisch (falls ein Pfeil ohne messbare Bewegung landete)
+    // nach Bewegung sofort auswerten, sonst nur, wenn sich seit der letzten Auswertung etwas geändert hat und bleibt
     if (!this.hadMotion && !this.checkNow) {
-      if (this.stable % 12 !== 0 && this.stable !== this.stayAt) return [];
+      const every = this.stable % so.calmEvery === 0, soft = this.softAt > 0 && this.stable === this.softAt;
+      const look = so.softHit > 0 && so.lookEvery > 0 && !!this.lastEval && this.stable % so.lookEvery === 0;
+      if (soft) this.softAt = 0;
+      // kurz nach einem leisen Einschlag nicht nachsehen: Der Pfeil kann noch schwingen (seit v73)
+      else if (this.softPending || (!every && !look && this.stable !== this.stayAt)) return [];
       // beim Warten auf das Entfernen auch ohne neue Bewegung nachsehen (alle paar Sekunden)
       if (this.awaitingTakeout && this.stable % 24 === 0) this.lastEval = null;
       if (this.lastEval) {
         const m = this.motionFraction(data, this.lastEval);
-        if (m < 0.0003) return []; // nichts Neues
-        if (so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense) { // seit v66: nur verteilt (Wackeln)
-          // seit v72: … aber ein dünner Pfeil kann genauso aussehen. Wackeln vergeht, ein Pfeil bleibt: nach stableFrames
-          // Bildern noch einmal nachsehen und auswerten, wenn sich das Bild bis dahin nicht mehr verändert hat
-          if (!so.shakeStay) return [];
-          const last = this.stayImg;
-          if (!last || this.motionFraction(data, last) > so.shakeStay) { this.stayImg = data.slice(); this.stayAt = this.stable + so.stableFrames; return []; }
-          this.note('Veränderung bleibt, kein Wackeln');
+        if (m < 0.0003) { if (so.softHit) this.stayImg = null; return []; } // nichts Neues
+        const shaky = !!so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense; // seit v66: nur verteilt (Wackeln)
+        if (shaky && !so.shakeStay) return [];
+        // Wackeln vergeht, ein Pfeil bleibt (seit v72, denn ein dünner Pfeil kann genauso aussehen): nach stableFrames Bildern noch
+        // einmal nachsehen und auswerten, wenn sich das Bild bis dahin nicht mehr verändert hat. Seit v73 gilt das für jede
+        // Veränderung, die ohne Einschlag auffällt, sonst wird ein Pfeil im Flug ausgewertet. Nur eine dichte Veränderung, die
+        // schon beim vorigen Nachsehen da war, zählt alle calmEvery Bilder auch dann, wenn das Bild nie ruhig wird (Pfeil beim
+        // Wackeln). Nach einem leisen Einschlag war es schon so lange ruhig
+        if (!soft && (shaky || so.softHit)) {
+          const last = this.stayImg, due = !!last && this.stable >= this.stayAt;
+          if (!(due && this.motionFraction(data, last) <= so.shakeStay) && !(last && every && !shaky)) {
+            if (!last || due) { if (!last) this.stayFrom = this.stable; this.stayImg = data.slice(); this.stayAt = this.stable + so.stableFrames; }
+            return [];
+          }
         }
+        if (shaky) this.note('Veränderung bleibt, kein Wackeln');
+        if (so.softHit) this.note(soft ? 'leiser Einschlag' : 'Veränderung ohne Einschlag');
       }
     }
-    this.hadMotion = false; this.checkNow = false; this.stayImg = null; this.stayAt = 0;
+    this.hadMotion = false; this.checkNow = false; this.stayImg = null; this.stayAt = 0; this.softAt = 0;
     this.lastEval = data.slice();
     // für recolor: seit der letzten Auswertung geworfen? letztes ruhiges Bild davor (ohne diese Angaben: wie nach einem Wurf)
     this.evalCtx = { throwRun: this.throwRun, calm: calmUse };

@@ -48,6 +48,8 @@
   if (q.get('quer') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); Object.assign(DETECTOR, { shadowOcc: 0, lineDirDot: 0, axisDirDot: 0 }); }
   // bleibt=0: Veränderung, die wie Wackeln aussieht, wie bis v71 auch dann nicht auswerten, wenn sie stehen bleibt (Vergleich, seit v72)
   if (q.get('bleibt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shakeStay = 0; }
+  // leise=0: Einschlag unter der Bewegungsschwelle (Pfeil am Rand) wie bis v72 erst in der regelmäßigen Prüfung (Vergleich, seit v73)
+  if (q.get('leise') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.softHit = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

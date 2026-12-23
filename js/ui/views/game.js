@@ -561,8 +561,8 @@ export async function render(root, params) {
       if (detector.isClear(img)) checkHealth(img);
     }
     drawOverlay();
-    // Ruhetakt (seit v47): nach 2 s ohne Bewegung weniger Bilder holen, die erste Bewegung schaltet zurück
-    camera.setLoopFps(loopFps({ ready: focusReady, stable: detector.stable }));
+    // Ruhetakt (seit v47): nach 2 s ohne Bewegung weniger Bilder holen, die erste Bewegung schaltet zurück (seit v73 auch ein leiser Einschlag)
+    camera.setLoopFps(loopFps({ ready: focusReady, stable: detector.restFrames }));
   }
 
   // Kommt das Gerät mit der hohen Auflösung nicht mit, auf die normale umstellen. Die ersten Bilder nach dem Start sind oft langsam (Fokus, Speicher anlegen): erst danach messen, und zwar den
