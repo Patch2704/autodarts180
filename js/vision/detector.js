@@ -971,6 +971,8 @@ export class DartDetector {
     // seit v53: erstes ruhiges Bild nach einem Besuch an der Scheibe (keine Pfeile bekannt) merken, unabhängig davon, was die
     // Auswertung findet: Ein danach geworfener Pfeil ist darin nicht zu sehen (absorbPulled übernimmt ihn dann nicht)
     if (this.pullPre && !this.pullT && !this.dartsOnBoard && !this.awaitingTakeout && this.sinceBig <= this.opts.pulledWindow) { this.pullT = softImage(data.slice(), this.w, this.h); this.pullAge = 0; }
+    // seit v77: Die Kamera hat sich nach dem Ziehen beruhigt? Dann das Leerbild erneuern, solange die Scheibe leer ist
+    if (!this.hadMotion && !this.checkNow && this.stable % so.calmEvery === 0 && this.freshenEmpty(data, motion)) return [{ type: 'empty-fresh' }];
     // nach Bewegung sofort auswerten, sonst nur, wenn sich seit der letzten Auswertung etwas geändert hat und bleibt
     if (!this.hadMotion && !this.checkNow) {
       const every = this.stable % so.calmEvery === 0, soft = this.softAt > 0 && this.stable === this.softAt;
@@ -1229,6 +1231,57 @@ export class DartDetector {
     this.curFine = null; this.setEmpty(cs); this.ref = cs; this.refRaw = c.img; this.refFine = null;
     this.note(`Kamerabild verändert (Rauschen ${n.toFixed(2)}, vor dem Wurf ${n2.toFixed(2)}), Leerbild von davor`);
     return 'davor';
+  }
+
+  /**
+   * Farbversatz eines Bildes gegen das Leerbild (seit v77): größte mittlere Abweichung eines Farbkanals auf dunklen, hellen, roten
+   * und grünen Feldern, in Stufen 0–255. Gemittelt über einige Tausend Bildpunkte, das Bildrauschen fällt damit heraus.
+   */
+  emptyShift(data) {
+    const E = rawOf.get(this.emptyRef) || this.emptyRef, { roi } = this, sum = new Float64Array(16);
+    for (let k = 0; k < roi.length; k += 7) {
+      const p = roi[k] * 4, r = E[p], g = E[p + 1], b = E[p + 2], dr = data[p] - r, dg = data[p + 1] - g, db = data[p + 2] - b;
+      if (Math.abs(dr) > 40 || Math.abs(dg) > 40 || Math.abs(db) > 40) continue; // Kante, Pfeil oder Hand
+      const c = r - g > 70 ? 0 : g - r > 70 ? 1 : Math.max(r, g, b) < 90 ? 2 : Math.min(r, g, b) > 150 ? 3 : -1;
+      if (c < 0) continue;
+      sum[c * 4] += dr; sum[c * 4 + 1] += dg; sum[c * 4 + 2] += db; sum[c * 4 + 3]++;
+    }
+    let max = 0;
+    for (let c = 0; c < 4; c++) if (sum[c * 4 + 3] >= 100) for (let k = 0; k < 3; k++) max = Math.max(max, Math.abs(sum[c * 4 + k]) / sum[c * 4 + 3]);
+    return max;
+  }
+
+  /**
+   * Leerbild erneuern, wenn sich nur die Farben der Kamera beruhigt haben (seit v77). Nur bei leerer, ruhiger Scheibe ohne jede
+   * Bewegung seit der letzten Auswertung, und nur, wenn gegen das alte Leerbild nichts Neues zu sehen ist; sonst bleibt alles, wie
+   * es war, und die normale Auswertung entscheidet. Liefert true, wenn erneuert wurde.
+   */
+  freshenEmpty(data, motion) {
+    const o = this.opts;
+    if (!(o.emptyFresh > 0) || !this.emptyRef || this.ref !== this.emptyRef || this.dartsOnBoard || this.roundDarts || this.awaitingTakeout) return false;
+    if (!this.lastEval || this.throwRun || this.softSeen || this.softPending || this.stayImg || this.needClear || motion >= (o.softHit || 0.0003)) return false;
+    if (!this.fresh || this.fresh.round !== this.round) this.fresh = { round: this.round, n: 0 };
+    if (this.fresh.n >= o.emptyFreshMax) return false;
+    const d = this.emptyShift(data);
+    if (d < o.emptyFresh) return false;
+    // Hat sich seit der letzten Auswertung etwas deutlich verändert (Pfeil, auch leise eingeschlagen), entscheidet die Auswertung.
+    // Eine Kamera, die sich beruhigt, verändert jeden Bildpunkt nur um wenige Stufen und zählt hier nicht.
+    if (this.motionFraction(data, this.lastEval) >= 0.0003) return false;
+    const raw = data.slice(), soft = softImage(raw, this.w, this.h), E = this.alignTo(soft, this.emptyRef);
+    if (!E.ok) return false;
+    this.setFrameTransform(soft, E);
+    this.pair = { cur: soft, ref: this.emptyRef, T: E.T, raw: null };
+    const M = this.matchSharpness(soft, E.img);
+    if (M.changed) this.pair.raw = { cur: M.a, ref: M.b };
+    const frac = this.buildMask(M.a, M.b, null) / this.roi.length;
+    if (frac > o.maxDartFraction) return false;
+    // Weicht die Farbe stark ab, bleiben Reste an den Kanten (wie bei recolor): Dann entscheidet, ob darin ein Pfeil zu erkennen ist
+    if (frac >= o.minDartFraction && !this.looksEmpty() && (!(o.recolorNoise > 0) || this.noiseFine < o.recolorNoise || this.analyse(1).some((x) => x.conf >= o.recolorDartConf))) return false;
+    this.fresh.n++;
+    this.takeFine(); this.setEmpty(soft); this.ref = soft; this.refRaw = raw; this.refFine = this.curFine;
+    this.lastEval = data.slice(); this.calmBefore = null;
+    this.note(`Kamera ruhig (Farbversatz ${d.toFixed(1)}), Leerbild erneuert`);
+    return true;
   }
 
   /**

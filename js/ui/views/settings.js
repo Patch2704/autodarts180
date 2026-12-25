@@ -1,5 +1,5 @@
 import { h, icon, segControl, toast, confirmDialog, download, fmt } from '../dom.js';
-import { settings, calibration } from '../../state.js';
+import { settings, calibration, appVersion } from '../../state.js';
 import { db } from '../../data/db.js';
 import { trainingStats, exportTraining, clearTraining, MAX_ROUNDS } from '../../data/training.js';
 import { speechAvailable, say, sfx } from '../../audio/sound.js';
@@ -115,8 +115,9 @@ export async function render(root) {
         location.reload();
       } }, icon('trash'), 'Alle Daten löschen'))));
 
+  const version = await appVersion();
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Über'),
-    h('p', { class: 'small muted', style: { margin: 0 } }, 'Autodarts180 · Version 0.1 · Läuft offline als installierbare Web-App. ',
+    h('p', { class: 'small muted', style: { margin: 0 } }, `Autodarts180 · Version ${version || 'noch nicht verfügbar'} · Läuft offline als installierbare Web-App. `,
       h('a', { href: 'tests/index.html', target: '_blank' }, 'Regeltests ausführen')),
     h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, 'Freie Software unter der MIT-Lizenz: Nutzen, Weitergeben und Ändern erlaubt, ohne Gewähr. ',
       h('a', { href: 'https://github.com/Patch2704/autodarts180/blob/main/LICENSE', target: '_blank', rel: 'noopener' }, 'Lizenz und Quelltext'))));

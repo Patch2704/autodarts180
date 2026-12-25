@@ -254,6 +254,19 @@ export function disturb(img, f) {
 
 export const REAL_COLORS = { red: [205, 52, 48], green: [38, 205, 55], black: [44, 44, 48], cream: [212, 207, 192], surround: [40, 40, 46], wall: [62, 10, 34], wire: [190, 190, 188] };
 
+/**
+ * Farbversatz der Kamera direkt nach dem Ziehen (seit v77, Export v76): dunkle, rote und grüne Felder 3–5 Stufen zu dunkel, Weiß
+ * unverändert. k = Anteil (1 direkt nach der Hand, 0 beruhigt); ändert das Bild selbst.
+ */
+export function settleTone(img, k) {
+  const d = img.data;
+  if (k > 0) for (let i = 0; i < d.length; i += 4) {
+    const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]), m = k * (3.5 + 2.5 * (hi - lo) / (hi || 1)) * (1 - lo / 255);
+    d[i] -= m; d[i + 1] -= m; d[i + 2] -= m;
+  }
+  return img;
+}
+
 /** Zufällige Einstichstelle: gemischt aus Triple/Double/Single/Bull, gleichmäßig über die Scheibe */
 export function randomTarget(rng) {
   const u = rng();
@@ -287,12 +300,13 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
   // Wackeln pro Bild (style.jitter) und bleibendes Verrutschen nach Treffern/Ziehen (style.slip), in Vollbild-px
   let sx0 = 0, sy0 = 0;
   const slip = () => { if (style.disturb) field = disturbField(rng, style.disturb); if (style.slip) { sx0 = (rng() - 0.5) * 2 * style.slip; sy0 = (rng() - 0.5) * 2 * style.slip; } };
-  let fineNow = null;
+  let fineNow = null, toneK = 0; // toneK: Farbversatz nach dem Ziehen (style.settle, seit v77)
   const grab = (darts) => {
     const img = addNoiseFast(drawn(darts), style.noise || noise, frameSeed++), z = style.fine ? w / 720 : 1; // Wackeln in px des Standardbilds
     const ox = (sx0 + (style.jitter ? gaussian(rng) * style.jitter : 0)) * z, oy = (sy0 + (style.jitter ? gaussian(rng) * style.jitter : 0)) * z;
-    if (style.fine) fineNow = () => grabCrop(img, crop, 1e9, ox, oy);
-    return grabCrop(img, crop, detMaxW, ox, oy);
+    const k = toneK;
+    if (style.fine) fineNow = () => settleTone(grabCrop(img, crop, 1e9, ox, oy), k);
+    return settleTone(grabCrop(img, crop, detMaxW, ox, oy), k);
   };
 
   // die Störung ändert sich mit jedem Ereignis (Treffer, Ziehen), nicht mit jedem Bild
@@ -427,11 +441,14 @@ export function simulate({ deg = 0, tilt = 0, w = 720, h = 1280, fill = 0.7, vis
     if (style.pull === 'sure') order.sort((a, b) => (!fin[a] || fin[a].open ? 1 : 0) - (!fin[b] || fin[b].open ? 1 : 0));
     for (const idx of pullAll ? [0] : order) {
       left = pullAll ? [] : left.filter((d) => d !== darts[idx]);
+      if (style.settle) toneK = Number(style.settle); // Stärke; 1e-9: gleiche Bildfolge ohne Farbversatz
       const hand = frame(left); const hd = hand.data; for (let i = 0; i < hd.length; i += 4 * 5) hd[i] = 0;
       // die Entnahme darf schon erkannt werden, während noch Bewegung im Bild ist
       onEvents(det.process(hand));
       for (let f = 0; f < 8; f++) onEvents(det.process(frame(left)));
     }
+    // Kamera beruhigt sich nach dem Ziehen: 1 s lang, danach 3 s Ruhe bis zum nächsten Wurf
+    if (style.settle) for (let f = 1; f <= 40; f++) { toneK = Number(style.settle) * Math.max(0, 1 - f / 10); onEvents(det.process(frame([]))); }
     res.phantom += pullPhantom;
     if (!tookOut) res.noTakeout = (res.noTakeout || 0) + 1;
     // Endergebnis wie im Spiel: Es zählen die Werte der Aufnahme, nicht welcher Pfeil welcher war (bei schlecht erkannten

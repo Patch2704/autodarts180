@@ -611,7 +611,9 @@ export async function render(root, params) {
       }
       // letztes ruhiges Bild vor dem Ziehen (seit v65); gespeichert wird es nur bei Abprallern, Darts von Hand oder „unklar“
       if (ev.type === 'takeout' && rounds.mode !== 'off') rounds.pulled(ev.round - 1, detector.lastBeforePull, img);
-      if (ev.type === 'takeout') { saveDartModel(); const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
+      if (ev.type === 'takeout') saveDartModel();
+      // gemerktes Leerbild für den nächsten Kamerastart; seit v77 auch das erneuerte, sobald sich die Kamera beruhigt hat
+      if (ev.type === 'takeout' || ev.type === 'empty-fresh') { const snap = detector.emptySnapshot(); if (snap) emptyCache = { key: emptyKey(img), snap, at: Date.now() }; }
       if (ev.tip) ev.tip = uncropPoint(ev.tip, crop);
       handleDetection(ev);
     }

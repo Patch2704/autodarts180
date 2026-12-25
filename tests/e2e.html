@@ -46,7 +46,9 @@
   // Schwarz heller) und bleibt so: beim ersten Ziehen (Hand im Bild), in der Ruhe danach vor dem nächsten Wurf, oder nach einem
   // Aussetzer der Kamera von 1 s in der Ruhe; farbAb=n: erst beim n-ten Ziehen (ab 0); farbStil=CSS-Filter
   const farbe = q.get('farbwechsel') || '', farbAb = Number(q.get('farbAb') || 0), farbStil = q.get('farbStil') || 'contrast(0.9) saturate(1.2) brightness(1.03)';
-  let tint = '', stall = false;
+  // einschwingen=1 (seit v77): Direkt nach jedem Ziehen ist das Kamerabild etwas zu dunkel und beruhigt sich innerhalb von 1,2 s (Export v76)
+  let tint = '', stall = false, settleAt = 0;
+  const settle = () => { if (!settleAt) return ''; const k = hand ? 1 : 1 - (performance.now() - settleAt - 500) / 700; return k > 0 ? `brightness(${(1 - 0.05 * Math.min(1, k)).toFixed(3)})` : ''; };
   let sx0 = 0, sy0 = 0;
   let sway = 0, swayAt = 0; // Stativ schwingt nach dem Herausziehen nach (px, klingt ab)
   const doSlip = () => { sx0 = (Math.random() - 0.5) * 2 * slip; sy0 = (Math.random() - 0.5) * 2 * slip; };
@@ -63,7 +65,7 @@
   setScene([]);
   const buf = document.createElement('canvas'); buf.width = W; buf.height = H; const bg = buf.getContext('2d');
   const swayNow = (k) => { if (!sway) return 0; const t = (performance.now() - swayAt) / 1000; return sway * Math.exp(-t / 1.5) * Math.sin(t * (k ? 7 : 5) + k); };
-  const paint = () => { if (stall) return; bg.putImageData(frames[fi++ % frames.length], 0, 0); const zx = zit ? (Math.random() - 0.5) * 2 * zit : 0, zy = zit ? (Math.random() - 0.5) * 2 * zit : 0; const flt = [tint, zit ? `blur(${(Math.random() * zit * 0.5).toFixed(2)}px)` : ''].filter(Boolean).join(' '); if (flt) g.filter = flt; g.drawImage(buf, sx0 + zx + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + zy + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (flt) g.filter = 'none'; if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
+  const paint = () => { if (stall) return; bg.putImageData(frames[fi++ % frames.length], 0, 0); const zx = zit ? (Math.random() - 0.5) * 2 * zit : 0, zy = zit ? (Math.random() - 0.5) * 2 * zit : 0; const flt = [tint, settle(), zit ? `blur(${(Math.random() * zit * 0.5).toFixed(2)}px)` : ''].filter(Boolean).join(' '); if (flt) g.filter = flt; g.drawImage(buf, sx0 + zx + (Math.random() - 0.5) * 2 * jit + swayNow(1), sy0 + zy + (Math.random() - 0.5) * 2 * jit + swayNow(0)); if (flt) g.filter = 'none'; if (hand) { g.fillStyle = '#c89678'; g.beginPath(); g.ellipse(W * (0.5 + handX) + Math.sin(fi) * 60, H * 0.55, W * 0.22, H * 0.2, 0.4, 0, 7); g.fill(); } };
   paint(); setInterval(paint, 66);
   const stream = cv.captureStream(15);
   const fr = document.getElementById('app');
@@ -100,6 +102,8 @@
   if (q.get('farbwurf') === '0') (await imp('js/vision/config.js')).DETECTOR.recolorDartConf = 0;
   if (q.get('flight') === '0') (await imp('js/vision/config.js')).DETECTOR.knockFlightConf = 0;
   if (q.get('barrelende') === '0') (await imp('js/vision/config.js')).DETECTOR.barrelTipMm = 0;
+  // erneuern=0: Leerbild wie bis v76 nur direkt nach dem Ziehen aufnehmen, nicht erneuern, wenn sich die Kamera beruhigt hat (Vergleich, seit v77)
+  if (q.get('erneuern') === '0') (await imp('js/vision/config.js')).DETECTOR.emptyFresh = 0;
   // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
   if (q.get('ring') === '0') (await imp('js/vision/config.js')).DETECTOR.rimEmptyMm = 0;
   // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70)
@@ -285,7 +289,7 @@
     const lastVisit = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits).filter((x) => x.p === 0).pop();
     const openIdx = [...doc.querySelectorAll('.visit .dslot')].map((e, i) => (lastVisit?.darts[i]?.unsure || /offen|prüfen|bestätigen/.test(e.querySelector('small')?.textContent || '') ? i : -1)).filter((i) => i >= 0);
     if (q.get('pull') === 'partial' && openIdx.length) { hand = true; await sleep(1200); doSlip(); setScene(darts.filter((_, i) => openIdx.includes(i))); await sleep(300); hand = false; await sleep(2500); partLog.push(shown()); }
-    hand = true; await sleep(1500); doSlip(); extra = []; setScene([]); if (farbe === 'zieh' && v === farbAb) tint = farbStil; await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); if (v === farbAb && farbe === 'ruhe') setTimeout(() => { tint = farbStil; }, 1500); if (v === farbAb && farbe === 'aussetzer') { setTimeout(() => { stall = true; }, 600); setTimeout(() => { tint = farbStil; stall = false; }, 1600); } let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
+    hand = true; if (q.get('einschwingen') === '1') settleAt = Infinity; await sleep(1500); doSlip(); extra = []; setScene([]); if (farbe === 'zieh' && v === farbAb) tint = farbStil; await sleep(300); for (let k = 0; k < Number(q.get('slow') || 0); k++) { handX += 0.06; await sleep(100); } hand = false; handX = 0; if (settleAt) settleAt = performance.now(); if (q.get("sway")) { sway = Number(q.get("sway")); swayAt = performance.now(); } const tFree = performance.now(); if (v === farbAb && farbe === 'ruhe') setTimeout(() => { tint = farbStil; }, 1500); if (v === farbAb && farbe === 'aussetzer') { setTimeout(() => { stall = true; }, 600); setTimeout(() => { tint = farbStil; stall = false; }, 1600); } let worst = 0, last = tFree; const iv = setInterval(() => { const n = performance.now(); worst = Math.max(worst, n - last); last = n; }, 20); await sleep(Number(q.get('pause') || 2500)); clearInterval(iv); const tk = stamps.find(([t, at]) => t === 'takeout' && at > tFree); if (q.get('bot')) { const vv = (await repo.matches.get(m.id)).legs.flatMap((l) => l.visits); botLog.push(`${botBefore}/${vv.filter((x) => x.p === 1).length}`); }
     // knopfdruck=n (seit v68, Export v67 s5vbb): nach dem Ziehen der Aufnahme n+1 „Referenzbild neu“ bzw. „Pfeile entfernt“ drücken,
     // das Antippen wackelt das Handy (knopfWackeln px, Standard 3); scheint noch etwas zu stecken, ein zweites Mal wie der Nutzer
     if (q.get('knopfdruck') != null && v === Number(q.get('knopfdruck') || 0)) {

@@ -1551,21 +1551,26 @@ const stressLog = [];
       const b = feed([B], 10, true), c = feed([B, C], 10, true);
       return { det, a, weg, ruhe, b, c, all: [...weg, ...ruhe, ...b, ...c] };
     };
+    // seit v77 wird das Leerbild schon in der Ruhe erneuert: Die Regel aus v67 deshalb auch ohne das prüfen (emptyFresh 0)
     for (const when of ['zieh', 'ruhe']) {
-      const alt = play({ recolorNoise: 0 }, when), r = play({}, when);
-      visionLog.push(`Farbe ändert sich (${when}, Soll ${wb} ${wc}): bis v66 ${types(alt.all)}; neu ${types(r.all)}`);
-      eq(lbl(r.a), `${wa},${wa2}`, `${when}: Pfeile vor der Farbänderung`);
-      ok(!r.a.some((e) => e.type === 'recolor'), `${when}: normaler Pfeil löst kein neues Leerbild aus`);
-      ok(r.weg.some((e) => e.type === 'takeout') && lbl([...r.weg, ...r.ruhe]) === 'keiner', `${when}: Entnahme, kein Phantom (${types([...r.weg, ...r.ruhe])})`);
-      ok(r.all.some((e) => e.type === 'recolor'), `${when}: neues Leerbild nach der Farbänderung (${types(r.all)})`);
-      eq(lbl(r.b), wb, `${when}: Pfeil nach der Farbänderung (${types(r.b)})`);
-      eq(lbl(r.c), wc, `${when}: zweiter Pfeil (${types(r.c)})`);
-      ok(!r.all.some((e) => e.type === 'unclear'), `${when}: kein Bild „unklar“`);
+      const alt = play({ recolorNoise: 0, emptyFresh: 0 }, when);
       // Probe: beim Ziehen scheitert v66 (Bild „unklar“, danach kein Pfeil); in der Ruhe findet v66 hier die Pfeile, v67 nimmt
       // dann das ruhige Bild vor dem Wurf als Leerbild
       const altBad = alt.all.some((e) => e.type === 'unclear') || lbl([...alt.weg, ...alt.ruhe]) !== 'keiner' || lbl(alt.b) !== wb || lbl(alt.c) !== wc;
       if (when === 'zieh') ok(altBad, `Probe ${when}: bis v66 stört die Farbänderung (${types(alt.all)})`);
-      else ok(r.b.some((e) => e.type === 'recolor'), `${when}: Leerbild aus dem ruhigen Bild vor dem Wurf (${types(r.b)})`);
+      for (const [stand, opts] of [['v76', { emptyFresh: 0 }], ['v77', {}]]) {
+        const r = play(opts, when), n = `${when}, ${stand}`, frisch = (evs) => evs.some((e) => e.type === 'recolor' || (stand === 'v77' && e.type === 'empty-fresh'));
+        visionLog.push(`Farbe ändert sich (${n}, Soll ${wb} ${wc}): bis v66 ${types(alt.all)}; neu ${types(r.all)}`);
+        eq(lbl(r.a), `${wa},${wa2}`, `${n}: Pfeile vor der Farbänderung`);
+        ok(!r.a.some((e) => e.type === 'recolor'), `${n}: normaler Pfeil löst kein neues Leerbild aus`);
+        ok(r.weg.some((e) => e.type === 'takeout') && lbl([...r.weg, ...r.ruhe]) === 'keiner', `${n}: Entnahme, kein Phantom (${types([...r.weg, ...r.ruhe])})`);
+        ok(frisch(r.all), `${n}: neues Leerbild nach der Farbänderung (${types(r.all)})`);
+        eq(lbl(r.b), wb, `${n}: Pfeil nach der Farbänderung (${types(r.b)})`);
+        eq(lbl(r.c), wc, `${n}: zweiter Pfeil (${types(r.c)})`);
+        ok(!r.all.some((e) => e.type === 'unclear'), `${n}: kein Bild „unklar“`);
+        if (when === 'ruhe' && stand === 'v76') ok(r.b.some((e) => e.type === 'recolor'), `${n}: Leerbild aus dem ruhigen Bild vor dem Wurf (${types(r.b)})`);
+        if (when === 'ruhe' && stand === 'v77') ok(frisch(r.ruhe), `${n}: Leerbild schon vor dem Wurf erneuert (${types(r.ruhe)})`);
+      }
     }
   });
   test('Vision: leiser Einschlag zusammen mit einer Farbänderung der Kamera – der Pfeil geht nicht ins Leerbild (seit v76)', () => {
@@ -1602,14 +1607,18 @@ const stressLog = [];
       const c = feed(fall === 'ohne' ? [C] : [B, C], 12, true);
       return { weg, ruhe, b, c };
     };
+    // seit v77 wird das Leerbild schon in der Ruhe erneuert: Die Regel aus v76 deshalb auch ohne das prüfen (emptyFresh 0)
     for (const fall of ['davor', 'zugleich', 'ohne']) {
-      const alt = play({ recolorDartConf: 0 }, fall), r = play({}, fall);
-      visionLog.push(`leiser Einschlag und Farbänderung (${fall}, Soll ${fall === 'ohne' ? wc : `${wb} ${wc}`}): bis v75 ${types([...alt.ruhe, ...alt.b, ...alt.c])}; neu ${types([...r.ruhe, ...r.b, ...r.c])}`);
-      ok(r.weg.some((e) => e.type === 'takeout'), `${fall}: Entnahme erkannt (${types(r.weg)})`);
-      eq(lbl([...r.ruhe, ...r.b]), fall === 'ohne' ? 'keiner' : wb, `${fall}: leiser Pfeil (${types([...r.ruhe, ...r.b])})`);
-      eq(lbl(r.c), wc, `${fall}: nächster Pfeil (${types(r.c)})`);
+      const alt = play({ recolorDartConf: 0, emptyFresh: 0 }, fall);
       if (fall !== 'ohne') eq(lbl([...alt.ruhe, ...alt.b]), 'keiner', `Probe ${fall}: bis v75 ging der Pfeil verloren (${types(alt.b)})`);
-      else ok([...r.ruhe, ...r.b, ...r.c].some((e) => e.type === 'recolor'), `ohne leisen Wurf: weiter neues Leerbild (${types([...r.b, ...r.c])})`);
+      for (const [stand, opts] of [['v76', { emptyFresh: 0 }], ['v77', {}]]) {
+        const r = play(opts, fall), n = `${fall}, ${stand}`;
+        visionLog.push(`leiser Einschlag und Farbänderung (${n}, Soll ${fall === 'ohne' ? wc : `${wb} ${wc}`}): bis v75 ${types([...alt.ruhe, ...alt.b, ...alt.c])}; neu ${types([...r.ruhe, ...r.b, ...r.c])}`);
+        ok(r.weg.some((e) => e.type === 'takeout'), `${n}: Entnahme erkannt (${types(r.weg)})`);
+        eq(lbl([...r.ruhe, ...r.b]), fall === 'ohne' ? 'keiner' : wb, `${n}: leiser Pfeil (${types([...r.ruhe, ...r.b])})`);
+        eq(lbl(r.c), wc, `${n}: nächster Pfeil (${types(r.c)})`);
+        if (fall === 'ohne') ok([...r.ruhe, ...r.b, ...r.c].some((e) => e.type === 'recolor' || (stand === 'v77' && e.type === 'empty-fresh')), `${n}, ohne leisen Wurf: weiter neues Leerbild (${types([...r.b, ...r.c])})`);
+      }
     }
   });
   test('Vision: neuer Pfeil verdreht den Flight eines steckenden – der verdrehte Flight zählt nicht als Pfeil (seit v76)', () => {
@@ -1634,6 +1643,48 @@ const stressLog = [];
     for (const [i, r] of neu.entries()) eq(r, allein, `Flight ${JSON.stringify(F[i])}`);
     ok(alt.every((r) => r.split(', ').length === 2), `Probe: bis v75 zählte der Flight mit (${alt.join(' | ')})`);
     eq(nur[1], nur[0], 'ohne echten neuen Pfeil im Bild bleibt alles wie bis v75');
+  });
+  test('Vision: Kamera beruhigt sich nach dem Ziehen – das Leerbild wird erneuert, ein Pfeil geht nie hinein (seit v77)', () => {
+    // Echter Fall (Export v76, 25.12.2026): Das Leerbild entsteht 0,3 s nach der Hand. Da waren dunkle, rote und grüne Felder 2–5
+    // Stufen dunkler als in allen Bildern danach. „ruhe“: Die Kamera beruhigt sich vor dem Wurf; „wurf“: erst mit dem Wurf;
+    // „leise“: der Pfeil schlägt unter der Bewegungsschwelle ein, während sie sich beruhigt; „gleich“: die Farben ändern sich nicht
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const [A, B, C] = [[30, 100], [150, -20], [-70, -40]].map(([x, y]) => d3.randomDart(rng, x, y, { preset: 'user', up: 20 })), [wb, wc] = [B, C].map((a) => scoreAt(a.x, a.y).label);
+    const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner', types = (evs) => evs.map((e) => e.type + (e.hit ? ' ' + e.hit.label : '')).join(',');
+    let seed = 1;
+    // k: Anteil des Farbversatzes (1 = direkt nach der Hand); Weiß bleibt, Schwarz −3, Rot und Grün −4 bis −5
+    const fr = (darts, k) => {
+      return d3.settleTone(d3.addNoiseFast(darts.length ? d3.drawDarts(base, cam, darts) : base, 2, seed++), k);
+    };
+    const play = (opts, fall) => {
+      seed = 1;
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      let cur = null; det.fineGrab = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(cur, 0, 0); return { canvas: c, w, h }; };
+      const feed = (darts, n, k = 0) => { const evs = []; for (let i = 0; i < n; i++) { cur = fr(darts, typeof k === 'function' ? k(i) : k); evs.push(...det.process(cur)); } return evs; };
+      feed([], 8); feed([A], 10);
+      const v = fall === 'gleich' ? 0 : 1;
+      det.awaitTakeout(); for (let q = 0; q < 4; q++) { cur = fr([], v); for (let y = 400; y < 760; y++) for (let x = 120; x < 330; x++) { const i = (y * w + x) * 4; cur.data[i] = 200; cur.data[i + 1] = 150; cur.data[i + 2] = 120; } det.process(cur); }
+      const weg = feed([], 10, v), vorher = det.emptyFine, mf = det.opts.motionFraction;
+      if (fall === 'leise') det.opts = { ...det.opts, motionFraction: 0.05, shakeDense: 0 };
+      const ruhe = feed([], fall === 'ruhe' || fall === 'gleich' ? 40 : 1, fall === 'wurf' ? v : (i) => Math.max(0, v * (1 - i / 10)));
+      const neuFein = !!det.refFine && det.refFine !== vorher, versatz = det.emptyShift(fr([], 0).data);
+      const b = feed([B], 30);
+      det.opts = { ...det.opts, motionFraction: mf };
+      return { weg, ruhe, b, c: feed([B, C], 12), versatz, neuFein };
+    };
+    for (const fall of ['ruhe', 'wurf', 'leise', 'gleich']) {
+      const alt = play({ emptyFresh: 0 }, fall), r = play({}, fall), frisch = r.ruhe.filter((x) => x.type === 'empty-fresh').length;
+      visionLog.push(`Kamera beruhigt sich (${fall}, Soll ${wb} ${wc}): Farbversatz des Leerbilds vor dem Wurf bis v76 ${alt.versatz.toFixed(1)}, neu ${r.versatz.toFixed(1)} · bis v76 ${types([...alt.ruhe, ...alt.b, ...alt.c])}; neu ${types([...r.ruhe, ...r.b, ...r.c])}`);
+      ok(r.weg.some((x) => x.type === 'takeout'), `${fall}: Entnahme erkannt (${types(r.weg)})`);
+      eq(lbl(r.ruhe), 'keiner', `${fall}: kein Phantom, während sich die Kamera beruhigt`);
+      eq(lbl(r.b), wb, `${fall}: Pfeil danach (${types(r.b)})`);
+      eq(lbl(r.c), wc, `${fall}: zweiter Pfeil (${types(r.c)})`);
+      if (fall === 'ruhe') {
+        ok(frisch >= 1 && r.versatz < 1 && r.neuFein, `ruhe: Leerbild erneuert, auch das feine (${frisch}-mal, Versatz ${r.versatz.toFixed(1)}, fein ${r.neuFein})`);
+        ok(alt.versatz > 2, `Probe: bis v76 blieb das zu frühe Leerbild (Versatz ${alt.versatz.toFixed(1)})`);
+      } else ok(!frisch, `${fall}: Leerbild vor dem Wurf nicht erneuert (${types(r.ruhe)})`);
+    }
   });
   test('Schatten in Verlängerung der Spitze auf Rot/Grün (echte Aufnahmen v34: 5 statt 20): nie falsch ohne Rückfrage', () => {
     // LED-Ring: Schatten des Pfeils 12–15 % dunkler, Farbe etwas blasser (isShadowAt greift dort nicht), als Streifen
@@ -1895,6 +1946,12 @@ const stressLog = [];
   });
   const { loopFps } = await import('../js/vision/camera.js');
   const { LOOP } = await import('../js/vision/config.js');
+  const { versionOf } = await import('../js/state.js');
+  test('Einstellungen: Versionsnummer aus den Caches des Service Workers (seit v77)', () => {
+    eq(versionOf(['autodarts180-v76', 'autodarts180-modell-bf9cb7255603', 'autodarts180-ort-1.31.1']), 'v76', 'eine Version');
+    eq(versionOf(['autodarts180-v100', 'autodarts180-v99']), 'v100', 'während eines Updates gilt die höhere');
+    eq(versionOf(['autodarts180-modell-bf9cb7255603']), '', 'noch nichts gespeichert');
+  });
   test('Kameratakt (seit v47): nach 2 s ohne Bewegung weniger Bilder, erste Bewegung sofort zurück, Pause langsam', () => {
     eq(loopFps({ ready: true, stable: 0 }), LOOP.fps, 'Bewegung');
     eq(loopFps({ ready: true, stable: LOOP.idleAfter - 1 }), LOOP.fps, 'kurz ruhig');

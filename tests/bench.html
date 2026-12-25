@@ -10,7 +10,7 @@
   const real = new URLSearchParams(location.search).get('real'), fine = new URLSearchParams(location.search).get('fine'); // fine=1: Kamerabild 1440x2560, Spitze im feinen Bild; fine=0: gleiches Bild ohne feines Nachmessen
   // pull=sure: wie im Spiel angeleitet zuerst die gezählten Pfeile ziehen, die offenen zuletzt (sonst der zuletzt geworfene zuerst)
   const pull = new URLSearchParams(location.search).get('pull');
-  const withOpts = ([l, st]) => [l, { ...st, ...(fine === null ? {} : { fine: true, fineOff: fine === '0' }), ...(pull ? { pull } : {}) }];
+  const withOpts = ([l, st]) => [l, { ...st, ...(fine === null ? {} : { fine: true, fineOff: fine === '0' }), ...(pull ? { pull } : {}), ...(q.get('einschwingen') === '1' ? { settle: true } : {}) }]; // einschwingen=1 (seit v77): Kamera beruhigt sich nach dem Ziehen erst
   // modell=1: eigenes Spitzenmodell an (wirkt nur mit feinem Bild, also mit fine=1)
   let detectorOpts = {};
   const q = new URLSearchParams(location.search);
@@ -57,6 +57,8 @@
   if (q.get('farbwurf') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.recolorDartConf = 0; }
   if (q.get('flight') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.knockFlightConf = 0; }
   if (q.get('barrelende') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.barrelTipMm = 0; }
+  // erneuern=0: Leerbild wie bis v76 nur direkt nach dem Ziehen aufnehmen, nicht erneuern, wenn sich die Kamera beruhigt hat (Vergleich, seit v77)
+  if (q.get('erneuern') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.emptyFresh = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

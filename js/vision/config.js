@@ -48,6 +48,13 @@ export const DETECTOR = {
   // wird es ausgewertet statt übernommen.
   recolorDartConf: 0.4, // 0 = wie bis v75 (Vergleichsmessung `farbwurf=0`)
   recolorThrowMax: 0.05, // Bewegung bis zu diesem Anteil kann ein Wurf sein (Einschläge bisher bis 2,2 %, Hände 11–34 %)
+  // Seit v77 (Export v76, 25.12.2026): Das Leerbild entsteht 0,3 s nach der Hand. Dann steht die Kamera noch nicht wieder auf ihren
+  // normalen Werten: Gegenüber den Pfeilbildern, die untereinander gleich bleiben (Versatz im Median 0,5 Stufen), waren dunkle, rote
+  // und grüne Felder 2–5 Stufen zu dunkel, das Rauschen des ersten Pfeils stieg von 0,6 auf 1,3–2 und löste oft recolor aus (17-mal in
+  // 40 Aufnahmen). Solange die Scheibe leer und ruhig ist, sieht die Erkennung alle calmEvery Bilder nach und nimmt ein neues Leerbild
+  // (auch das feine), sobald eine Feldfarbe im Mittel um emptyFresh Stufen abweicht und nichts Neues zu sehen ist.
+  emptyFresh: 1, // 0 = wie bis v76 (Vergleichsmessung `erneuern=0`)
+  emptyFreshMax: 8, // höchstens so oft je Aufnahme (Licht, das dauernd schwankt)
   minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
   smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
   maxDartFraction: 0.04, // größer = Hand/Person/Lichtwechsel
