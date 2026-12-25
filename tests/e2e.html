@@ -95,6 +95,11 @@
   // dunklen Schaft gilt wie bis v74 auch vor einem hellen Barrel als Schatten (Vergleich, seit v75)
   if (q.get('immer') === '0') (await imp('js/vision/config.js')).DECISION.alwaysCount = false;
   if (q.get('barrel') === '0') (await imp('js/vision/config.js')).DETECTOR.shadowBright = 0;
+  // farbwurf=0: leiser Einschlag zählt bei einer Farbänderung der Kamera wie bis v75 nicht als Wurf; flight=0: verdrehter Flight eines
+  // steckenden Pfeils zählt wie bis v75 als Pfeil; barrelende=0: Spitzenmodell darf wie bis v75 auch das Ende des Barrels melden (Vergleich, seit v76)
+  if (q.get('farbwurf') === '0') (await imp('js/vision/config.js')).DETECTOR.recolorDartConf = 0;
+  if (q.get('flight') === '0') (await imp('js/vision/config.js')).DETECTOR.knockFlightConf = 0;
+  if (q.get('barrelende') === '0') (await imp('js/vision/config.js')).DETECTOR.barrelTipMm = 0;
   // ring=0: Halterung am Rand bei leerer Scheibe und verdrehtem LED-Ring wie bis v68 als Fleck auf der Scheibe (Vergleich, seit v69)
   if (q.get('ring') === '0') (await imp('js/vision/config.js')).DETECTOR.rimEmptyMm = 0;
   // anstoss=0: angestoßener Pfeil, dessen alte Stelle leer aussieht, zählt wie bis v69 als frei gewordener neuer Pfeil (Vergleich, seit v70)
@@ -134,6 +139,9 @@
   const orb = det.DartDetector.prototype.rebase; det.DartDetector.prototype.rebase = function (...a) { startLog.push(`Leerbild ${Math.round(performance.now() - (window.__tGame || t00))} ms nach Spielstart`); return orb.apply(this, a); };
   const oad = det.DartDetector.prototype.adoptEmpty; det.DartDetector.prototype.adoptEmpty = function (...a) { const r = oad.apply(this, a); startLog.push(`gemerktes Leerbild ${r ? 'übernommen' : 'nicht übernommen'}`); return r; };
   const osc = det.DartDetector.prototype.setCalibration; det.DartDetector.prototype.setCalibration = function (...a) { window.__cal = (window.__cal || 0) + 1; return osc.apply(this, a); };
+  // ablauf=1: Ablaufprotokoll der Erkennung (Sekunden seit Spielstart) mitschreiben und am Ende zeigen, auch ohne sammeln=all (seit v76)
+  const noteLog = [];
+  if (q.get('ablauf') === '1') { const on = det.DartDetector.prototype.note; det.DartDetector.prototype.note = function (x) { const s = ((performance.now() - (window.__tGame || t00)) / 1000).toFixed(1), l = noteLog[noteLog.length - 1]; if (l && l[1] === x) l[2]++; else noteLog.push([s, x, 1]); return on.call(this, x); }; }
   const oe = det.DartDetector.prototype.evaluate;
   det.DartDetector.prototype.evaluate = function (d) { const t = performance.now(); const r = oe.call(this, d); evTimes.push(performance.now() - t); return r; };
   const oldCal = st.calibration.current;
@@ -326,6 +334,7 @@
   log(`Treffer: ${hitLog.join(" · ")}`);
   log(`Aufnahmen: ${mm.legs.flatMap((l) => l.visits).map((x) => x.darts.length).join(', ')} | Ereignisse: ${evLog.join(',')}`);
   const s = (a) => a.length ? `Ø ${(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1)} ms, max ${Math.max(...a).toFixed(0)} ms` : '-';
+  if (noteLog.length) log(`Ablauf der Erkennung: ${noteLog.map(([s, x, n]) => `${s} s ${x}${n > 1 ? ` ×${n}` : ''}`).join(' | ')}`);
   log(`Bildgröße Auswertung ${window.__size}; pro Bild ${s(times)}; Auswertung ${s(evTimes)}; Bilder ${times.length}`);
   log(`Hand weg → Entnahme erkannt / längste Blockade (ms): ${blocks.join(', ')}; Neukalibrierungen ${window.__cal || 0}`);
   log(`Markierte Bildpunkte vor/nach dem Herausziehen: ${markLog.join(', ')}`);

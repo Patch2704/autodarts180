@@ -1568,6 +1568,73 @@ const stressLog = [];
       else ok(r.b.some((e) => e.type === 'recolor'), `${when}: Leerbild aus dem ruhigen Bild vor dem Wurf (${types(r.b)})`);
     }
   });
+  test('Vision: leiser Einschlag zusammen mit einer Farbänderung der Kamera – der Pfeil geht nicht ins Leerbild (seit v76)', () => {
+    // Echter Fall (Export v75, 25.12.2026, k5z0g): Der S10 am Doppel schlug unter der Bewegungsschwelle ein, kurz nachdem die
+    // Kamera ihre Farbe geändert hatte. Bis v75 galt das als „nicht geworfen“: Das Bild samt Pfeil wurde neues Leerbild, der
+    // Pfeil fehlte. Nachgebildet wie im Test zu v67 (vorher nachgeschärft, danach Farbmatrix); Bewegungsschwelle 5 %, damit der
+    // Einschlag leise ist. „davor“: Farbe ändert sich 30 Bilder vor dem Wurf; „zugleich“: im selben Bild; „ohne“: ohne Wurf
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const [A, A2, B, C] = [[30, 100], [-100, 40], [150, -20], [-70, -40]].map(([x, y]) => d3.randomDart(rng, x, y, { preset: 'user', up: 20 })), [wb, wc] = [B, C].map((a) => scoreAt(a.x, a.y).label);
+    const M = [[1.096, -0.081, -0.006], [0.097, 0.85, 0.063], [-0.009, -0.029, 1.049]];
+    const tone = (img) => { const d = img.data; for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2]; for (let c = 0; c < 3; c++) d[i + c] = M[c][0] * r + M[c][1] * g + M[c][2] * b; } return img; };
+    const sharpen = (img) => {
+      const a = document.createElement('canvas'); a.width = w; a.height = h; a.getContext('2d').putImageData(img, 0, 0);
+      const b = document.createElement('canvas'); b.width = w; b.height = h; const g = b.getContext('2d'); g.filter = 'blur(1px)'; g.drawImage(a, 0, 0);
+      const bl = g.getImageData(0, 0, w, h).data, d = img.data;
+      for (let i = 0; i < d.length; i++) if ((i & 3) !== 3) d[i] = d[i] + 1.5 * (d[i] - bl[i]);
+      return img;
+    };
+    const lbl = (evs) => evs.filter((e) => e.type === 'dart').map((e) => e.hit.label).join(',') || 'keiner', types = (evs) => evs.map((e) => e.type + (e.hit ? ' ' + e.hit.label : '')).join(',');
+    let seed = 1;
+    const fr = (darts, neu) => { const img = d3.addNoiseFast(darts.length ? d3.drawDarts(base, cam, darts) : base, 2, seed++); return neu ? tone(img) : sharpen(img); };
+    const play = (opts, fall) => {
+      seed = 1;
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h);
+      const feed = (darts, n, neu) => { const evs = []; for (let k = 0; k < n; k++) evs.push(...det.process(fr(darts, neu))); return evs; };
+      feed([], 10, false); feed([A], 10, false); feed([A, A2], 10, false); // zwei Pfeile: die Erkennung kennt das übliche Rauschen
+      det.awaitTakeout(); for (let k = 0; k < 3; k++) { const i = fr([], false); for (let y = 400; y < 760; y++) for (let x = 120; x < 330; x++) { const q = (y * w + x) * 4; i.data[q] = 200; i.data[q + 1] = 150; i.data[q + 2] = 120; } det.process(i); }
+      const weg = feed([], 20, false), mf = det.opts.motionFraction;
+      det.opts = { ...det.opts, motionFraction: 0.05, shakeDense: 0 }; // ab hier ist jeder Einschlag „leise“
+      const ruhe = fall === 'davor' ? feed([], 30, true) : [];
+      const b = feed(fall === 'ohne' ? [] : [B], 16, true);
+      det.opts = { ...det.opts, motionFraction: mf };
+      const c = feed(fall === 'ohne' ? [C] : [B, C], 12, true);
+      return { weg, ruhe, b, c };
+    };
+    for (const fall of ['davor', 'zugleich', 'ohne']) {
+      const alt = play({ recolorDartConf: 0 }, fall), r = play({}, fall);
+      visionLog.push(`leiser Einschlag und Farbänderung (${fall}, Soll ${fall === 'ohne' ? wc : `${wb} ${wc}`}): bis v75 ${types([...alt.ruhe, ...alt.b, ...alt.c])}; neu ${types([...r.ruhe, ...r.b, ...r.c])}`);
+      ok(r.weg.some((e) => e.type === 'takeout'), `${fall}: Entnahme erkannt (${types(r.weg)})`);
+      eq(lbl([...r.ruhe, ...r.b]), fall === 'ohne' ? 'keiner' : wb, `${fall}: leiser Pfeil (${types([...r.ruhe, ...r.b])})`);
+      eq(lbl(r.c), wc, `${fall}: nächster Pfeil (${types(r.c)})`);
+      if (fall !== 'ohne') eq(lbl([...alt.ruhe, ...alt.b]), 'keiner', `Probe ${fall}: bis v75 ging der Pfeil verloren (${types(alt.b)})`);
+      else ok([...r.ruhe, ...r.b, ...r.c].some((e) => e.type === 'recolor'), `ohne leisen Wurf: weiter neues Leerbild (${types([...r.b, ...r.c])})`);
+    }
+  });
+  test('Vision: neuer Pfeil verdreht den Flight eines steckenden – der verdrehte Flight zählt nicht als Pfeil (seit v76)', () => {
+    // Echte Fälle: 0txmo (Export v71, Miss 2 %) und 5w3d7 (Export v75, S20 1 %). Der verdrehte Flight des steckenden Pfeils
+    // war der größte neue Fleck und zählte als Dart, der echte neue Pfeil kam erst danach („mehrere neue Pfeile auf einmal“)
+    // oder gar nicht. Nachgebildet als dunkle Fläche am Flight des steckenden Pfeils.
+    const w = 540, h = 960, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), base = d3.realScene(cam, w, h);
+    const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const [A, B] = [[-30, 60], [95, -70]].map(([x, y]) => d3.randomDart(rng, x, y, { preset: 'user', up: 20 })), wb = scoreAt(B.x, B.y).label;
+    const f0 = d3.addNoiseFast(base, 2, 1), f1 = d3.addNoiseFast(d3.drawDarts(base, cam, [A]), 2, 2);
+    const twist = (img, F, l, b, dx, a) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.putImageData(img, 0, 0); g.translate(F.x, F.y); g.rotate(a); g.fillStyle = 'rgb(30,30,36)'; g.fillRect(-l / 2 + dx, -b / 2, l, b); return g.getImageData(0, 0, w, h); };
+    const once = (opts, q, mitB = true) => {
+      const det = new DartDetector(opts); det.setCalibration(cam.H, w, h); det.rebase(f0); det.evaluate(f1.data);
+      const img = d3.drawDarts(base, cam, mitB ? [A, B] : [A]);
+      return det.evaluate(d3.addNoiseFast(q ? twist(img, det.segs[0].far, ...q) : img, 2, 3).data).filter((e) => e.type === 'dart').map((e) => `${e.hit.label} ${Math.round(e.conf * 100)}`).join(', ');
+    };
+    const allein = once({}, null), F = [[40, 40, 12, 0.4], [50, 40, 12, 0.4], [60, 40, 0, 0.4], [60, 60, 12, 1.2]];
+    const alt = F.map((q) => once({ knockFlightConf: 0 }, q)), neu = F.map((q) => once({}, q));
+    const nur = [once({ knockFlightConf: 0 }, F[2], false), once({}, F[2], false)];
+    visionLog.push(`verdrehter Flight (Soll ${wb}, ohne Verdrehen ${allein}): bis v75 ${alt.join(' | ')}; neu ${neu.join(' | ')}; nur der Flight: ${nur.join(' / ')}`);
+    ok(allein.startsWith(wb + ' '), `Aufbau: ${allein}`);
+    for (const [i, r] of neu.entries()) eq(r, allein, `Flight ${JSON.stringify(F[i])}`);
+    ok(alt.every((r) => r.split(', ').length === 2), `Probe: bis v75 zählte der Flight mit (${alt.join(' | ')})`);
+    eq(nur[1], nur[0], 'ohne echten neuen Pfeil im Bild bleibt alles wie bis v75');
+  });
   test('Schatten in Verlängerung der Spitze auf Rot/Grün (echte Aufnahmen v34: 5 statt 20): nie falsch ohne Rückfrage', () => {
     // LED-Ring: Schatten des Pfeils 12–15 % dunkler, Farbe etwas blasser (isShadowAt greift dort nicht), als Streifen
     // kurz hinter der Spitze. v34: je Stärke 4 von 16 Pfeilen falsch ohne Rückfrage (Spitze 11–47 mm zu weit)
@@ -2397,6 +2464,37 @@ const stressLog = [];
     eq([r.fein, r.bestaetigt], ['T20 sicher', 'T20 sicher'], 'feines Bild hat die Spitze übernommen oder bestätigt: weiter erst ab 0,8');
     eq(r.schwach, 'T20 sicher', 'Modell mit 0,45: zählt nicht');
     eq(r.stark, 'S20', 'Modell mit 0,9 zählt wie bisher immer');
+  });
+  // Ende des Barrels statt der Spitze (seit v76): Echte Fälle gts1b/3 (Export v68), 0nv9m/3 und ed64d/2 (v75): Die Erkennung
+  // hatte mit 85–100 % recht, das Modell meldete das Ende des Barrels. Ersatzmodell: antwortet immer d mm hinter der erkannten
+  // Spitze. Pfeil im feinen Bild: Barrel (Breite b) bis dorthin, davor ein Stift (Breite s; 0 = nicht zu sehen).
+  test('Spitzenmodell: meldet es das Ende des Barrels, zählt die Erkennung (seit v76)', () => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5;
+    const once = ({ b, s, d = 12, y = 115 }, opts = {}) => {
+      let calls = 0;
+      const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - d / C.cellMm)] = Math.log(0.99); return out; } };
+      const det = new DartDetector({ tipNet: stub, ...opts });
+      det.setCalibration(cam.H, w, h);
+      const fine = (mit) => {
+        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
+        x.fillStyle = 'rgb(200,200,195)'; x.fillRect(0, 0, w * k, h * k);
+        const rect = (y0, y1, br) => { x.fillStyle = 'rgb(60,60,64)'; x.beginPath(); for (const [px, py] of [[-br / 2, y0], [br / 2, y0], [br / 2, y1], [-br / 2, y1]]) { const p = applyH(det.Hpx, px, py); x.lineTo(p.x * k, p.y * k); } x.fill(); };
+        if (mit) { rect(y - d - 50, y - d, b); if (s) rect(y - d, y, s); }
+        return { canvas: c, w: w * k, h: h * k };
+      };
+      det.curFine = fine(true); det.refFine = fine(false); det.pair = null;
+      const a = applyH(det.Hpx, 0, y), z = applyH(det.Hpx, 0, y - 60), tipPx = { x: a.x - 0.5, y: a.y - 0.5 };
+      const ev = { tipPx, far: { x: z.x - 0.5, y: z.y - 0.5 }, board: det.boardAt(tipPx), hit: scoreAt(0, y), conf: 0.95, reasons: [], axis: { fineConfirm: true } };
+      det.tipNetCheck(ev);
+      return `${ev.hit.label} ${Math.round(ev.conf * 100)}${ev.model.barrel ? ' barrel' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`;
+    };
+    const F = { 'Barrel und Stift': { b: 7, s: 2.2 }, 'Barrel, Stift nicht zu sehen': { b: 7, s: 0 }, 'schmales Ende, davor der Stift': { b: 4, s: 2 }, 'Spitze liegt wirklich dort': { b: 2.4, s: 0 }, 'Stift geht dort nur weiter': { b: 2.2, s: 2.2 }, 'nur 4 mm dahinter': { b: 7, s: 0, d: 4, y: 110 } };
+    const neu = Object.values(F).map((f) => once(f)), alt = Object.values(F).map((f) => once(f, { barrelTipMm: 0 }));
+    stressLog.push('— Spitzenmodell am Ende des Barrels —', Object.keys(F).map((n, i) => `${n}: bis v75 ${alt[i]}, neu ${neu[i]}`).join('; '));
+    eq([scoreAt(0, 115).label, scoreAt(0, 103).label, scoreAt(0, 110).label, scoreAt(0, 106).label], ['S20', 'T20', 'S20', 'T20'], 'Aufbau');
+    ok(alt.every((r) => r.startsWith('T20 ')), `Probe: bis v75 zählte immer das Modell (${alt.join(' | ')})`);
+    eq(neu.slice(0, 3), Array(3).fill('S20 95 barrel Knopf T20'), 'Ende des Barrels: die Erkennung zählt, das Feld des Modells ist ein Knopf');
+    eq(neu.slice(3), alt.slice(3), 'Spitze liegt wirklich dort bzw. nah an der erkannten: das Modell zählt wie bisher');
   });
 }
 

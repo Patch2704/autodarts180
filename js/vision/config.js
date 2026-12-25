@@ -42,6 +42,11 @@ export const DETECTOR = {
   // Pfeil immer, gegen das Leerbild nur unter recolorNoise). Ein Bild, das ständig stark rauscht, ist keine Farbänderung
   // (Simulation „unruhiges Bild“: gegen Leerbild bis 1,9, Pfeil gegen Pfeil 1,4–1,85; Gerät in der Farbphase 2,1–2,7 gegen 0,55–0,72)
   recolorRatio: 2.5,
+  // Leiser Einschlag (seit v73, unter der Bewegungsschwelle) zusammen mit der Farbänderung: Bis v75 galt das als „nicht geworfen“,
+  // und der Pfeil ging mit ins neue Leerbild (Export v75, 25.12.2026, k5z0g: S10 am Doppel fehlte). Seit v76 zählt er als Wurf,
+  // das Leerbild kommt aus einem Bild davor. Zeigt ein Bild ohne erkannten Wurf einen Pfeil mit mindestens dieser Sicherheit,
+  // wird es ausgewertet statt übernommen.
+  recolorDartConf: 0.4, // 0 = wie bis v75 (Vergleichsmessung `farbwurf=0`)
   recolorThrowMax: 0.05, // Bewegung bis zu diesem Anteil kann ein Wurf sein (Einschläge bisher bis 2,2 %, Hände 11–34 %)
   minDartFraction: 0.0005, // minimale Pfeilfläche relativ zur ROI (dunkler Pfeil vor dunklem Grund ist klein)
   smallDartFraction: 0.0012, // darunter muss die Form deutlich länglich sein (sonst kein Pfeil)
@@ -190,6 +195,22 @@ export const DETECTOR = {
   // secondMinConf sicher ist (bis v62 immer 3; echte Pfeile mit ihrem Flight liegen bei 2,4–3,0)
   secondMinElong: 2.2, // 3 = wie bis v62 (Vergleichsmessung `zweiter=0`)
   secondMinConf: 0.4,
+  // Der neue Pfeil verdreht den Flight eines steckenden (seit v76): Der verdrehte Flight kommt im selben Bild als eigener Fund
+  // mit höchstens dieser Sicherheit und dem Grund „evtl. nur ein angestoßener Pfeil“ und zählt nicht. Exporte v34–v75: zwei
+  // solche Paare unter 2823 Pfeilen, beide Phantome (0txmo/2 mit 1,6 %, 5w3d7/2 mit 1,1 %); allein im Bild sind so unsichere
+  // Pfeile meist echt und zählen weiter.
+  knockFlightConf: 0.1, // 0 = wie bis v75 (Vergleichsmessung `flight=0`)
+  // … dann darf das Barrel des neuen Pfeils bis zu diesem Anteil am steckenden liegen (sonst 0,08; 5w3d7: 0,20, der S1 ging
+  // sonst in fünf von zehn Bildvarianten ganz verloren)
+  knockOldShare: 0.35,
+  // Spitzenmodell hält das Ende des Barrels für die Spitze (seit v76; Exporte bis v75: gts1b/3, 0nv9m/3, ed64d/2, die Erkennung
+  // hatte mit 85–100 % recht): Liegt sein Punkt mindestens barrelBackMm hinter der erkannten Spitze, zählt er nicht, wenn der
+  // Pfeil gleich dahinter mindestens barrelTipMm breit ist (Stift 1–3 mm, Barrel 4–8 mm) oder mindestens barrelThinMm und davor
+  // auf mindestens barrelFront der Strecke bis zur erkannten Spitze noch etwas Neues steckt (der Stift).
+  barrelTipMm: 5, // 0 = wie bis v75 (Vergleichsmessung `barrelende=0`)
+  barrelBackMm: 5,
+  barrelThinMm: 3.5,
+  barrelFront: 0.6,
   secondBarrelElong: 5, // nur das Barrel sichtbar, Flight hängt am ersten Pfeil: so länglich muss es sein (0 = nie, wie bis v62)
   // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
   // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …

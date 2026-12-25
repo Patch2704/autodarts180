@@ -202,7 +202,7 @@ export function replayRound(r, DartDetector, { thr = 0.6, opts = {}, useFine = t
     const replay = e ? { label: e.hit.label, conf: e.conf, reasons: e.reasons, board: e.board } : null, live = { label: s.det.label, conf: s.det.conf, reasons: s.det.reasons, tipModel: s.det.tipModel, model: s.det.model };
     // Nachwertung beim Ziehen (nachgespielt) zu diesem Pfeil
     const rv = e ? reveals.filter((x) => x.type === 'reveal' && x.id === e.id).pop() : null;
-    const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm } : null;
+    const model = e && e.model ? { label: e.model.label, pOut: e.model.pOut, mass: e.model.mass, used: e.model.used, mm: e.model.mm, width: e.model.width, detector: e.detector ? { label: e.detector.label, conf: e.detector.conf } : null } : null;
     // Abstand der nachgespielten zur damals gewerteten Lage auf der Scheibe (mm): zeigt Unterschiede in Spitze oder Nachführung
     const shift = e && s.det.board && e.board ? dist(s.det.board, e.board) : null;
     // Rauschpegel der Auswertung damals (Exporte ab v65) und jetzt am JPEG

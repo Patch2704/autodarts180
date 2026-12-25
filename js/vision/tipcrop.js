@@ -70,6 +70,28 @@ export function sampleCrop(/** @type {Uint8ClampedArray} */ rgba, /** @type {num
 }
 
 /**
+ * Breite des Pfeils quer zur Achse (mm), back mm hinter der Spitze in Zelle (i, j) (seit v76): zusammenhängende Zellen, in denen
+ * sich das Bild jetzt (Ebenen 0–2) vom Bild davor (3–5) um mindestens minDiff Stufen unterscheidet, höchstens 2 Zellen neben
+ * der Achse beginnend. Ein Stift ist gut 2 mm dick, ein Barrel 6–8 mm. 0 = dort nichts Neues.
+ */
+export function widthBehind(/** @type {Uint8Array} */ strip, /** @type {number} */ i, /** @type {number} */ j, /** @type {number} */ back, minDiff = 30) {
+  const c = TIP_CROP, plane = c.along * c.across, col = Math.round(i - back / c.cellMm);
+  if (col < 0 || col >= c.along) return 0;
+  const neu = (/** @type {number} */ r) => {
+    if (r < 0 || r >= c.across) return false;
+    const k = r * c.along + col;
+    for (let ch = 0; ch < 3; ch++) if (Math.abs(strip[k + ch * plane] - strip[k + (3 + ch) * plane]) >= minDiff) return true;
+    return false;
+  };
+  const m = Math.round(j), start = [0, 1, -1, 2, -2].map((d) => m + d).find(neu);
+  if (start === undefined) return 0;
+  let a = start, b = start;
+  while (neu(a - 1)) a--;
+  while (neu(b + 1)) b++;
+  return (b - a + 1) * c.cellMm;
+}
+
+/**
  * Streifen aus einem Bild der App ({ canvas, w, h }, feines Kamerabild) lesen: nur den nötigen Ausschnitt holen.
  * scale: feines Bild / Auswertebild; map wie bei sampleCrop. Liefert false, wenn der Streifen kaum im Bild liegt.
  * @param {{ canvas: any, w: number, h: number }} img

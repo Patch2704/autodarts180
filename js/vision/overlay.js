@@ -28,8 +28,8 @@ export function sizeCanvas(canvas, container) {
   const dpr = window.devicePixelRatio || 1;
   const w = container.clientWidth, h = container.clientHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    // Anzeigegröße kommt aus app.css (100 % des Rahmens, seit v76): eine hier gesetzte stünde beim Drehen des Handys kurz über den Rand
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

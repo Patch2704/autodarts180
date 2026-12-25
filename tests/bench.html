@@ -52,6 +52,11 @@
   if (q.get('leise') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.softHit = 0; }
   // barrel=0: Lücke im dunklen Schaft gilt wie bis v74 auch vor einem hellen Barrel als Schatten (Vergleich, seit v75)
   if (q.get('barrel') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.shadowBright = 0; }
+  // farbwurf=0: leiser Einschlag zählt bei einer Farbänderung der Kamera wie bis v75 nicht als Wurf; flight=0: verdrehter Flight eines
+  // steckenden Pfeils zählt wie bis v75 als Pfeil; barrelende=0: Spitzenmodell darf wie bis v75 auch das Ende des Barrels melden (Vergleich, seit v76)
+  if (q.get('farbwurf') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.recolorDartConf = 0; }
+  if (q.get('flight') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.knockFlightConf = 0; }
+  if (q.get('barrelende') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.barrelTipMm = 0; }
   // leerbild=0: beim Ziehen herausgekommene Pfeile aus dem Leerbild wie bis v52 nicht übernehmen (Vergleich)
   if (q.get('leerbild') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.absorbPulled = false; }
   // nachfuehren=0: neues Leerbild wie bis v54 mit nur einem Durchlauf gegen die Kalibrierung ausrichten (Vergleich)

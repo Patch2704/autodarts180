@@ -7,7 +7,7 @@ import { estimateTransform, warpRef, applyT, luminance, IDENTITY } from './align
 import { fineTip, wireChange } from './finetip.js';
 import { scoreAt, R } from '../core/board.js';
 import { DETECTOR, DECISION } from './config.js';
-import { TIP_CROP, cropFrame, fromCell, sampleFromImage } from './tipcrop.js';
+import { TIP_CROP, cropFrame, fromCell, toCell, sampleFromImage, widthBehind } from './tipcrop.js';
 import { tipFromLogits } from './tipnet.js';
 
 // Schwellwerte: js/vision/config.js
@@ -649,7 +649,7 @@ export class DartDetector {
     this.regions = []; this.largeChangeCount = 0; this.clearOcc();
     this.clearPull(); this.oldRefs = null; this.waitRef = null; this.waitRaw = null;
     this.lastRefBefore = null;
-    this.calmBefore = null; this.evalCtx = null; this.runMax = 0; this.throwRun = false; this.noiseHist = []; // seit v67 (recolor)
+    this.calmBefore = null; this.evalCtx = null; this.runMax = 0; this.throwRun = false; this.noiseHist = []; this.softSeen = false; // seit v67 (recolor), softSeen seit v76
     // seit v68: Entnahmen seit einem ungeprüften Leerbild, Bild vor dem ersten Pfeil der Aufnahme, übrig gebliebene Flecken
     // (dieser und der letzten Entnahme), gewünschtes neues Leerbild („Pfeile entfernt“)
     this.emptyVisits = 0; this.visitStart = null; this.leftSel = null; this.leftPrev = null; this.rebaseWant = null;
@@ -719,7 +719,7 @@ export class DartDetector {
     this.clearPull();
     this.roundDarts = 0;
     this.lastRefBefore = null;
-    this.throwRun = false; this.calmBefore = null;
+    this.throwRun = false; this.calmBefore = null; this.softSeen = false;
     // seit v68: ungeprüftes Leerbild (es kann ein Pfeil darin stecken)
     this.emptyVisits = 0; this.visitStart = null; this.leftSel = null; this.leftPrev = null; this.rebaseWant = null;
     this.status = 'bereit';
@@ -960,10 +960,12 @@ export class DartDetector {
     if (so.softHit && motion >= so.softHit) {
       if (this.softLast < 0 || this.softLast > this.stable || this.stable - this.softLast > so.stableFrames) this.softFrom = this.stable;
       this.softLast = this.stable; this.softAt = this.stable + so.stableFrames;
+      // seit v76: Das kann ein Wurf sein. Das ruhige Bild davor (calmBefore) bleibt ab hier stehen, sonst enthielte es den Pfeil
+      if (so.recolorDartConf > 0) this.softSeen = true;
     }
     // seit v67: letztes ruhiges Bild seit der letzten Auswertung, vor jeder Bewegung (für recolor; aus Bildern vor diesem)
     const calmUse = this.calmBefore;
-    if (!this.hadMotion && !this.checkNow) this.calmBefore = { img: this.prev, round: this.round, darts: this.dartsOnBoard };
+    if (!this.hadMotion && !this.checkNow && !this.softSeen) this.calmBefore = { img: this.prev, round: this.round, darts: this.dartsOnBoard };
     if (this.stable < this.opts.stableFrames) return [];
     this.calmSeen = true; // seit v53: Besuch an der Scheibe zu Ende (die nächste große Bewegung beginnt einen neuen)
     // seit v53: erstes ruhiges Bild nach einem Besuch an der Scheibe (keine Pfeile bekannt) merken, unabhängig davon, was die
@@ -980,7 +982,7 @@ export class DartDetector {
       if (this.awaitingTakeout && this.stable % 24 === 0) this.lastEval = null;
       if (this.lastEval) {
         const m = this.motionFraction(data, this.lastEval);
-        if (m < 0.0003) { if (so.softHit) this.stayImg = null; return []; } // nichts Neues
+        if (m < 0.0003) { if (so.softHit) this.stayImg = null; if (!this.softPending) this.softSeen = false; return []; } // nichts Neues
         const shaky = !!so.shakeDense && m < so.shakeMax && this.motionDense <= so.shakeDense; // seit v66: nur verteilt (Wackeln)
         if (shaky && !so.shakeStay) return [];
         // Wackeln vergeht, ein Pfeil bleibt (seit v72, denn ein dünner Pfeil kann genauso aussehen): nach stableFrames Bildern noch
@@ -1002,9 +1004,9 @@ export class DartDetector {
     this.hadMotion = false; this.checkNow = false; this.stayImg = null; this.stayAt = 0; this.softAt = 0;
     this.lastEval = data.slice();
     // für recolor: seit der letzten Auswertung geworfen? letztes ruhiges Bild davor (ohne diese Angaben: wie nach einem Wurf)
-    this.evalCtx = { throwRun: this.throwRun, calm: calmUse };
+    this.evalCtx = { throwRun: this.throwRun, calm: calmUse, soft: this.softSeen };
     const ev = this.evaluate(data);
-    this.evalCtx = null; this.throwRun = false; this.calmBefore = null;
+    this.evalCtx = null; this.throwRun = false; this.calmBefore = null; this.softSeen = false;
     if (!ev.length) this.note('ausgewertet: nichts Neues');
     return ev;
   }
@@ -1205,18 +1207,25 @@ export class DartDetector {
 
   recolor(data, raw) {
     const n = this.noiseFine, o = this.opts, ctx = this.evalCtx || { throwRun: true, calm: null };
-    if (!ctx.throwRun) {
+    const leer = () => {
       this.takeFine(); this.setEmpty(data); this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
       this.status = 'bereit'; this.needClear = 0; // wie „nichts Neues“: Scheibe frei, neue Pfeile sofort zählen
       this.note(`Kamerabild verändert (Rauschen ${n.toFixed(2)}), neues Leerbild`);
       return 'leer';
-    }
+    };
+    // Ohne Bewegung in Wurfgröße (seit v76): Steckt trotzdem ein Pfeil im Bild (Einschlag unter der Bewegungsschwelle), darf es
+    // nicht das Leerbild werden. Ein leiser Einschlag gilt als Wurf, wenn das Bild davor schon die neue Farbe hat
+    const still = !ctx.throwRun, dartHere = () => o.recolorDartConf > 0 && this.analyse(1).some((d) => d.conf >= o.recolorDartConf);
+    if (still && !ctx.soft) return dartHere() ? null : leer();
     const c = ctx.calm;
-    if (!c || c.round !== this.round || c.darts !== 0) return null;
+    if (!c || c.round !== this.round || c.darts !== 0) return still && !dartHere() ? leer() : null;
     const cs = softImage(c.img, this.w, this.h), A = this.alignTo(data, cs), M = this.matchSharpness(data, A.img);
     this.buildMask(M.a, M.b, null);
     const n2 = this.noiseFine;
-    if (!(n2 < Math.min(o.recolorNoise, 0.5 * n))) return 'zurueck'; // Maske neu bilden (sie gilt jetzt für das Bild davor)
+    if (!(n2 < Math.min(o.recolorNoise, 0.5 * n))) {
+      if (!still) return 'zurueck'; // Maske neu bilden (sie gilt jetzt für das Bild davor)
+      return 'pruefen'; // leiser Einschlag, aber das Bild davor hat die alte Farbe: Maske neu bilden, dann nach einem Pfeil sehen
+    }
     this.curFine = null; this.setEmpty(cs); this.ref = cs; this.refRaw = c.img; this.refFine = null;
     this.note(`Kamerabild verändert (Rauschen ${n.toFixed(2)}, vor dem Wurf ${n2.toFixed(2)}), Leerbild von davor`);
     return 'davor';
@@ -1677,7 +1686,8 @@ export class DartDetector {
     // Kamera hat Farbe oder Kontrast geändert (seit v67, Export v66): Ohne steckende Pfeile weicht dann die ganze Scheibe vom
     // alten Leerbild ab, und jede Auswertung fände Reste an allen Kanten (dort zweimal D18 4 % am Ende eines Drahts)
     if (this.ref === this.emptyRef && !this.dartsOnBoard && frac >= this.opts.minDartFraction && frac <= this.opts.maxDartFraction && this.opts.recolorNoise && this.noiseFine >= this.opts.recolorNoise && camNoise > 0 && this.noiseFine >= this.opts.recolorRatio * camNoise) {
-      const rc = this.recolor(data, raw);
+      let rc = this.recolor(data, raw);
+      if (rc === 'pruefen') { remask(); this.evalCtx = { ...this.evalCtx, soft: false }; rc = this.recolor(data, raw); }
       if (rc === 'leer') return [...events, { type: 'recolor', noise: this.evalNoise }];
       if (rc === 'davor') { remask(); events.push({ type: 'recolor', before: true }); } else if (rc === 'zurueck') remask();
     }
@@ -1843,10 +1853,11 @@ export class DartDetector {
         const g = cropFrame(this.Hpx, O, dir), strip = new Uint8Array(6 * C.along * C.across);
         if (!sampleFromImage(cur, g, k, strip, 0) || !sampleFromImage(ref, g, k, strip, 3, toRef)) return null;
         const q = tipFromLogits(net.run(strip), C.across, C.along);
-        return { pOut: q.pOut, mass: q.mass, P: fromCell(g, q.i, q.j), runs: 1, moved: null };
+        return { pOut: q.pOut, mass: q.mass, P: fromCell(g, q.i, q.j), runs: 1, moved: null, width: [1, 2, 3, 4].map((b) => widthBehind(strip, q.i, q.j, b)), strip, g };
       };
       r = once({ x: det.tipPx.x + 0.5, y: det.tipPx.y + 0.5 });
       if (!r) return;
+      const s0 = r.strip, g0 = r.g;
       // Zweiter Durchlauf (seit v58), Streifen an der gefundenen Spitze: Die Antwort wandert an echten Bildern mit dem
       // Startpunkt mit (Exporte v48–v57, 590 Pfeile: im Median ein Drittel einer Verschiebung, bei jedem zehnten fast
       // ganz), am Draht entscheidet das über das Feld. Nur wenn das Feld davon abhängen kann (am Draht oder anders als
@@ -1860,12 +1871,18 @@ export class DartDetector {
           else r.runs = 2;
         }
       }
+      // Wie weit liegt die Spitze des Modells hinter der erkannten (mm), und auf welchem Anteil der Strecke dazwischen steckt
+      // noch etwas Neues (der Stift)? Im ersten Streifen, der an der erkannten Spitze ausgerichtet ist (seit v76)
+      const i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5, M = toCell(g0, r.P), nMm = Math.floor(Math.hypot(i0 - M.i, j0 - M.j) * C.cellMm);
+      let on = 0;
+      for (let q = 0; q < nMm; q++) { const f = (q + 0.5) / nMm; if (widthBehind(s0, M.i + (i0 - M.i) * f, M.j + (j0 - M.j) * f, 0) > 0) on++; }
+      r = { ...r, strip: null, g: null, behind: (i0 - M.i) * C.cellMm, front: nMm ? on / nMm : 0 };
       if (key) this.tipNetMemo.set(key, r);
     }
     const P = r.P, px = { x: P.x - 0.5, y: P.y - 0.5 }, b = this.boardAt(px);
     if (!Number.isFinite(b.x)) return;
     const hit = scoreAt(b.x, b.y), dMm = Math.hypot(b.x - det.board.x, b.y - det.board.y);
-    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, cached, used: false, runs: r.runs, moved: r.moved };
+    det.model = { label: hit.label, board: { x: b.x, y: b.y }, tipPx: px, pOut: r.pOut, mass: r.mass, mm: dMm, ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0, cached, used: false, runs: r.runs, moved: r.moved, width: r.width, behind: r.behind, front: r.front };
     const D = DECISION;
     if (r.pOut >= 0.5) {
       det.conf = Math.min(det.conf, D.tipCap);
@@ -1879,6 +1896,9 @@ export class DartDetector {
     // Bei einem neuen Pfeil auf der Spitze eines schon steckenden: dann hat das Modell vermutlich den alten erwischt
     // (Reihe 2501, enge Gruppe: T6 als S6 neben einem steckenden S6)
     if (newDart && (this.segs || []).some((g) => { const q = this.boardAt(g.tip); return Math.hypot(q.x - b.x, q.y - b.y) < D.tipOldMm; })) { det.model.nearOld = true; return; }
+    // Ende des Barrels statt der Spitze (seit v76): Die Erkennung zählt, das Feld des Modells bleibt zum Korrigieren
+    const o = this.opts, wide = r.width.slice().sort((x, y) => x - y)[1];
+    if (o.barrelTipMm > 0 && r.behind >= o.barrelBackMm && (wide >= o.barrelTipMm || (wide >= o.barrelThinMm && r.front >= o.barrelFront))) { det.model.barrel = true; det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
     det.extraAlt = [det.hit.label];
     det.detector = { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
     det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };
@@ -2546,6 +2566,9 @@ export class DartDetector {
     const dets = [];
     const first = groups[0];
     let firstDet = null;
+    // seit v76: Ist der erste Fund nur der verdrehte Flight eines steckenden Pfeils, zählt er nicht, wenn im selben Bild ein echter
+    // neuer Pfeil zu sehen ist; der zählt dann wie allein
+    const kf = this.opts.knockFlightConf, knocked = (d) => kf > 0 && !this.revealing && this.dartsOnBoard > 0 && !!d && d.conf <= kf && d.reasons.includes('evtl. nur ein angestoßener Pfeil');
     for (const g of groups) {
       // weitere Gruppen nur, wenn sie wirklich wie ein eigener Pfeil aussehen
       // Ausnahme seit v63: langes, schmales Stück = Barrel mit Spitze, dessen Flight mit dem Flight des ersten Pfeils
@@ -2558,16 +2581,18 @@ export class DartDetector {
       // etwas berühren (echter Export v52: Miss im Rand und D20, dessen Flight am ersten Pfeil lag, Anteil 0,13; der D20
       // ging verloren)
       const firstOff = firstDet && Math.hypot(firstDet.board.x, firstDet.board.y) > 190;
-      if (g !== first && atOld > (firstOff ? (this.opts.oldTouchOff ?? 0.08) : 0.08)) continue;
+      const maxOld = firstOff ? (this.opts.oldTouchOff ?? 0.08) : 0.08, lead = g !== first && dets.length === 1 && knocked(firstDet);
+      if (g !== first && atOld > (lead ? Math.max(maxOld, this.opts.knockOldShare) : maxOld)) continue;
       const extra = rest.filter((c) => c.px.length > 0.04 * g.pixels.length).length;
       // wie viel Neues gibt es insgesamt (ohne angestoßene alte Pfeile)?
       const fresh = g.pixels.length + rest.reduce((n, c) => n + (this.occ && c.px.filter((p) => this.occ[p]).length > 0.08 * c.px.length ? 0 : c.px.length), 0);
       const det = this.groupToDart(g.pixels, g.bb, extra, g === first ? fresh : 0);
       if (!det || (barrelOnly && (det.axis.elong < this.opts.secondBarrelElong || dets.some((o) => this.tipWithin(det, o))))) continue;
+      if (lead && atOld > maxOld && det.conf < this.opts.secondMinConf) continue;
       // (bei der Nachwertung stecken mehrere bekannte Pfeile: dort ist das kein Grund zur Vorsicht)
       if (dets.length && !this.revealing) {
         if (Math.hypot(det.board.x, det.board.y) > 190 || det.axis.elong < (det.conf >= this.opts.secondMinConf ? this.opts.secondMinElong : 3) || det.conf < 0.2 || det.axis.length < 0.35 * this.maxDartLen((g.bb.minX + g.bb.maxX) / 2, (g.bb.minY + g.bb.maxY) / 2)) continue;
-        det.conf = Math.min(det.conf, 0.55); det.reasons.push('mehrere neue Pfeile auf einmal');
+        det.confAlone = det.conf; det.conf = Math.min(det.conf, 0.55); det.reasons.push('mehrere neue Pfeile auf einmal');
       }
       dets.push(det);
       if (g === first) firstDet = det;
@@ -2580,6 +2605,15 @@ export class DartDetector {
         }
       }
     }
+    if (dets.length > 1) {
+      const i = dets.findIndex(knocked);
+      if (i >= 0 && dets.some((d, j) => j !== i && d.conf >= this.opts.secondMinConf)) {
+        dets.splice(i, 1);
+        if (dets.length === 1 && dets[0].confAlone != null) { dets[0].conf = dets[0].confAlone; dets[0].reasons = dets[0].reasons.filter((r) => r !== 'mehrere neue Pfeile auf einmal'); }
+        this.note('verdrehter Flight eines steckenden Pfeils, zählt nicht');
+      }
+    }
+    for (const d of dets) delete d.confAlone;
     // ein großer, keinem Pfeil zugeordneter Rest (nicht an alten Pfeilen) → evtl. fehlt das Barrel mit der Spitze
     if (dets.length === 1 && rest.some((c) => c.px.length > 0.4 * first.pixels.length && !(this.occ && c.px.filter((p) => this.occ[p]).length > 0.08 * c.px.length))) {
       dets[0].conf *= 0.6; dets[0].reasons.push('weiterer Pfeilteil nicht zugeordnet');
