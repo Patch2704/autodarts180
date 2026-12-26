@@ -1993,9 +1993,9 @@ const stressLog = [];
   const { loopFps } = await import('../js/vision/camera.js');
   const { LOOP } = await import('../js/vision/config.js');
   const { versionOf } = await import('../js/state.js');
-  test('Einstellungen: Versionsnummer aus den Caches des Service Workers (seit v77)', () => {
+  test('Update: neueste gespeicherte Version aus den Caches des Service Workers (seit v77)', () => {
     eq(versionOf(['autodarts180-v76', 'autodarts180-modell-bf9cb7255603', 'autodarts180-ort-1.31.1']), 'v76', 'eine Version');
-    eq(versionOf(['autodarts180-v100', 'autodarts180-v99']), 'v100', 'während eines Updates gilt die höhere');
+    eq(versionOf(['autodarts180-v100', 'autodarts180-v99']), 'v100', 'wartet ein Update, ist es die höhere');
     eq(versionOf(['autodarts180-modell-bf9cb7255603']), '', 'noch nichts gespeichert');
   });
   test('Kameratakt (seit v47): nach 2 s ohne Bewegung weniger Bilder, erste Bewegung sofort zurück, Pause langsam', () => {
@@ -2622,13 +2622,16 @@ const stressLog = [];
   if (TEIL) nr += TEIL[1] - 1;
   test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 50, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
   // Sicherung, Import und Datenbank (seit v78), nacheinander mit derselben Beispiel-Datenbank
-  const daten = await import('./daten.js'), kamera = await import('./kamera.js'), DATEN = [
+  const daten = await import('./daten.js'), kamera = await import('./kamera.js'), update = await import('./update.js'), DATEN = [
     ['Sicherung einspielen: beschädigte Datei oder Abbruch lässt den alten Stand vollständig (seit v78)', daten.pruefeImport],
     ['Sicherung einspielen: „Abbrechen“ ändert nichts, „Zusammenführen“ lässt Einstellungen und Kalibrierung (seit v78)', daten.pruefeImportDialog],
     ['Match verwerfen: Es ist danach wirklich gelöscht (seit v78)', daten.pruefeVerwerfen],
     ['Datenbank: Nach einem Abriss der Verbindung wird neu verbunden, nichts geht verloren (seit v78)', daten.pruefeVerbindung],
     ['Kamera: Ansicht verlassen oder „Nur Tastenfeld“, während sie noch startet – sie geht aus (seit v79)', kamera.pruefeKameraStart],
     ['Kamera: Ausfall im Spiel steht in der Statuszeile, sie startet von selbst neu, die Erkennung macht weiter (seit v79)', kamera.pruefeKameraAusfall],
+    ['Start: immer sofort aus dem Speicher, auch ohne Netz; ein Update gilt ganz oder gar nicht; fremde Caches bleiben (seit v80)', update.pruefeServiceWorker],
+    ['Update: „Neu laden“ über jeder Ansicht, nie im Spiel; Versionsnummern passen zusammen (seit v80)', update.pruefeUpdateHinweis],
+    ['„Alle Daten löschen“ lässt Einträge anderer Apps stehen (seit v80)', update.pruefeFremdeDaten],
   ];
   for (const [name, pruefe] of DATEN) {
     let f = null, e = null;

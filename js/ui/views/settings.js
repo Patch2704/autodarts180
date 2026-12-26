@@ -1,5 +1,6 @@
 import { h, icon, segControl, toast, modal, confirmDialog, download, fmt } from '../dom.js';
-import { settings, calibration, appVersion } from '../../state.js';
+import { settings, calibration } from '../../state.js';
+import { VERSION } from '../../version.js';
 import { db } from '../../data/db.js';
 import { checkBackup } from '../../data/backup.js';
 import { trainingStats, exportTraining, clearTraining, MAX_ROUNDS } from '../../data/training.js';
@@ -115,14 +116,14 @@ export async function render(root) {
       h('button', { class: 'btn danger', onclick: async () => {
         if (!(await confirmDialog('Alle Spieler, Matches, Einstellungen und die Kalibrierung endgültig löschen? Das kann nicht rückgängig gemacht werden.', { okLabel: 'Alles löschen', danger: true }))) return;
         await db.wipe();
-        try { localStorage.clear(); } catch { /* ignore */ }
+        // nur eigene Einträge (seit v80): Unter derselben Adresse kann eine andere App liegen
+        try { for (const k of Object.keys(localStorage)) if (/^(autodarts180|botcal:)/.test(k)) localStorage.removeItem(k); } catch { /* ignore */ }
         location.hash = '#/dashboard';
         location.reload();
       } }, icon('trash'), 'Alle Daten löschen'))));
 
-  const version = await appVersion();
   root.append(h('div', { class: 'card' }, h('h3', {}, 'Über'),
-    h('p', { class: 'small muted', style: { margin: 0 } }, `Autodarts180 · Version ${version || 'noch nicht verfügbar'} · Läuft offline als installierbare Web-App. `,
+    h('p', { class: 'small muted', style: { margin: 0 } }, `Autodarts180 · Version ${VERSION} · Läuft offline als installierbare Web-App. `,
       h('a', { href: 'tests/index.html', target: '_blank' }, 'Regeltests ausführen')),
     h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, 'Freie Software unter der MIT-Lizenz: Nutzen, Weitergeben und Ändern erlaubt, ohne Gewähr. ',
       h('a', { href: 'https://github.com/Patch2704/autodarts180/blob/main/LICENSE', target: '_blank', rel: 'noopener' }, 'Lizenz und Quelltext'))));

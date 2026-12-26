@@ -26,11 +26,9 @@ const DEFAULTS = {
 };
 
 /**
- * Laufende Version der App, z. B. „v77“ (seit v77 in den Einstellungen; bis v76 stand dort fest „0.1“). Sie steht im Namen des
- * Caches, den der Service Worker anlegt (sw.js, CACHE). Leer, solange er noch nichts gespeichert hat (z. B. Entwicklung ohne ihn).
- * Während eines Updates gibt es kurz zwei: Es gilt die höhere, denn die Dateien kommen immer zuerst aus dem Netz.
+ * Neueste im Gerät gespeicherte Version, z. B. „v81“, aus den Namen der Caches (sw.js, CACHE). Wartet ein Update, ist das nicht
+ * die laufende: Die steht seit v80 in js/version.js. Leer, solange der Service Worker noch nichts gespeichert hat.
  */
-export const appVersion = async () => versionOf((await globalThis.caches?.keys?.().catch(() => [])) || []);
 export function versionOf(keys) {
   const nums = keys.map((k) => /^autodarts180-v(\d+)$/.exec(k)).filter(Boolean).map((m) => Number(m[1]));
   return nums.length ? `v${Math.max(...nums)}` : '';

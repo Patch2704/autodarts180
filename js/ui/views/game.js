@@ -8,6 +8,7 @@ import { checkoutInfo } from '../../core/checkout.js';
 import { makeDart, parseLabel } from '../../core/board.js';
 import { Bot, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
+import { VERSION } from '../../version.js';
 import { sfx, say } from '../../audio/sound.js';
 import { camera, loopFps } from '../../vision/camera.js';
 import { DartDetector, cropView, dartCrop, shouldCorrect, revealResolves, revealSuggests, choiceLabels } from '../../vision/detector.js';
@@ -31,6 +32,9 @@ const spoken = (label) => {
 // Bild der leeren Scheibe aus dem letzten Spiel (nur im Speicher, nur in dieser Sitzung): Wird beim Start schon
 // geworfen, bevor die Erkennung bereit ist, lassen sich die steckenden Pfeile damit trotzdem werten
 let emptyCache = null;
+
+/** Für Export und Bilder: laufende Version und gespeicherte Spitzenmodelle, z. B. „autodarts180-v80 autodarts180-modell-…“ */
+const versionText = async () => [`autodarts180-${VERSION}`, ...((await globalThis.caches?.keys?.().catch(() => [])) || []).filter((k) => k.startsWith('autodarts180-modell-'))].join(' ');
 
 export async function render(root, params) {
   const match = await M.get(params[0]);
@@ -59,7 +63,7 @@ export async function render(root, params) {
   let crop = null, cropHm = null, viewCrop = null, detMaxW = 640;
   // Aufnahmen für Training und Abspieltest sammeln (Einstellung; die Bilder bleiben im Gerät, bis sie exportiert werden)
   const rounds = new RoundRecorder({ mode: settings.get('collectRounds') || 'problem' });
-  globalThis.caches?.keys?.().then((k) => { rounds.version = k.filter((x) => x.startsWith('autodarts180')).join(' '); }).catch(() => {});
+  versionText().then((v) => { rounds.version = v; });
   /** Was im Spiel zu diesen Kamera-Pfeilen steht (für die Soll-Liste einer gesammelten Aufnahme) */
   function finalOf(camIds) {
     const set = new Set(camIds), darts = [], manual = [];
@@ -1137,7 +1141,7 @@ export async function render(root, params) {
     const rows = detLog.slice();
     if (now) rows.push({ before: now.empty, after: lastImg, mask: now.mask, state: now.text, now: true, fine: detector.fineGrab && detector.emptyFine ? cutFine(null, lastImg, detector.emptyFine, camera.grabFine(crop, [detector.refFine, detector.emptyFine])) : null });
     if (!rows.length) { toast('Noch kein Bild vorhanden'); return; }
-    const version = (await globalThis.caches?.keys?.().catch(() => []) || []).filter((k) => k.startsWith('autodarts180')).join(' ');
+    const version = await versionText();
     const toCanvas = (data, w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), w, hh), 0, 0); return c; };
     const files = [], stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     let nr = 0;

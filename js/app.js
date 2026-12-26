@@ -1,6 +1,7 @@
 // Autodarts180 – Einstieg, Navigation und Routing
 import { settings, calibration, applyTheme } from './state.js';
 import { h, icon, LOGO_SVG, modal, clear, toast } from './ui/dom.js';
+import { startUpdates, placeUpdate, reloadIfOutdated } from './ui/update.js';
 
 export const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'home' },
@@ -63,13 +64,16 @@ function openMore() {
 
 let cleanup = null;
 let routing = 0;
+let view = ''; // aktuelle Ansicht
 
 async function route() {
   const token = ++routing;
   const raw = location.hash.replace(/^#\/?/, '') || 'dashboard';
   const [name, ...params] = raw.split('/').map(decodeURIComponent);
   const key = VIEWS[name] ? name : 'dashboard';
+  view = key;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
+  if (reloadIfOutdated()) return;
   document.body.classList.toggle('in-game', key === 'game');
   const navId = NAV_PARENT[key] || key;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navId));
@@ -83,6 +87,7 @@ async function route() {
     if (token !== routing) return;
     clear(main);
     main.append(root);
+    placeUpdate();
     window.scrollTo(0, 0);
     const done = (await mod.render(root, params)) || null;
     if (token !== routing) { try { done?.(); } catch (e) { console.error(e); } return; }
@@ -105,14 +110,9 @@ async function init() {
   buildNav();
   window.addEventListener('hashchange', route);
   await route();
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    const hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadController) toast('Neue Version installiert – App neu laden, um sie zu verwenden.', 'ok');
-    });
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
 }
+
+startUpdates(() => view === 'game' || view === 'camera'); // zuerst: Auch wenn der Start scheitert, kommt ein Update an
 
 init().catch((e) => {
   console.error(e);

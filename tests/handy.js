@@ -91,11 +91,12 @@ export async function starten(host, url) {
 
 /** Ansicht öffnen und warten, bis sie fertig aufgebaut ist. @param {Window} w @param {string} weg */
 export async function oeffne(w, weg) {
-  const main = w.document.getElementById('main'), was = main.firstElementChild;
+  // die Ansicht selbst, nicht das erste Element: Darüber kann „Neue Version“ stehen (seit v80)
+  const main = w.document.getElementById('main'), jetzt = () => main.querySelector(':scope > .view'), was = jetzt();
   w.location.hash = `#/${weg}`;
   for (let k = 0; k < 500; k++) {
     await sleep(10);
-    if (main.firstElementChild && main.firstElementChild !== was && main.getAttribute('aria-busy') === 'false') return true;
+    if (jetzt() && jetzt() !== was && main.getAttribute('aria-busy') === 'false') return true;
   }
   return false;
 }
@@ -135,6 +136,8 @@ export const ZUSTAENDE = [
   ['Spiel mit Kamera', 'game/m5', async (d) => { for (let k = 0; k < 100 && !d.querySelector('.game.cam-mode video')?.videoWidth; k++) await sleep(20); await sleep(300); }],
   ['Spiel, „Mehr“', 'game/m4', (d) => [...d.querySelectorAll('.actions button')].find((b) => b.textContent.includes('Mehr')).click()],
   ['Spiel, Dart korrigieren', 'game/m4', (d) => d.querySelector('.visit .dslot').click()],
+  // zuletzt: Der Hinweis bleibt danach über jeder Ansicht stehen
+  ['Start, neue Version bereit', 'dashboard', async (d) => { const w = d.defaultView; (await w.eval(`import('${new URL('js/ui/update.js', d.baseURI).href}')`)).offerUpdate('v999'); await sleep(50); }],
 ];
 
 /**
