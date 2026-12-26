@@ -1,6 +1,6 @@
 // Autodarts180 – Einstieg, Navigation und Routing
 import { settings, calibration, applyTheme } from './state.js';
-import { h, icon, LOGO_SVG, modal, clear, toast } from './ui/dom.js';
+import { h, icon, LOGO_SVG, modal, closeModals, clear, toast } from './ui/dom.js';
 import { startUpdates, placeUpdate, reloadIfOutdated } from './ui/update.js';
 
 export const NAV = [
@@ -73,6 +73,7 @@ async function route() {
   const key = VIEWS[name] ? name : 'dashboard';
   view = key;
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
+  closeModals(); // kein Fenster bleibt über der nächsten Ansicht stehen (seit v82 überall, z. B. beim Zurückwischen); es gilt als abgebrochen
   if (reloadIfOutdated()) return;
   document.body.classList.toggle('in-game', key === 'game');
   const navId = NAV_PARENT[key] || key;

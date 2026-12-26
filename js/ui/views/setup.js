@@ -14,6 +14,9 @@ const MODES = [
 /** Startwert als ganze Zahl von 2 bis 9999 (seit v81; bis v80 ging 100,5, das Leg war dann nie zu beenden) */
 const wholeScore = (v) => Math.max(2, Math.min(9999, Math.trunc(Number(v) || 501)));
 
+/** Legs bzw. Sets bis zum Sieg als ganze Zahl (seit v82; bis v81 ging 2,5, gespielt wurde dann bis 3) */
+const wholeWins = (v) => Math.max(1, Math.ceil(Number(v) || 1));
+
 export async function render(root) {
   const [plist, finished] = await Promise.all([P.list(), M.finished()]);
   const last = settings.get('lastSetup') || {};
@@ -22,8 +25,8 @@ export async function render(root) {
     inMode: last.inMode || 'straight',
     outMode: last.outMode || 'double',
     bullIsDouble: last.bullIsDouble ?? true,
-    legsToWin: last.legsToWin || 3,
-    setsToWin: last.setsToWin || 1,
+    legsToWin: wholeWins(last.legsToWin || 3),
+    setsToWin: wholeWins(last.setsToWin),
     inputMode: last.inputMode === 'camera' && calibration.current ? 'camera' : 'manual',
     botSpeed: BOT_SPEEDS[last.botSpeed] ? last.botSpeed : 'normal',
     start: 'first',
@@ -57,8 +60,10 @@ export async function render(root) {
       h('label', { class: 'field' }, 'Ausstieg', segControl([{ value: 'double', label: 'Double-Out' }, { value: 'master', label: 'Master-Out' }, { value: 'straight', label: 'Straight-Out' }], cfg.outMode, (v) => { cfg.outMode = v; })),
       h('label', { class: 'row', style: { fontWeight: 600 } }, bullBox, 'Bull (50) zählt als Doppel für Double-In/-Out'))));
 
-  const legsCustom = h('input', { type: 'number', min: 1, max: 50, value: cfg.legsToWin, style: { maxWidth: '120px' }, oninput: () => { cfg.legsToWin = Math.max(1, Number(legsCustom.value) || 1); } });
-  const setsCustom = h('input', { type: 'number', min: 1, max: 20, value: cfg.setsToWin, style: { maxWidth: '120px' }, oninput: () => { cfg.setsToWin = Math.max(1, Number(setsCustom.value) || 1); } });
+  const legsCustom = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 50, step: 1, value: cfg.legsToWin, style: { maxWidth: '120px' },
+    oninput: () => { cfg.legsToWin = wholeWins(legsCustom.value); }, onchange: () => { legsCustom.value = cfg.legsToWin; } });
+  const setsCustom = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 20, step: 1, value: cfg.setsToWin, style: { maxWidth: '120px' },
+    oninput: () => { cfg.setsToWin = wholeWins(setsCustom.value); }, onchange: () => { setsCustom.value = cfg.setsToWin; } });
   const boOpts = [1, 3, 5, 7, 9].map((n) => ({ value: Math.ceil(n / 2), label: n === 1 ? '1 Leg' : `Best of ${n}` }));
   const legsVal = boOpts.some((o) => o.value === cfg.legsToWin) ? cfg.legsToWin : 'custom';
   const setOpts = [{ value: 1, label: 'Keine Sets' }, ...[3, 5, 7, 9].map((n) => ({ value: Math.ceil(n / 2), label: `Best of ${n}` }))];

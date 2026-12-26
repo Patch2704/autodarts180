@@ -2654,10 +2654,12 @@ const stressLog = [];
     ['Update: „Neu laden“ über jeder Ansicht, nie im Spiel; Versionsnummern passen zusammen (seit v80)', update.pruefeUpdateHinweis],
     ['„Alle Daten löschen“ lässt Einträge anderer Apps stehen (seit v80)', update.pruefeFremdeDaten],
     ['Neues Spiel: Der Startwert ist immer eine ganze Zahl, auch bei der Revanche (seit v81)', ansichten.pruefeStartwert],
+    ['Neues Spiel: Legs und Sets sind ganze Zahlen, auch bei der Revanche (seit v82)', ansichten.pruefeLegsSets],
     ['Adaptiver Bot stellt sich vor jedem Match neu ein, auch bei der Revanche (seit v81)', ansichten.pruefeAdaptiv],
     ['Ton „Checkout“ beim gewonnenen Leg, danach „Leg“ bzw. „Set“ (seit v81)', ansichten.pruefeToene],
     ['„Kalibrierung löschen“ fragt nach (seit v81)', ansichten.pruefeKalibrierungLoeschen],
     ['Viel schlechtere Kalibrierung: Warnung, bevor sie die gespeicherte ersetzt (seit v81)', ansichten.pruefeKalibrierungWarnung],
+    ['Ansicht mit offenem Fenster verlassen: Das Fenster schließt sich und gilt als abgebrochen (seit v82)', ansichten.pruefeFensterVerlassen],
   ];
   for (const [name, pruefe] of DATEN) {
     let f = null, e = null;

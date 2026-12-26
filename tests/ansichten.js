@@ -1,6 +1,6 @@
-// Prüft kleine Abläufe rund ums Spiel (seit v81): Neues Spiel, Revanche, Töne, Kalibrierung löschen und speichern. Echte App im
+// Prüft kleine Abläufe rund ums Spiel (seit v81): Neues Spiel, Revanche, Töne, Kalibrierung löschen und speichern, Fenster. Echte App im
 // Rahmen mit eigener Beispiel-Datenbank (tests/handy.js). Jede Funktion liefert eine Liste von Fehlern (leer = gut).
-import { oeffne } from './handy.js';
+import { oeffne, waehleDatei } from './handy.js';
 import { mitApp } from './daten.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,6 +33,30 @@ export function pruefeStartwert(url = '../index.html') {
     // Revanche zu einem alten Match mit 100,5
     const alt = x01.createMatch({ id: 'alt', settings: S, players: [{ id: 'p2', name: 'Test' }] }); alt.settings.startScore = 100.5; await matches.save(alt);
     await oeffne(w, 'match/alt'); soll('Revanche', (await neuesMatch(a, 'Revanche')).settings.startScore, 100);
+  });
+}
+
+/** Seit v82: Auch Legs und Sets sind ganze Zahlen; im Feld steht, was gespielt wird (2,5 hieß schon immer: bis 3) */
+export function pruefeLegsSets(url = '../index.html') {
+  return mitApp(url, async (a) => {
+    const { app, w, doc, matches, soll } = a, { settings } = await app.imp('js/state.js'), x01 = await app.imp('js/core/x01.js'), { parseLabel } = await app.imp('js/core/board.js');
+    const S = { startScore: 40, inMode: 'straight', outMode: 'double', bullIsDouble: true, legsToWin: 1, setsToWin: 1, inputMode: 'manual', participants: [{ id: 'p2' }] };
+    const feld = (k) => doc().querySelectorAll('input[type=number]')[k], eigene = (k) => [...doc().querySelectorAll('button')].filter((b) => b.textContent.trim() === 'First to …')[k - 1];
+    /** so viele Legs braucht der Sieg wirklich */
+    const legs = (m) => { let n = 0; while (m.status !== 'finished' && n < 99) { x01.addDart(m, parseLabel('D20')); n++; } return n; };
+    for (const [k, name, key] of [[1, 'Legs', 'legsToWin'], [2, 'Sets', 'setsToWin']]) {
+      for (const [ein, aus] of [['2.5', 3], ['0.5', 1], ['', 1], ['-4', 1], ['4', 4], ['12', 12]]) {
+        await settings.set('lastSetup', S); await oeffne(w, 'dashboard'); await oeffne(w, 'setup'); eigene(k).click(); tippe(w, feld(k), ein);
+        soll(`${name} „${ein}“: im Feld steht`, feld(k).value, String(aus));
+        const m = await neuesMatch(a, 'Match starten'); soll(`${name} „${ein}“: gespeichert`, m.settings[key], aus); soll(`${name} „${ein}“: gespielte Legs bis zum Sieg`, legs(m), aus);
+      }
+      // aus einer früheren Version: gespeicherte Auswahl und Revanche
+      await settings.set('lastSetup', { ...S, [key]: 2.5 }); await oeffne(w, 'dashboard'); await oeffne(w, 'setup');
+      soll(`${name}, gespeicherte 2,5: im Feld steht`, feld(k).value, '3');
+      soll(`${name}, gespeicherte 2,5: gespielt wird`, (await neuesMatch(a, 'Match starten')).settings[key], 3);
+      const alt = x01.createMatch({ id: 'alt' + k, settings: S, players: [{ id: 'p2', name: 'Test' }] }); alt.settings[key] = 2.5; await matches.save(alt);
+      await oeffne(w, 'match/alt' + k); soll(`${name}, Revanche zu 2,5`, (await neuesMatch(a, 'Revanche')).settings[key], 3);
+    }
   });
 }
 
@@ -125,6 +149,38 @@ export function pruefeKalibrierungLoeschen(url = '../index.html') {
     await loeschen(); soll('Knopf „Löschen“', await drueckeImDialog(doc, 'Löschen'), true);
     soll('danach lädt die App neu', await Promise.race([neu, sleep(5000).then(() => false)]), true);
     const { db: db2 } = await app.imp('js/data/db.js'); soll('Kalibrierung ist weg, Spieler sind noch da', [await db2.getKV('calibration', null), (await db2.all('players')).length], [null, 3]);
+  });
+}
+
+/** Seit v82: Wer eine Ansicht mit offenem Fenster verlässt (zurückwischen), nimmt das Fenster nicht mit; es gilt als abgebrochen */
+export function pruefeFensterVerlassen(url = '../index.html') {
+  return mitApp(url, async ({ app, w, doc, db, matches, soll }) => {
+    const m = (await matches.finished())[0], offen = () => [...doc().querySelectorAll('.modal')].map((e) => e.querySelector('h2')?.textContent);
+    const stand = async () => [(await db.all('players')).length, (await db.all('matches')).length, !!(await db.getKV('calibration', null))], vorher = await stand();
+    let geladen = 0; app.fr.addEventListener('load', () => { geladen++; });
+    const druecke = (t) => () => { const b = [...doc().querySelectorAll('button')].find((x) => x.textContent.trim() === t || x.title === t); if (!b) throw new Error(`Knopf „${t}“ fehlt`); b.click(); };
+    const faelle = [
+      ['Einstellungen, alles löschen', 'settings', druecke('Alle Daten löschen'), 'Bestätigen'],
+      ['Einstellungen, Kalibrierung löschen', 'settings', () => [...doc().querySelectorAll('.switch-row')].find((e) => /^Kamerakalibrierung/.test(e.textContent)).querySelector('button.danger').click(), 'Bestätigen'],
+      ['Einstellungen, Sicherung importieren', 'settings', () => waehleDatei(doc(), JSON.stringify({ app: 'Autodarts180', format: 1, players: [{ id: 'fremd', name: 'Fremd' }], matches: [] })), 'Sicherung importieren'],
+      ['Match löschen', `match/${m.id}`, () => doc().querySelector('#main button.danger').click(), 'Bestätigen'],
+      ['Spieler löschen', 'player/p1', druecke('Löschen'), 'Bestätigen'],
+      ['Spieler bearbeiten', 'player/p1', druecke('Bearbeiten'), 'Spieler bearbeiten'],
+      ['Menü „Mehr“', 'stats', druecke('Mehr'), 'Menü'],
+    ];
+    if (w.location.hash !== '#/dashboard') await oeffne(w, 'dashboard');
+    for (const [name, weg, auf, titel] of faelle) {
+      await oeffne(w, weg);
+      auf(); await bis(() => offen().length); soll(`${name}: Fenster ist offen`, offen(), [titel]);
+      const zuletzt = doc().querySelector('#main > .view'); w.history.back(); await bis(() => doc().querySelector('#main > .view') !== zuletzt); await sleep(150);
+      soll(`${name}, zurückgewischt: Ansicht und Fenster`, [w.location.hash, offen()], ['#/dashboard', []]);
+    }
+    soll('nichts gelöscht, nichts importiert, nicht neu geladen', [await stand(), geladen], [vorher, 0]);
+    // ein Fenster der neuen Ansicht bleibt offen, und das Menü führt weiter ans Ziel
+    druecke('Mehr')(); await sleep(50); const ziel = [...doc().querySelectorAll('.modal a')].find((x) => /Einstellungen/.test(x.textContent)); ziel.click(); await bis(() => /Einstellungen/.test(doc().querySelector('#main h1')?.textContent)); await sleep(100);
+    soll('Menü → Einstellungen', [w.location.hash, offen()], ['#/settings', []]);
+    druecke('Alle Daten löschen')(); await sleep(400); soll('Fenster der neuen Ansicht bleibt offen', offen(), ['Bestätigen']);
+    await drueckeImDialog(doc, 'Abbrechen'); soll('und lässt sich schließen', offen(), []);
   });
 }
 
