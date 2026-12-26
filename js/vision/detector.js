@@ -795,7 +795,6 @@ export class DartDetector {
   }
 
   /** Referenz passend zum aktuellen Bild ausrichten: { img, T } */
-
   alignTo(data, ref) {
     const s = this.estimateShift(data, ref);
     const T = estimateTransform(data, ref, this.w, this.h, this.planeIdx, { tx: s.dx, ty: s.dy });
@@ -1182,15 +1181,6 @@ export class DartDetector {
     return { event: { type: 'takeout', round: this.round }, done };
   }
 
-  /**
-   * Neues Leerbild nach einer Farbänderung der Kamera (seit v67). Wurde seit der letzten Auswertung nicht geworfen (keine
-   * Bewegung in Wurfgröße: nur Hand, Person, Kamera oder gar keine), ist dieses Bild das neue Leerbild ('leer'). Sonst das letzte
-   * ruhige Bild vor dem Wurf, wenn es schon die neue Farbe hat ('davor'; ohne feines Bild, das gibt es dazu nicht). Sonst null
-   * bzw. 'zurueck' (nichts übernommen, aber die Maske verglich das Bild davor).
-   * Nur wenn das Bild gegen das Leerbild mindestens recolorNoise und recolorRatio-mal so stark rauscht wie sonst (camNoise).
-   * Angaben aus der Bildschleife (evalCtx); wird evaluate direkt aufgerufen (Prüfseiten, Abspieltest ohne Ablauf), gilt
-   * „geworfen, kein ruhiges Bild davor“, also wie bis v66.
-   */
   /** Übliches Rauschen der Kamera (seit v67): Median der letzten Auswertungen, null solange es weniger als zwei gibt. */
   camNoise() {
     const h = this.noiseHist || [];
@@ -1207,6 +1197,15 @@ export class DartDetector {
     if (this.noiseHist.length > 5) this.noiseHist.shift();
   }
 
+  /**
+   * Neues Leerbild nach einer Farbänderung der Kamera (seit v67). Wurde seit der letzten Auswertung nicht geworfen (keine
+   * Bewegung in Wurfgröße: nur Hand, Person, Kamera oder gar keine), ist dieses Bild das neue Leerbild ('leer'). Sonst das letzte
+   * ruhige Bild vor dem Wurf, wenn es schon die neue Farbe hat ('davor'; ohne feines Bild, das gibt es dazu nicht). Sonst null
+   * bzw. 'zurueck' (nichts übernommen, aber die Maske verglich das Bild davor).
+   * Nur wenn das Bild gegen das Leerbild mindestens recolorNoise und recolorRatio-mal so stark rauscht wie sonst (camNoise).
+   * Angaben aus der Bildschleife (evalCtx); wird evaluate direkt aufgerufen (Prüfseiten, Abspieltest ohne Ablauf), gilt
+   * „geworfen, kein ruhiges Bild davor“, also wie bis v66.
+   */
   recolor(data, raw) {
     const n = this.noiseFine, o = this.opts, ctx = this.evalCtx || { throwRun: true, calm: null };
     const leer = () => {
@@ -1999,8 +1998,7 @@ export class DartDetector {
     a.fineUsed = true;
   }
 
-  /** War die Veränderung im Bild davor
- schon genauso da? (Referenz oder jetziges Bild – woran ist es näher?) */
+  /** War die Veränderung im Bild davor schon genauso da? (Referenz oder jetziges Bild – woran ist es näher?) */
   settled(px) {
     const { w, h, cur, refImg } = this, p = this.prevFrame, W = w * 4;
     // Versatz zum Bild davor (Stativ schwingt): ganze Pixel an der Scheibe
@@ -3518,7 +3516,6 @@ export class DartDetector {
 
     // Ein ganzer Steeldart (ca. 140 mm) hat an dieser Stelle eine ungefähr bekannte Bildlänge
     // (±25 % je nach Neigung). Deutlich kürzer → vorderes Stück nicht sichtbar → Rückfrage.
-    const estimated = false;
     // gedrungene Form, obwohl ein ganzer Pfeil hier lang erscheinen müsste → nur ein Teil sichtbar
     const stubby = axisFromModel && !bridged && exp.len > 30;
     const partial = geoStrong && !usedAlt && (visRatio < 0.7 || stubby);
@@ -3551,8 +3548,7 @@ export class DartDetector {
       else if (widthRatio > 0.6) { conf *= 0.75; reasons.push('Spitzenrichtung unsicher'); }
     }
     if (usedAlt) { conf *= 0.6; reasons.push('Spitze am breiteren Ende angenommen'); }
-    if (estimated) { conf *= 0.3; reasons.push('Spitze kaum sichtbar – Lage über Pfeillänge geschätzt'); }
-    else if (partial) { conf *= 0.5; lift *= 0.6; reasons.push('Pfeil nur teilweise sichtbar'); }
+    if (partial) { conf *= 0.5; lift *= 0.6; reasons.push('Pfeil nur teilweise sichtbar'); }
     else if (bridged > 2) { conf *= 0.65; lift *= 0.65; reasons.push('Spitze über kontrastarmes Stück verfolgt'); }
     // Achse nur aus der längsten Geraden: ohne klares Barrel mit Spitze nicht ohne Rückfrage
     if (lineAxis && !(tm && tm.clear) && !((tipAtMin ? 1 : -1) * massSkew > 0.08 && (L > 1.6 * exp.len || (tm && visRatio > 1.02 && (tipAtMin ? 1 : -1) * massSkew > 0.12)))) { conf *= 0.55; lift *= 0.55; reasons.push('Form wenig länglich'); }
@@ -3673,7 +3669,7 @@ export class DartDetector {
       conf: Math.max(0, Math.min(1, conf)),
       reasons,
       bbox,
-      axis: { elong, widthRatio, length: L, expLen: exp ? exp.len : 0, occTouch, visRatio, bridged, estimated, endContrast, tilt: dartTilt, tiltOther: tOther, tm: usedAlt ? null : tm, skew: (tipAtMin ? 1 : -1) * massSkew, dir: { x: ux * tdir, y: uy * tdir }, fineOk: geoStrong && !bounce && !usedAlt && !axisFromModel && Math.hypot(b.x, b.y) < 228, pWide, soft, fresh, revealed, revealedN: rv.n / n, lift, pField: pField.p },
+      axis: { elong, widthRatio, length: L, expLen: exp ? exp.len : 0, occTouch, visRatio, bridged, endContrast, tilt: dartTilt, tiltOther: tOther, tm: usedAlt ? null : tm, skew: (tipAtMin ? 1 : -1) * massSkew, dir: { x: ux * tdir, y: uy * tdir }, fineOk: geoStrong && !bounce && !usedAlt && !axisFromModel && Math.hypot(b.x, b.y) < 228, pWide, soft, fresh, revealed, revealedN: rv.n / n, lift, pField: pField.p },
       pixels: pixels.length,
       pixelList: pixels,
     };

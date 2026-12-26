@@ -42,11 +42,13 @@ const EFFECTS = {
   record: () => [784, 988, 1175].forEach((f, i) => tone(f, i * 0.08, 0.3, { type: 'sine', gain: 0.22 })),
 };
 
+/** Ton abspielen. @returns {boolean} false: in den Einstellungen abgeschaltet */
 export function sfx(name) {
-  if (!settings.get('sounds')) return;
+  if (!settings.get('sounds')) return false;
   const enabled = settings.get('soundEvents') || {};
-  if (enabled[name] === false) return;
+  if (enabled[name] === false) return false;
   try { EFFECTS[name]?.(); } catch { /* Audio nicht verfügbar */ }
+  return true;
 }
 
 export function speechAvailable() {

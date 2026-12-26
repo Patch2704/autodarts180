@@ -3,6 +3,18 @@ import { replay } from './x01.js';
 import { isOneDartFinish } from './checkout.js';
 import { R, targetPoint } from './board.js';
 
+const BREAK = 10 * 60e3; // ab hier ist eine Lücke eine Pause: In 1111 echten Aufnahmen lagen höchstens 5 min dazwischen, dann erst wieder über 30
+
+/** Spielzeit ohne Pausen (seit v81; bis v80 zählte eine Nacht Unterbrechung voll mit) */
+function playTime(match) {
+  const start = match.createdAt, end = match.finishedAt || match.updatedAt;
+  const thrown = match.legs.flatMap((l) => l.visits.flatMap((v) => v.darts.map((d) => d.t))).filter((t) => t >= start && t <= end);
+  if (!thrown.length) return end - start;
+  let sum = 0, last = start;
+  for (const t of [...thrown.sort((a, b) => a - b), end]) { if (t - last <= BREAK) sum += t - last; last = t; }
+  return sum;
+}
+
 const avg3 = (points, darts) => (darts ? (points / darts) * 3 : null);
 
 export function matchStats(match) {
@@ -57,8 +69,7 @@ export function matchStats(match) {
     ps.dartsPerLeg = ps.legDarts.length ? ps.legDarts.reduce((a, b) => a + b, 0) / ps.legDarts.length : null;
     ps.bestLeg = ps.legDarts.length ? Math.min(...ps.legDarts) : null;
   }
-  const end = match.finishedAt || match.updatedAt;
-  return { players: P, legsPlayed, duration: end - match.createdAt, winner: match.winner, state: st };
+  return { players: P, legsPlayed, duration: playTime(match), winner: match.winner, state: st };
 }
 
 /** Langzeitstatistik eines Spielers über alle abgeschlossenen Matches */
@@ -91,6 +102,32 @@ export function careerStats(playerId, matches) {
   c.first9 = avg3(c.f9Points, c.f9Darts);
   c.coRate = c.coAttempts ? c.coHits / c.coAttempts : null;
   return c;
+}
+
+/** Ziel-Average für den adaptiven Bot: Schnitt der letzten 5 beendeten Matches in 5er-Schritten von 30 bis 120; null ohne Daten */
+export function adaptiveAverage(playerId, matches) {
+  const list = matches
+    .filter((m) => m.status === 'finished' && m.players.some((p) => p.id === playerId))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const recent = [];
+  for (const m of list) {
+    const ps = matchStats(m).players.find((p) => p.playerId === playerId);
+    if (ps.darts) recent.push(ps.average);
+    if (recent.length === 5) break;
+  }
+  if (!recent.length) return null;
+  return Math.max(30, Math.min(120, Math.round(recent.reduce((x, y) => x + y, 0) / recent.length / 5) * 5));
+}
+
+/**
+ * Adaptive Bots auf den ersten Menschen der Runde einstellen, vor jedem Match (seit v81; bis v80 nur beim Hinzufügen, danach blieb
+ * der alte Wert, obwohl „(adaptiv)“ dastand). Ohne Menschen oder ohne beendete Matches bleibt der bisherige Wert.
+ */
+export function adaptBots(players, matches) {
+  const human = players.find((p) => !p.isBot);
+  const avg = human && players.some((p) => p.bot?.adaptive) ? adaptiveAverage(human.id, matches) : null;
+  if (avg == null) return players;
+  return players.map((p) => (p.bot?.adaptive ? { ...p, name: `Bot ${avg}`, bot: { ...p.bot, avg } } : p));
 }
 
 /** Alle Darts mit echter Trefferposition (Kamera oder Bot) eines Spielers */

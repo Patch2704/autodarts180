@@ -1,7 +1,7 @@
 import { h, icon, avatar, segControl, toast, clear } from '../dom.js';
 import { players as P, matches as M } from '../../data/repo.js';
 import { createMatch } from '../../core/x01.js';
-import { careerStats } from '../../core/stats.js';
+import { adaptBots, adaptiveAverage } from '../../core/stats.js';
 import { BOT_AVERAGES, PERSONALITIES, BOT_SPEEDS } from '../../core/bot.js';
 import { settings, calibration } from '../../state.js';
 import { uid } from '../../core/rng.js';
@@ -11,11 +11,14 @@ const MODES = [
   ...['Cricket', 'Tactics', 'Around the Clock', 'Shanghai', "Bob's 27", 'Highscore', 'Killer'].map((l) => ({ value: l, label: l, disabled: true, title: 'Noch nicht verfügbar' })),
 ];
 
+/** Startwert als ganze Zahl von 2 bis 9999 (seit v81; bis v80 ging 100,5, das Leg war dann nie zu beenden) */
+const wholeScore = (v) => Math.max(2, Math.min(9999, Math.trunc(Number(v) || 501)));
+
 export async function render(root) {
   const [plist, finished] = await Promise.all([P.list(), M.finished()]);
   const last = settings.get('lastSetup') || {};
   const cfg = {
-    startScore: last.startScore || 501,
+    startScore: wholeScore(last.startScore),
     inMode: last.inMode || 'straight',
     outMode: last.outMode || 'double',
     bullIsDouble: last.bullIsDouble ?? true,
@@ -38,7 +41,8 @@ export async function render(root) {
   root.append(section('Spielmodus', segControl(MODES, 'x01', () => {}),
     h('p', { class: 'small muted', style: { marginBottom: 0 } }, 'Cricket, Tactics, Around the Clock, Shanghai, Bob\'s 27, Highscore und Killer sind noch nicht verfügbar.')));
 
-  const customScore = h('input', { type: 'number', min: 2, max: 9999, value: cfg.startScore, style: { maxWidth: '140px' }, oninput: () => { cfg.startScore = Math.max(2, Math.min(9999, Number(customScore.value) || 501)); } });
+  const customScore = h('input', { type: 'number', inputmode: 'numeric', min: 2, max: 9999, step: 1, value: cfg.startScore, style: { maxWidth: '140px' },
+    oninput: () => { cfg.startScore = wholeScore(customScore.value); }, onchange: () => { customScore.value = cfg.startScore; } }); // danach steht da, was gespielt wird
   const presets = [301, 501, 701, 901, 1001];
   const scoreCtl = segControl([...presets.map((v) => ({ value: v, label: String(v) })), { value: 'custom', label: 'Individuell' }],
     presets.includes(cfg.startScore) ? cfg.startScore : 'custom',
@@ -53,7 +57,6 @@ export async function render(root) {
       h('label', { class: 'field' }, 'Ausstieg', segControl([{ value: 'double', label: 'Double-Out' }, { value: 'master', label: 'Master-Out' }, { value: 'straight', label: 'Straight-Out' }], cfg.outMode, (v) => { cfg.outMode = v; })),
       h('label', { class: 'row', style: { fontWeight: 600 } }, bullBox, 'Bull (50) zählt als Doppel für Double-In/-Out'))));
 
-  const bestOf = (firstTo) => firstTo * 2 - 1;
   const legsCustom = h('input', { type: 'number', min: 1, max: 50, value: cfg.legsToWin, style: { maxWidth: '120px' }, oninput: () => { cfg.legsToWin = Math.max(1, Number(legsCustom.value) || 1); } });
   const setsCustom = h('input', { type: 'number', min: 1, max: 20, value: cfg.setsToWin, style: { maxWidth: '120px' }, oninput: () => { cfg.setsToWin = Math.max(1, Number(setsCustom.value) || 1); } });
   const boOpts = [1, 3, 5, 7, 9].map((n) => ({ value: Math.ceil(n / 2), label: n === 1 ? '1 Leg' : `Best of ${n}` }));
@@ -78,6 +81,7 @@ export async function render(root) {
   const startSel = h('select', { onchange: () => { cfg.start = startSel.value; } });
   const drawParts = () => {
     clear(partBox); clear(addBox); clear(startSel);
+    parts = adaptBots(parts, finished);
     parts.forEach((p, i) => {
       partBox.append(h('div', { class: 'list-item' },
         h('span', { class: 'muted num', style: { width: '18px' } }, i + 1), avatar(p),
@@ -106,22 +110,12 @@ export async function render(root) {
   const persSel = h('select', { onchange: () => { botPers = persSel.value; } }, Object.entries(PERSONALITIES).map(([k, v]) => h('option', { value: k, selected: k === botPers }, v.label)));
   const adaptBox = h('input', { type: 'checkbox', onchange: () => { botAdaptive = adaptBox.checked; } });
   const addBot = () => {
-    let avg = botAvg, note = '';
-    if (botAdaptive) {
-      const human = parts.find((p) => !p.isBot);
-      if (human) {
-        const c = careerStats(human.id, finished);
-        const recent = c.history.slice(-5).map((x) => x.average).filter((x) => x != null);
-        if (recent.length) {
-          const a = recent.reduce((x, y) => x + y, 0) / recent.length;
-          avg = Math.max(30, Math.min(120, Math.round(a / 5) * 5));
-          note = `angepasst an ${human.name}`;
-        } else note = 'noch keine Daten – Reglerwert verwendet';
-      }
-      toast(`Adaptiver Bot: Average ${avg} (${note || 'kein menschlicher Spieler'})`);
-    }
-    parts.push({ id: 'bot-' + uid(), name: `Bot ${avg}`, isBot: true, bot: { avg, personality: botPers, adaptive: botAdaptive } });
-    drawParts();
+    parts.push({ id: 'bot-' + uid(), name: `Bot ${botAvg}`, isBot: true, bot: { avg: botAvg, personality: botPers, adaptive: botAdaptive } });
+    drawParts(); // stellt adaptive Bots ein
+    if (!botAdaptive) return;
+    const human = parts.find((p) => !p.isBot);
+    const note = !human ? 'kein menschlicher Spieler' : adaptiveAverage(human.id, finished) == null ? 'noch keine Daten – Reglerwert verwendet' : `angepasst an ${human.name}`;
+    toast(`Adaptiver Bot: Average ${parts[parts.length - 1].bot.avg} (${note})`);
   };
 
   root.append(section('Spieler und Reihenfolge',

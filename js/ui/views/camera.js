@@ -1,5 +1,5 @@
 // Kamera: Kalibrierung (Homographie per 4 Punkten, Auto-Erkennung, Feinjustierung, Qualität) und Erkennungstest
-import { h, icon, clear, toast, segControl } from '../dom.js';
+import { h, icon, clear, toast, segControl, confirmDialog, closeModals } from '../dom.js';
 import { camera } from '../../vision/camera.js';
 import { calibration, settings } from '../../state.js';
 import {
@@ -11,6 +11,9 @@ import { DartDetector } from '../../vision/detector.js';
 
 const CAL_W = 1280; // Auflösung für Kalibrierung und Qualitätsmessung
 const VIEW_R = 232; // Radius (mm) des angezeigten Ausschnitts: Scheibe inkl. Zahlenring
+// So viel schlechter als die gespeicherte: vor dem Ersetzen warnen (seit v81). In 33 echten Exporten lagen alle 35
+// Kalibrierungen im Median bei 96–100 % (einzelne Bilder ab 84 %); 5 mm neben der Scheibe fehlen meist 9 Punkte, bei 8 mm mindestens 25
+const WORSE = 0.1;
 
 export async function render(root) {
   root.append(h('div', { class: 'page-head' }, h('h1', {}, 'Kamera'),
@@ -411,11 +414,16 @@ export async function render(root) {
     const cm = frameMetrics(cropImg);
     const cropQuality = calibrationQuality(cropImg, cropH(H, c)).score;
     const z = camera.zoomInfo();
-    await calibration.save({
+    const next = {
       H, points, quality: q, cropQuality, brightness: cm.brightness, sharpness: cm.sharpness,
       deviceId: camera.deviceId, label: camera.label, aspect: camera.aspect, resolution: camera.resolution,
       zoom: z ? z.value : null, createdAt: Date.now(), version: 3,
-    });
+    };
+    const saved = calibration.current?.quality;
+    if (saved != null && q < saved - WORSE && !(await confirmDialog(
+      `Diese Kalibrierung ist deutlich schlechter als die gespeicherte: Qualität ${Math.round(q * 100)}\u00a0% statt ${Math.round(saved * 100)}\u00a0%. Pfeile würden damit öfter falsch gezählt. Besser abbrechen und „Automatisch erkennen“ oder „Feinjustieren“ drücken.`,
+      { title: 'Schlechtere Kalibrierung', okLabel: 'Trotzdem speichern', danger: true }))) { toast('Nicht gespeichert – die bisherige Kalibrierung gilt weiter'); return; }
+    await calibration.save(next);
     toast(`Kalibrierung gespeichert (Qualität ${Math.round(q * 100)} %)`, 'ok');
     setupMode();
   }
@@ -427,6 +435,7 @@ export async function render(root) {
 
   return () => {
     destroyed = true;
+    closeModals(); // offene Warnung (saveCal) heißt dann „nicht speichern“
     camera.stop();
     window.removeEventListener('resize', onResize);
   };

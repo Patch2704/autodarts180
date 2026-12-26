@@ -1,5 +1,5 @@
 // Live-Spielansicht X01
-import { h, icon, clear, toast, modal, closeModals, confirmDialog, avatar, fmt } from '../dom.js';
+import { h, icon, clear, toast, modal, closeModals, confirmDialog, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
 import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, canEdit, improveCut } from '../../core/x01.js';
@@ -328,7 +328,12 @@ export async function render(root, params) {
     }
     if (res.legWon != null) {
       if (v.scored >= 100) { sfx('highFinish'); celebrate(String(v.scored), 'High Finish'); }
-      else { sfx(res.setWon ? 'set' : 'leg'); celebrate(res.setWon ? 'Set' : 'Leg', name); }
+      else {
+        // erst „Checkout“, dann „Leg“ bzw. „Set“ (seit v81; bis v80 war „Checkout“ einstellbar, kam im Spiel aber nie)
+        const won = res.setWon ? 'set' : 'leg';
+        if (sfx('checkout')) setTimeout(() => sfx(won), 450); else sfx(won);
+        celebrate(res.setWon ? 'Set' : 'Leg', name);
+      }
       say(`${res.setWon ? 'Satz' : 'Leg'} gewonnen, ${name}${v.scored >= 100 ? `, mit ${v.scored} Checkout` : ''}`);
       return;
     }
@@ -716,8 +721,7 @@ export async function render(root, params) {
     startCamera();
   }
 
-  /** Ausschnitt um den Pfeil in Kameraauflösung
- (davor und danach) für „Erkennung speichern“ */
+  /** Ausschnitt um den Pfeil in Kameraauflösung (davor und danach) für „Erkennung speichern“ */
   const FINE = 672;
   function cutFine(ev, img, before = detector.lastFineBefore, after = detector.curFine) {
     if (!before || !after) return null;

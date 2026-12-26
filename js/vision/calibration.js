@@ -83,11 +83,8 @@ function boxBlur(img, r) {
   return out;
 }
 
-let normalizeEnabled = true;
-export function setNormalize(on) { normalizeEnabled = !!on; }
-
 export function normalizeColors(img) {
-  if (!normalizeEnabled || prepared.has(img)) return img;
+  if (prepared.has(img)) return img;
   if (prepCache.has(img)) return prepCache.get(img);
   const { width: w, height: h, data } = img;
   const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];

@@ -1,6 +1,6 @@
 import { h, fmt, icon, confirmDialog, download, toast } from '../dom.js';
 import { matches as M } from '../../data/repo.js';
-import { matchStats } from '../../core/stats.js';
+import { matchStats, adaptBots } from '../../core/stats.js';
 import { createMatch, undoDart } from '../../core/x01.js';
 import { uid } from '../../core/rng.js';
 
@@ -89,7 +89,7 @@ export async function render(root, params) {
         h('thead', {}, h('tr', {}, h('th', {}, 'Spieler'), h('th', {}, 'Darts'), h('th', { class: 'r' }, 'Punkte'), h('th', { class: 'r' }, 'Rest'))),
         h('tbody', {}, leg.visits.map((v) => h('tr', {},
           h('td', {}, m.players[v.p].name),
-          h('td', {}, v.darts.map((d) => `${d.label}${d.corrected ? '*' : ''}${d.source === 'camera' ? '' : ''}`).join('  ')),
+          h('td', {}, v.darts.map((d) => `${d.label}${d.corrected ? '*' : ''}`).join('  ')),
           h('td', { class: 'r num' }, v.bust ? 'Bust' : v.scored),
           h('td', { class: 'r num' }, v.remAfter))))))));
   });
@@ -109,7 +109,8 @@ export async function render(root, params) {
   }
 
   async function rematch() {
-    const n = createMatch({ settings: { ...s, startPlayer: (s.startPlayer + 1) % m.players.length }, players: m.players.map((p) => (p.isBot ? { ...p, id: 'bot-' + uid() } : p)) });
+    const players = adaptBots(m.players, await M.finished()).map((p) => (p.isBot ? { ...p, id: 'bot-' + uid() } : p));
+    const n = createMatch({ settings: { ...s, startPlayer: (s.startPlayer + 1) % players.length }, players });
     n.inputMode = m.inputMode || 'manual';
     await M.save(n);
     location.hash = `#/game/${n.id}`;

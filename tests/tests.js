@@ -400,6 +400,27 @@ test('Statistik: Bust-Darts zählen mit 0 Punkten, vergebene Matchdarts', () => 
   eq(ps.darts, 1); eq(ps.points, 0); eq(ps.busts, 1);
 });
 
+test('Statistik: Spieldauer zählt Pausen über 10 Minuten nicht mit (seit v81)', () => {
+  const MIN = 60e3, T = 1766500000000;
+  /** Match mit einem Dart zu jeder dieser Minuten nach dem Anlegen; ende: Minute des Matchendes */
+  const dauer = (minuten, ende = null, status = 'finished') => {
+    const m = createMatch({ settings: { startScore: 501, legsToWin: 1 }, players: P1 });
+    minuten.forEach((t) => addDart(m, { ...D('S1'), t: T + t * MIN }));
+    m.createdAt = T; m.updatedAt = T + (ende ?? Math.max(0, ...minuten)) * MIN;
+    if (status === 'finished') { m.status = 'finished'; m.winner = 0; m.finishedAt = m.updatedAt; }
+    return matchStats(m).duration / MIN;
+  };
+  eq(dauer([1, 2, 3, 12, 13]), 13, 'ohne Pause: alles, auch 9 Minuten am Stück');
+  eq(dauer([1, 2, 3, 3 + 26 * 60, 4 + 26 * 60]), 4, '26 Stunden Unterbrechung zählen nicht');
+  eq(dauer([30, 31, 50, 52]), 3, 'Pause vor dem ersten Dart und mitten im Spiel');
+  eq(dauer([1, 2], 2 + 600), 2, 'Pause vor dem Ende, z. B. am nächsten Tag korrigiert');
+  eq(dauer([1, 2, 500], 501, 'running'), 3, 'laufendes Match');
+  eq(dauer([]), 0, 'noch kein Dart');
+  const alt = createMatch({ settings: { startScore: 501 }, players: P1 }); throwAll(alt, ['S1', 'S1']);
+  for (const d of alt.legs[0].visits[0].darts) delete d.t; alt.createdAt = T; alt.updatedAt = T + 40 * MIN;
+  eq(matchStats(alt).duration / MIN, 40, 'Darts ohne Zeit (fremde Sicherung): wie bisher von Anfang bis Ende');
+});
+
 // ---------- Homographie ----------
 test('Homographie: Hin- und Rücktransformation', () => {
   const src = [{ x: -100, y: 100 }, { x: 100, y: 100 }, { x: 100, y: -100 }, { x: -100, y: -100 }];
@@ -2622,7 +2643,7 @@ const stressLog = [];
   if (TEIL) nr += TEIL[1] - 1;
   test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 50, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
   // Sicherung, Import und Datenbank (seit v78), nacheinander mit derselben Beispiel-Datenbank
-  const daten = await import('./daten.js'), kamera = await import('./kamera.js'), update = await import('./update.js'), DATEN = [
+  const daten = await import('./daten.js'), kamera = await import('./kamera.js'), update = await import('./update.js'), ansichten = await import('./ansichten.js'), DATEN = [
     ['Sicherung einspielen: beschädigte Datei oder Abbruch lässt den alten Stand vollständig (seit v78)', daten.pruefeImport],
     ['Sicherung einspielen: „Abbrechen“ ändert nichts, „Zusammenführen“ lässt Einstellungen und Kalibrierung (seit v78)', daten.pruefeImportDialog],
     ['Match verwerfen: Es ist danach wirklich gelöscht (seit v78)', daten.pruefeVerwerfen],
@@ -2632,6 +2653,11 @@ const stressLog = [];
     ['Start: immer sofort aus dem Speicher, auch ohne Netz; ein Update gilt ganz oder gar nicht; fremde Caches bleiben (seit v80)', update.pruefeServiceWorker],
     ['Update: „Neu laden“ über jeder Ansicht, nie im Spiel; Versionsnummern passen zusammen (seit v80)', update.pruefeUpdateHinweis],
     ['„Alle Daten löschen“ lässt Einträge anderer Apps stehen (seit v80)', update.pruefeFremdeDaten],
+    ['Neues Spiel: Der Startwert ist immer eine ganze Zahl, auch bei der Revanche (seit v81)', ansichten.pruefeStartwert],
+    ['Adaptiver Bot stellt sich vor jedem Match neu ein, auch bei der Revanche (seit v81)', ansichten.pruefeAdaptiv],
+    ['Ton „Checkout“ beim gewonnenen Leg, danach „Leg“ bzw. „Set“ (seit v81)', ansichten.pruefeToene],
+    ['„Kalibrierung löschen“ fragt nach (seit v81)', ansichten.pruefeKalibrierungLoeschen],
+    ['Viel schlechtere Kalibrierung: Warnung, bevor sie die gespeicherte ersetzt (seit v81)', ansichten.pruefeKalibrierungWarnung],
   ];
   for (const [name, pruefe] of DATEN) {
     let f = null, e = null;

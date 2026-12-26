@@ -3,7 +3,7 @@
 // JavaScript, ohne Bibliothek. Gewichte aus training/exportiere.py (Float32, BatchNorm in die Faltungen eingerechnet).
 // Eingang: Streifen 6 × 32 × 128 (Bild nachher RGB, vorher RGB, Bytes) wie training/tipcrop.js; Ausgang: je Zelle ein
 // Wert (wo liegt die Spitze) und zuletzt „Spitze nicht im Streifen“, als Logits wie PyTorch.
-// Noch nicht in der App verwendet (Stand 01.12.2026: Tempotest tests/ki/spitze.html).
+// Im Spiel seit v39 (geladen von tipmodel.js, gerufen von detector.js); Tempotest: tests/ki/spitze.html.
 
 /** @typedef {{ d: Float32Array, c: number, h: number, w: number }} T  Merkmale C × H × W */
 /** @typedef {{ name: string, ci: number, co: number, schritt: number, w: number, b: number }} Schicht */

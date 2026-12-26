@@ -72,7 +72,10 @@ export async function render(root) {
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Sicherheitsschwelle der Erkennung ', confLbl), h('div', { class: 'd' }, 'Darunter gilt ein erkannter Pfeil als unsicher: Er zählt mit dem wahrscheinlichsten Feld (bzw. muss bei „Nachfragen“ bestätigt werden).')), h('div', { style: { width: '40%' } }, conf)),
     h('div', { class: 'switch-row' }, h('div', {}, h('div', { class: 't' }, 'Kamerakalibrierung'), h('div', { class: 'd' }, calibration.current ? `Gespeichert am ${fmt.dateTime(calibration.current.createdAt)}` : 'Nicht kalibriert')),
       h('div', { class: 'row' }, h('a', { class: 'btn sm', href: '#/camera' }, 'Öffnen'),
-        calibration.current ? h('button', { class: 'btn sm danger', onclick: async () => { await calibration.clear(); toast('Kalibrierung gelöscht'); location.reload(); } }, 'Löschen') : null))));
+        calibration.current ? h('button', { class: 'btn sm danger', onclick: async () => {
+          if (!(await confirmDialog('Kalibrierung löschen? Die Kamera erkennt dann keine Pfeile mehr, bis du neu kalibrierst.', { okLabel: 'Löschen', danger: true }))) return;
+          await calibration.clear(); toast('Kalibrierung gelöscht'); location.reload();
+        } }, 'Löschen') : null))));
 
   // Datenschutz & Daten
   const ts = await trainingStats(), samples = ts.rounds + ts.old;

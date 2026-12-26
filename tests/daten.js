@@ -6,8 +6,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const STORES = ['players', 'matches', 'kv', 'samples'];
 const loeschen = () => new Promise((r) => { const q = indexedDB.deleteDatabase(PRUEF); q.onsuccess = q.onerror = q.onblocked = r; });
 
-/** App im Rahmen starten, fn ausführen, aufräumen */
-async function mitApp(url, fn) {
+/** App im Rahmen starten, fn ausführen, aufräumen (auch für tests/ansichten.js) */
+export async function mitApp(url, fn) {
   const app = await starten(document.body, url), fehler = [];
   try {
     const { db } = await app.imp('js/data/db.js'), { matches } = await app.imp('js/data/repo.js');

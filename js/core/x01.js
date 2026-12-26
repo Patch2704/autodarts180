@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
 export function createMatch({ settings = {}, players, id }) {
   if (!players || !players.length) throw new Error('Mindestens ein Spieler erforderlich');
   const s = { ...DEFAULT_SETTINGS, ...settings };
+  s.startScore = Math.trunc(s.startScore); // seit v81: Mit 100,5 ist kein Leg zu beenden; auch bei der Revanche zu so einem alten Match
   s.startPlayer = ((s.startPlayer % players.length) + players.length) % players.length;
   const now = Date.now();
   return {

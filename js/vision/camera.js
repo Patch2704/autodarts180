@@ -224,8 +224,7 @@ class CameraService {
     return f;
   }
 
-  /** Unbearbeitetes Vollbild als JPEG-Blob
- (für Diagnose-Export) */
+  /** Unbearbeitetes Vollbild als JPEG-Blob (für „Kamerabild speichern“) */
   async rawFrameBlob(quality = 0.92) {
     if (!this.active) return null;
     const vw = this.video.videoWidth, vh = this.video.videoHeight;
@@ -233,15 +232,6 @@ class CameraService {
     c.width = vw; c.height = vh;
     c.getContext('2d').drawImage(this.video, 0, 0, vw, vh);
     return new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
-  }
-
-  /** JPEG-Schnappschuss in voller Auflösung (nur lokal, z. B. für Trainingsdaten) */
-  snapshot(quality = 0.85) {
-    if (!this.active) return null;
-    const c = document.createElement('canvas');
-    c.width = this.video.videoWidth; c.height = this.video.videoHeight;
-    c.getContext('2d').drawImage(this.video, 0, 0);
-    return c.toDataURL('image/jpeg', quality);
   }
 
   /**
