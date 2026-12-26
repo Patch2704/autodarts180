@@ -2,14 +2,14 @@
 // Spitzenmodell: eigener Cache je Modell (Name enthält den Anfang der SHA-256-Prüfsumme). Die Gewichte werden nur
 // übernommen, wenn die Prüfsumme stimmt; ein App-Update lädt sie nicht neu. Alte Modell-Caches werden erst gelöscht,
 // wenn das aktuelle Modell vollständig im Gerät ist.
-const CACHE = 'autodarts180-v77';
+const CACHE = 'autodarts180-v78';
 const MODELL = 'models/spitze-echt-2026-12-03-bf9cb7255603'; // wie TIP_MODEL.url in js/vision/config.js (build.ps1 prüft beides)
 const MODEL_HASH = MODELL.split('-').pop();
 const MODEL_CACHE = `autodarts180-modell-${MODEL_HASH}`;
 const CORE = [
   './', './index.html', './css/app.css', './manifest.webmanifest', './icon.svg',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
-  './js/app.js', './js/state.js', './js/data/db.js', './js/data/repo.js', './js/data/zip.js', './js/data/training.js', './js/audio/sound.js',
+  './js/app.js', './js/state.js', './js/data/db.js', './js/data/backup.js', './js/data/repo.js', './js/data/zip.js', './js/data/training.js', './js/audio/sound.js',
   './js/core/board.js', './js/core/checkout.js', './js/core/x01.js', './js/core/stats.js', './js/core/bot.js', './js/core/rng.js', './js/core/coach.js',
   './js/vision/homography.js', './js/vision/calibration.js', './js/vision/config.js', './js/vision/detector.js', './js/vision/finetip.js', './js/vision/tipnet.js', './js/vision/tipcrop.js', './js/vision/tipmodel.js', './js/vision/align.js', './js/vision/camera.js', './js/vision/overlay.js',
   './js/ui/dom.js', './js/ui/boardSvg.js', './js/ui/inputPad.js',

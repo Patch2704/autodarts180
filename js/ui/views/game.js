@@ -104,7 +104,8 @@ export async function render(root, params) {
   root.append(game, h('div', { class: 'game-log', style: { marginTop: '12px' } }, logEl));
 
   // ---------- Hilfen ----------
-  const save = () => M.save(match).catch((e) => toast(`Speichern fehlgeschlagen: ${e.message}`, 'err'));
+  let discarded = false; // verworfen: nie wieder speichern, auch nicht beim Verlassen der Ansicht (seit v78, vorher war das Match wieder da)
+  const save = async () => { if (!discarded) await M.save(match).catch((e) => toast(`Speichern fehlgeschlagen: ${e.message}`, 'err')); };
   const isBot = (i) => match.players[i]?.isBot;
   const getBot = (i) => {
     if (!bots.has(i)) {
@@ -475,7 +476,8 @@ export async function render(root, params) {
     });
     if (choice === 'discard') {
       if (!(await confirmDialog('Match endgültig löschen? Das kann nicht rückgängig gemacht werden.', { okLabel: 'Löschen', danger: true }))) return;
-      await M.remove(match.id);
+      discarded = true;
+      try { await M.remove(match.id); } catch (e) { discarded = false; toast(`Löschen fehlgeschlagen: ${e.message}`, 'err'); return; }
       location.hash = '#/dashboard';
     } else if (choice === 'later') {
       await save();

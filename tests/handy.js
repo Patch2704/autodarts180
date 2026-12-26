@@ -102,6 +102,13 @@ export async function oeffne(w, weg) {
 
 const knopf = (doc, t) => [...doc.querySelectorAll('button, a')].find((b) => b.textContent.trim().startsWith(t));
 
+/** Einstellungen: eine Datei bei „Sicherung importieren“ auswählen, wie es der Dateidialog tut */
+export function waehleDatei(doc, text) {
+  const w = doc.defaultView, inp = doc.querySelector('input[type=file][accept*=json]'), dt = new w.DataTransfer();
+  dt.items.add(new w.File([text], 'sicherung.json', { type: 'application/json' }));
+  inp.files = dt.files; inp.dispatchEvent(new w.Event('change'));
+}
+
 /**
  * Zustände der App: Weg (Adresse) und was dort zusätzlich geöffnet wird.
  * @type {[string, string, ((doc: Document) => void | Promise<void>)?][]}
@@ -122,6 +129,7 @@ export const ZUSTAENDE = [
   ['Match', 'match/m1'],
   ['Einstellungen', 'settings', (d) => d.querySelectorAll('details').forEach((x) => { x.open = true; })],
   ['Einstellungen, Rückfrage beim Löschen', 'settings', (d) => knopf(d, 'Alle Daten löschen').click()],
+  ['Einstellungen, Sicherung importieren', 'settings', async (d) => { waehleDatei(d, JSON.stringify({ app: 'Autodarts180', format: 1, exportedAt: '2026-12-23T16:51:00Z', players: [{ id: 'p1', name: 'Test' }], matches: [] })); for (let k = 0; k < 50 && !d.querySelector('.modal'); k++) await sleep(20); if (!d.querySelector('.modal')) throw new Error('Auswahl erscheint nicht'); }],
   ['Spiel, 3 Spieler', 'game/m3'],
   ['Spiel gegen den Bot', 'game/m4'],
   ['Spiel mit Kamera', 'game/m5', async (d) => { for (let k = 0; k < 100 && !d.querySelector('.game.cam-mode video')?.videoWidth; k++) await sleep(20); await sleep(300); }],

@@ -2575,7 +2575,20 @@ const stressLog = [];
   });
   if (TEIL) nr += TEIL[1] - 1;
   test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 35, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
-  if (TEIL) nr -= 2 * (TEIL[1] - 1);
+  // Sicherung, Import und Datenbank (seit v78), nacheinander mit derselben Beispiel-Datenbank
+  const daten = await import('./daten.js'), DATEN = [
+    ['Sicherung einspielen: beschädigte Datei oder Abbruch lässt den alten Stand vollständig (seit v78)', daten.pruefeImport],
+    ['Sicherung einspielen: „Abbrechen“ ändert nichts, „Zusammenführen“ lässt Einstellungen und Kalibrierung (seit v78)', daten.pruefeImportDialog],
+    ['Match verwerfen: Es ist danach wirklich gelöscht (seit v78)', daten.pruefeVerwerfen],
+    ['Datenbank: Nach einem Abriss der Verbindung wird neu verbunden, nichts geht verloren (seit v78)', daten.pruefeVerbindung],
+  ];
+  for (const [name, pruefe] of DATEN) {
+    let f = null, e = null;
+    if (hier && (!ONLY || name.includes(ONLY))) try { f = await pruefe(); } catch (x) { e = x; }
+    if (TEIL) nr += TEIL[1] - 1;
+    test(name, () => { if (e) throw e; eq([...f], []); });
+  }
+  if (TEIL) nr -= (2 + DATEN.length) * (TEIL[1] - 1);
 }
 
 // ---------- Ausgabe ----------

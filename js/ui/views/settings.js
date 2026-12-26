@@ -1,6 +1,7 @@
-import { h, icon, segControl, toast, confirmDialog, download, fmt } from '../dom.js';
+import { h, icon, segControl, toast, modal, confirmDialog, download, fmt } from '../dom.js';
 import { settings, calibration, appVersion } from '../../state.js';
 import { db } from '../../data/db.js';
+import { checkBackup } from '../../data/backup.js';
 import { trainingStats, exportTraining, clearTraining, MAX_ROUNDS } from '../../data/training.js';
 import { speechAvailable, say, sfx } from '../../audio/sound.js';
 import { loadTipModel, tipModelState } from '../../vision/tipmodel.js';
@@ -84,9 +85,13 @@ export async function render(root) {
     const f = fileIn.files[0];
     if (!f) return;
     try {
-      const data = JSON.parse(await f.text());
-      const replace = await confirmDialog('Vorhandene Daten vor dem Import löschen? (Abbrechen = zusammenführen)', { okLabel: 'Ersetzen', danger: true, title: 'Import' });
-      await db.importAll(data, { replace });
+      const text = await f.text();
+      fileIn.value = ''; // sonst meldet der Browser dieselbe Datei beim nächsten Mal nicht mehr
+      let data;
+      try { data = JSON.parse(text); } catch { throw new Error('Die Datei ist keine Autodarts180-Sicherung oder unvollständig'); }
+      const how = await askImport(data, checkBackup(data));
+      if (!how) return;
+      await db.importAll(data, { replace: how === 'replace' });
       toast('Import abgeschlossen', 'ok');
       setTimeout(() => location.reload(), 600);
     } catch (e) { toast(`Import fehlgeschlagen: ${e.message}`, 'err'); }
@@ -121,4 +126,27 @@ export async function render(root) {
       h('a', { href: 'tests/index.html', target: '_blank' }, 'Regeltests ausführen')),
     h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, 'Freie Software unter der MIT-Lizenz: Nutzen, Weitergeben und Ändern erlaubt, ohne Gewähr. ',
       h('a', { href: 'https://github.com/Patch2704/autodarts180/blob/main/LICENSE', target: '_blank', rel: 'noopener' }, 'Lizenz und Quelltext'))));
+}
+
+/**
+ * Wie soll die Sicherung eingespielt werden? (seit v78; bis v77 hieß „Abbrechen“ zusammenführen)
+ * @returns {Promise<'merge' | 'replace' | null>} null: abgebrochen, nichts ändern
+ */
+function askImport(data, count) {
+  const when = Date.parse(data.exportedAt);
+  return new Promise((resolve) => {
+    modal({
+      title: 'Sicherung importieren',
+      body: h('div', { class: 'stack' },
+        h('p', { style: { margin: 0 } }, `${Number.isFinite(when) ? `Sicherung vom ${fmt.dateTime(when)}` : 'Sicherung'}: ${count.players} Spieler, ${count.matches} ${count.matches === 1 ? 'Spiel' : 'Spiele'}.`),
+        h('p', { class: 'small muted', style: { margin: 0 } }, '„Zusammenführen“: Spieler und Spiele kommen dazu, deine Einstellungen und die Kalibrierung bleiben.'),
+        h('p', { class: 'small muted', style: { margin: 0 } }, '„Ersetzen“: Spieler, Spiele, Einstellungen und Kalibrierung hier werden gelöscht, es gilt nur noch die Sicherung.')),
+      onClose: () => resolve(null), // auch beim Tippen daneben; nach einer Auswahl ohne Wirkung
+      actions: [
+        { label: 'Abbrechen', onClick: () => resolve(null) },
+        { label: 'Ersetzen', kind: 'danger', onClick: () => resolve('replace') },
+        { label: 'Zusammenführen', kind: 'primary', onClick: () => resolve('merge') },
+      ],
+    });
+  });
 }
