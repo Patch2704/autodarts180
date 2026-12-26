@@ -249,6 +249,7 @@ export const LOOP = {
   sleepFps: 2, // nach sleepAfter ruhigen Bildern (2 min, niemand spielt; seit v75), die erste Bewegung schaltet zurück
   sleepAfter: 600,
   pausedFps: 2, // Spiel pausiert: Bild nur noch für Anzeige und „neu erkennen“ holen, nicht auswerten
+  outageMs: 3000, // so lange kein neues Bild: Kamera ausgefallen (seit v79); Aussetzer von 1–1,4 s sind normal (Export v66)
 };
 
 /**

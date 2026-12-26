@@ -98,21 +98,25 @@ export async function render(root) {
     stage.style.maxWidth = `min(100%, calc(78dvh * ${a}))`;
   }
 
+  let starts = 0; // seit v79: Ansicht verlassen oder andere Kamera gewählt, während diese noch startet → Rest nicht mehr ausführen
   async function start(deviceId) {
+    const nr = ++starts, stale = () => destroyed || nr !== starts;
     try {
       const high = settings.get('cameraHigh') !== false;
-      if (deviceId) await camera.start(deviceId, null, high);
-      else await camera.start(calibration.current?.deviceId || undefined, calibration.current?.label, high);
+      const on = deviceId ? await camera.start(deviceId, null, high)
+        : await camera.start(calibration.current?.deviceId || undefined, calibration.current?.label, high);
+      if (on === false) return;
     } catch (e) {
-      toast(`Kamera konnte nicht gestartet werden: ${e.message}`, 'err');
+      if (!stale()) toast(`Kamera konnte nicht gestartet werden: ${e.message}`, 'err');
       return;
     }
-    if (destroyed) return;
+    if (stale()) return;
     empty.remove();
     camera.attach(stage);
     fitStage();
     if (calibration.current?.zoom && camera.zoomInfo()) await camera.setZoom(calibration.current.zoom);
     const devs = await camera.devices();
+    if (stale()) return;
     clear(devSel);
     devs.forEach((d, i) => devSel.append(h('option', { value: d.deviceId, selected: d.deviceId === camera.deviceId }, d.label || `Kamera ${i + 1}`)));
     drawZoom();

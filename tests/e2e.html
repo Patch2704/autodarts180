@@ -75,7 +75,10 @@
   const imp = (p) => w.eval(`import('${new URL((q.get('base') === 'dist' ? '../dist/autodarts180/' : '../') + p, location.href).href}')`);
   w.addEventListener('error', (e) => log('JS-FEHLER: ' + e.message));
   const ce = w.console.error; w.console.error = (...a) => { log('console.error: ' + a.map((x) => x?.message || x).join(' ')); ce(...a); };
-  w.navigator.mediaDevices.getUserMedia = async () => stream.clone();
+  // ausfall=ende|steht (seit v79): Nach dem ersten Pfeil fällt die Kamera aus (weggenommen und 3 s belegt, oder das Bild bleibt
+  // stehen), der zweite Pfeil kommt währenddessen. Soll: Neustart von selbst, erster Pfeil nicht doppelt, zweiter gefunden
+  const ausfall = q.get('ausfall') || ''; let belegt = 0;
+  w.navigator.mediaDevices.getUserMedia = async () => { if (performance.now() < belegt) throw new w.DOMException('Kamera belegt', 'NotReadableError'); if (ausfall === 'steht') { if (stall) await sleep(600); stall = false; } return stream.clone(); };
   Object.defineProperty(w.navigator, 'canShare', { value: () => false, configurable: true });
   const st = await imp('js/state.js'), repo = await imp('js/data/repo.js'), x01 = await imp('js/core/x01.js'), det = await imp('js/vision/detector.js');
   // rest=0: alter Pfeil nach der Entnahme, zweiter=0: zwei neue Pfeile in einem Bild, beides wie bis v62 (Vergleich, seit v63)
@@ -229,9 +232,16 @@
       // normalen Ziehen danach
       const hide = q.get('versteckt') != null && v === Number(q.get('versteckt') || 1) && k === 2;
       if (hide) { hand = true; await sleep(500); }
+      const weg = ausfall && v === 0 && k === 1;
+      if (weg) { if (ausfall === 'steht') stall = true; else { belegt = performance.now() + 3000; (await imp('js/vision/camera.js')).camera.track.stop(); } await sleep(700); }
       darts.push(dart);
       truth.push(scoreAt(x, y).label); truthPos.push(`${x.toFixed(1)},${y.toFixed(1)}`);
       doSlip(); setScene(darts);
+      if (weg) {
+        const t0 = performance.now(), status = () => doc.querySelector('.cam-status')?.textContent || ''; let gesehen = 0;
+        while (performance.now() - t0 < 25000) { if (/ausgefallen/.test(status())) gesehen ||= performance.now() - t0; else if (gesehen && !/scharf/.test(status())) break; await sleep(50); }
+        partLog.push(`Ausfall (${ausfall}): Status nach ${(gesehen / 1000).toFixed(1)} s, läuft wieder nach ${((performance.now() - t0) / 1000).toFixed(1)} s · ${status()}`);
+      }
       if (hide) {
         await sleep(1500); doSlip(); setScene([dart]); await sleep(300); hand = false; await sleep(4000);
         partLog.push(`versteckt, nach dem Ziehen der zwei vorderen: ${shownNow()} · Aufnahmen ${x01.replay(await repo.matches.get(m.id)).current.visits.map((x) => x.darts.map((d) => d.label).join(' ')).join(' | ')}`);

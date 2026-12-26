@@ -29,7 +29,7 @@ export async function pruefeAblauf({ host = document.body, url = '../index.html'
     };
     P.alternatives = () => []; P.learnDirection = () => {}; P.forget = () => {}; P.emptySnapshot = () => null;
     const start = camera.start.bind(camera);
-    camera.start = async (...a) => { await start(...a); camera.startedAt = -1e6; }; // Aufwärmen und Scharfstellen überspringen
+    camera.start = async (...a) => { const r = await start(...a); camera.startedAt = -1e6; return r; }; // Aufwärmen und Scharfstellen überspringen
 
     let m = null;
     const spiel = async (name, { rest, legs = 1, bot = true, fragen = false }) => {
@@ -127,6 +127,40 @@ export async function pruefeAblauf({ host = document.body, url = '../index.html'
     await zieh(); await soll('gezogen: Bot, keine Frage', { aktiv: 'Bot', fragen: 0 });
     await botFertig(); await soll('nächste Aufnahme leer', { darts: '–', rest: 60, fragen: 0 });
     await wirf('S7 0.2'); await zieh(); await soll('Nachfragen fragt weiter', { fragen: 2, rest: 60 });
+
+    // 7) seit v79: vertippt, gezogen, weitergespielt, zurückkorrigiert: Der weggefallene dritte Dart ist wieder da, aber nur dort
+    const imVerlauf = async (alt, neu) => {
+      [...doc().querySelectorAll('.game-log td button')].find((b) => b.textContent.replace('*', '') === alt).click(); await sleep(60);
+      const box = [...doc().querySelectorAll('.modal')].pop(), mult = { S: 1, D: 2, T: 3 }[neu[0]];
+      if (mult > 1) box.querySelector(`.pad .mods button[data-m="${mult}"]`).click();
+      [...box.querySelectorAll('.pad .nums button')].find((b) => b.textContent === neu.slice(1)).click(); await sleep(80);
+    };
+    await spiel('Vertippt', { rest: 60 });
+    await wirf('S7', 'S20', 'S5'); await soll('drei Darts', { darts: 'S7 S20 S5', rest: 28, wartet: true });
+    await setze(0, 'D20'); await soll('vertippt: überwirft', { darts: 'D20 S20', bust: true, rest: 60, aktiv: 'Test', bot: 0 });
+    await setze(0, 'S7'); await soll('gleich zurück', { darts: 'S7 S20 S5', bust: false, rest: 28, aktiv: 'Test', wartet: true, bot: 0 });
+    await setze(0, 'D20'); await zieh(); await botFertig(); await soll('gezogen, Bot fertig', { darts: '–', rest: 60, aktiv: 'Test' });
+    await imVerlauf('D20', 'S7'); await soll('im Verlauf zurückkorrigiert', { darts: '–', rest: 28, aktiv: 'Test', fragen: 0 });
+    await wirf('S4'); await soll('nächste Aufnahme', { darts: 'S4', rest: 24, aktiv: 'Test' });
+
+    // 8) seit v79: Das Korrekturfenster ist offen, während das Spiel weitergeht
+    const fenster = async (k) => { slots()[k].click(); await sleep(60); return [...doc().querySelectorAll('.modal')].pop(); };
+    const waehle = async (box, label) => { [...box.querySelectorAll('.pad .nums button')].find((b) => b.textContent === label.slice(1)).click(); await sleep(300); }; // nur einfache Felder
+    const offen = (schritt, soll_) => { geprueft++; const n = doc().querySelectorAll('.modal').length; if (n !== soll_) fehler.push(`${fall}, ${schritt}: ${n} Fenster offen statt ${soll_}`); };
+    await spiel('Fenster offen, Matchende', { rest: 40, bot: false });
+    await wirf('D20'); let box = await fenster(0); await zieh(); await sleep(900);
+    await soll('gezogen: Ergebnis wartet', { seite: 'game', rest: 0 }); offen('gezogen', 1);
+    await waehle(box, 'S20'); await soll('korrigiert, Match läuft weiter', { seite: 'game', rest: 20, legs: 0 }); offen('korrigiert', 0);
+    await spiel('Fenster ohne Korrektur geschlossen', { rest: 40, bot: false });
+    await wirf('D20'); box = await fenster(0); await zieh(); await sleep(600); box.parentElement.click(); await sleep(900);
+    await soll('danach Ergebnis', { seite: 'match', rest: 0 }); offen('Ergebnis', 0);
+    await spiel('Fenster offen, Ansicht gewechselt', { rest: 60 });
+    await wirf('S20'); await fenster(0); await oeffne(w, 'dashboard'); offen('Startseite', 0);
+    await spiel('Fenster offen, nächstes Leg läuft', { rest: 40, legs: 2 });
+    await wirf('D20'); box = await fenster(0); await zieh();
+    for (let k = 0; k < 150 && !(await stand()).bot; k++) await sleep(40);
+    await waehle(box, 'S20'); await soll('zu spät: nichts geändert', { legs: 1 }); offen('zu spät', 0);
+    geprueft++; if (![...doc().querySelectorAll('.toast')].some((t) => /nächste Leg läuft schon/.test(t.textContent))) fehler.push(`${fall}: keine Meldung, dass die Korrektur nicht mehr geht`);
   } finally {
     app.ende(); app.fr.remove();
     await new Promise((r) => { const q = indexedDB.deleteDatabase(PRUEF); q.onsuccess = q.onerror = q.onblocked = r; });

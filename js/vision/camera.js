@@ -43,11 +43,17 @@ class CameraService {
    * Startet die Kamera. deviceId/label: gespeicherte Kamera. Manche Browser (v. a. iOS) vergeben
    * Geräte-IDs pro Sitzung neu – dann wird die Kamera über ihren Namen wiedergefunden.
    * this.fellBack = true, wenn die gewünschte Kamera nicht gefunden wurde.
+   * Liefert false, wenn der Start überholt ist (seit v79): Wird die Kamera gestoppt oder neu gestartet, während der Browser
+   * sie noch öffnet, geht sie gleich wieder aus. Bis v78 lief sie dann weiter, z. B. auf der Startseite.
+   * again: nach einem Ausfall neu öffnen, auch wenn sie noch als laufend gilt. Die feinen Bilder bleiben: Die Erkennung
+   * vergleicht weiter mit ihnen.
    */
-  async start(deviceId, label, high = true) {
+  async start(deviceId, label, high = true, again = false) {
     if (!this.supported) throw new Error('Dieser Browser unterstützt keinen Kamerazugriff (HTTPS erforderlich).');
-    if (this.stream && this.track?.readyState === 'live' && (!deviceId || deviceId === this.deviceId) && this.high === high) return;
-    this.stop();
+    if (!again && this.stream && this.track?.readyState === 'live' && (!deviceId || deviceId === this.deviceId) && this.high === high) return true;
+    this.stop(again);
+    const run = this.run, stale = () => run !== this.run, close = (s) => s?.getTracks().forEach((t) => t.stop());
+    let stream = null;
     this.fellBack = false;
     // Hohe Auflösung: Die Erkennung rechnet weiter mit einem verkleinerten Bild, die Spitze wird im feinen nachgemessen
     this.high = high;
@@ -56,43 +62,55 @@ class CameraService {
     const size = high ? { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate } : { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate };
     const open = (video) => navigator.mediaDevices.getUserMedia({ video: { ...video, ...size }, audio: false });
     if (!deviceId) {
-      this.stream = await open({ facingMode: { ideal: 'environment' } });
+      stream = await open({ facingMode: { ideal: 'environment' } });
     } else {
       try {
-        this.stream = await open({ deviceId: { exact: deviceId } });
+        stream = await open({ deviceId: { exact: deviceId } });
       } catch (e) {
+        if (stale()) return false;
         let found = null;
         if (label) {
           // Berechtigung besteht bereits → Namen sind sichtbar
           const tmp = await open({ facingMode: { ideal: 'environment' } });
           const devs = (await this.devices()).filter((d) => d.label === label);
+          if (stale()) { close(tmp); return false; }
           if (devs.length && devs[0].deviceId !== tmp.getVideoTracks()[0]?.getSettings?.().deviceId) {
-            tmp.getTracks().forEach((t) => t.stop());
+            close(tmp);
             try { found = await open({ deviceId: { exact: devs[0].deviceId } }); } catch { found = null; }
           } else if (devs.length) found = tmp;
-          else tmp.getTracks().forEach((t) => t.stop());
+          else close(tmp);
         }
-        if (!found) { found = await open({ facingMode: { ideal: 'environment' } }); this.fellBack = true; }
-        this.stream = found;
+        if (!found && stale()) return false;
+        if (!found) { found = await open({ facingMode: { ideal: 'environment' } }); if (!stale()) this.fellBack = true; }
+        stream = found;
       }
     }
+    if (stale()) { close(stream); return false; }
+    this.stream = stream;
     this.deviceId = this.track?.getSettings?.().deviceId || deviceId || null;
     this.startedAt = performance.now();
     this.video.srcObject = this.stream;
     await this.video.play().catch(() => {});
     await new Promise((res) => {
-      if (this.video.readyState >= 2) return res();
+      if (stale() || this.video.readyState >= 2) return res();
       this.video.onloadeddata = () => res();
+      this.release = res; // stop() lässt den wartenden Start enden
+      this.track?.addEventListener('ended', res, { once: true }); // schon vor dem ersten Bild wieder weg
     });
+    return !stale();
   }
 
-  stop() {
+  stop(keepFine = false) {
+    this.run = (this.run || 0) + 1; // ein noch laufender Start ist damit überholt
+    this.release?.(); this.release = null;
     this.stopLoop();
     if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.video.srcObject = null;
-    for (const f of [...(this.finePool || []), ...(this.steps || []).map((s) => ({ canvas: s.cv }))]) { f.canvas.width = f.canvas.height = 0; } // Speicher freigeben
-    this.finePool = []; this.steps = [];
+    const free = [...(keepFine ? [] : this.finePool || []), ...(this.steps || []).map((s) => ({ canvas: s.cv }))];
+    for (const f of free) { f.canvas.width = f.canvas.height = 0; } // Speicher freigeben
+    if (!keepFine) this.finePool = [];
+    this.steps = [];
   }
 
   async devices() {
@@ -247,14 +265,47 @@ class CameraService {
     return true;
   }
 
-  /** Ruft fn() periodisch auf, solange die Kamera läuft; die Rechenzeit zählt zum Takt (änderbar mit setLoopFps) */
-  startLoop(fn, fps = 10) {
+  /**
+   * Ausfall der laufenden Kamera (seit v79): 'beendet' (der Browser oder eine andere App hat sie weggenommen), 'stumm' oder
+   * 'steht' (seit LOOP.outageMs kein neues Bild), sonst ''. Bis v78 wertete das Spiel dann unbemerkt das letzte Bild weiter aus.
+   */
+  outage() {
+    const t = this.track, now = performance.now(), gap = now - this.checkedAt;
+    this.checkedAt = now;
+    if (!t) return '';
+    // im Hintergrund, gleich danach und während langer Rechnungen ruhen Kamera und Zeitgeber: danach neu zählen
+    if (document.hidden || gap > 1500) { this.freshAt = now; this.still = null; return ''; }
+    if (t.readyState === 'ended') return 'beendet';
+    if (now - Math.max(this.freshAt, this.frameAt) < LOOP.outageMs) { this.still = null; return ''; }
+    // Meldet nur der Browser keine neuen Bilder, oder steht das Bild wirklich? Echte Bilder rauschen, gleich sind sie nie:
+    // zwei Stichproben (Bildmitte in Kameraauflösung) im Abstand einer halben Sekunde vergleichen
+    if (this.still && now - this.still.at < 500) return '';
+    const v = this.video, c = this.probe || (this.probe = document.createElement('canvas'));
+    c.width = c.height = 96;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, (96 - v.videoWidth) / 2, (96 - v.videoHeight) / 2, v.videoWidth, v.videoHeight);
+    const px = g.getImageData(0, 0, 96, 96).data, old = this.still;
+    this.still = { px, at: now };
+    if (!old) { if (v.paused) v.play().catch(() => {}); return ''; } // nur angehalten: Weiterspielen genügt vielleicht
+    if (px.every((x, k) => x === old.px[k])) return t.muted ? 'stumm' : 'steht';
+    this.freshAt = now; this.still = null;
+    return '';
+  }
+
+  /**
+   * Ruft fn() periodisch auf, solange die Kamera läuft; die Rechenzeit zählt zum Takt (änderbar mit setLoopFps).
+   * onOutage(grund): Die Kamera ist ausgefallen, die Schleife steht (seit v79)
+   */
+  startLoop(fn, fps = 10, onOutage = null) {
     this.stopLoop();
     this.loopOn = true; this.frameAt = 0; this.loopFps = fps;
+    this.checkedAt = this.freshAt = performance.now(); this.still = null;
     this.watchFrames();
     const tick = () => {
       const t0 = performance.now();
       let wait = 15;
+      const out = onOutage ? this.outage() : '';
+      if (out) { this.stopLoop(); onOutage(out); return; }
       if (this.active && this.nextFrame()) {
         try { fn(); } catch (e) { console.error(e); }
         wait = Math.max(10, 1000 / this.loopFps - (performance.now() - t0));

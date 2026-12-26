@@ -84,10 +84,15 @@ export function toast(msg, type = '') {
   setTimeout(() => t.remove(), 3200);
 }
 
+const offen = new Set(); // offene Fenster
+/** Alle offenen Fenster schließen, z. B. beim Verlassen einer Ansicht (seit v79) */
+export function closeModals() { for (const close of [...offen]) close(); }
+
 export function modal({ title, body, actions = [], onClose } = {}) {
   const box = h('div', { class: 'modal', role: 'dialog' });
   const back = h('div', { class: 'modal-back' }, box);
-  const close = () => { back.remove(); onClose?.(); };
+  const close = () => { if (!offen.delete(close)) return; back.remove(); onClose?.(); };
+  offen.add(close);
   back.addEventListener('click', (e) => { if (e.target === back) close(); });
   if (title) box.append(h('h2', {}, title));
   if (body) box.append(typeof body === 'function' ? body(close) : body);

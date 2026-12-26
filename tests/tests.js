@@ -1,8 +1,9 @@
 import { makeDart, parseLabel, scoreAt, targetPoint, SEGMENTS } from '../js/core/board.js';
 import { findCheckouts, checkoutInfo, isOneDartFinish, STANDARD_CHECKOUTS, standardCheckout, planVisit, wouldBust } from '../js/core/checkout.js';
-import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit, confirmDart } from '../js/core/x01.js';
+import { createMatch, addDart, replay, endVisit, undoDart, undoVisit, replaceDart, deleteDart, clearOpenVisit, confirmDart, improveCut } from '../js/core/x01.js';
 import { matchStats } from '../js/core/stats.js';
 import { simulateAverage, calibrateSigma, PERSONALITIES, Bot } from '../js/core/bot.js';
+import { mulberry32 } from '../js/core/rng.js';
 import { solveHomography, applyH, invertH } from '../js/vision/homography.js';
 import { createMatch as _cm } from '../js/core/x01.js';
 
@@ -319,6 +320,51 @@ test('X01: Abpraller zählt als Dart mit 0 Punkten, Aufnahme danach normal beend
   // Korrigieren (doch ein Treffer) nimmt das Kennzeichen weg
   replaceDart(m, 0, 0, 2, D('S1'));
   ok(!m.legs[0].visits[0].darts[2].bounce, 'Korrektur'); eq(replay(m).current.rem, [501 - 34, 501]);
+});
+test('X01: Korrektur in einer älteren Aufnahme löscht spätere Darts nicht endgültig (seit v79)', () => {
+  // Rest 50 nach der ersten Aufnahme; vertippt überwirft die zweite, zurückkorrigiert muss alles wieder da sein
+  const m = createMatch({ settings: { startScore: 110 }, players: P2 });
+  throwAll(m, ['S20', 'S20', 'S20', 'S1', 'S1', 'S1', 'S20', 'S10', 'S10', 'S1', 'S1', 'S1']);
+  eq(replay(m).current.rem, [10, 104]);
+  replaceDart(m, 0, 0, 0, D('T20'));
+  eq([replay(m).current.visits[2].bust, m.legs[0].visits[2].darts.length], [true, 1], 'vertippt: spätere Aufnahme überwirft');
+  addDart(m, D('Miss')); // das Spiel geht weiter
+  replaceDart(m, 0, 0, 0, D('S20'));
+  eq(replay(m).current.rem, [10, 104], 'zurückkorrigiert');
+  eq(m.legs[0].visits[2].darts.map((d) => d.label), ['S20', 'S10', 'S10']);
+  ok(!JSON.stringify(m).includes('"cut"'), 'nichts bleibt übrig');
+  // weggefallener Dart, dann „Dart löschen“: der gelöschte bleibt weg, die dahinter rücken nach
+  const l = createMatch({ settings: { startScore: 60 }, players: P2 }); throwAll(l, ['S1', 'S5', 'S7']);
+  replaceDart(l, 0, 0, 0, D('T20')); eq([l.status, l.legs[0].visits[0].darts.length], ['running', 1], 'überwirft');
+  deleteDart(l, 0, 0, 0); eq(l.legs[0].visits[0].darts.map((d) => d.label), ['S5', 'S7']); eq(replay(l).currentPlayer, 0, 'dritter Dart fehlt noch');
+  // Rückgängig gibt Weggefallenes auf
+  const u = createMatch({ settings: { startScore: 60 }, players: P2 }); throwAll(u, ['S1', 'S5', 'S7']);
+  replaceDart(u, 0, 0, 1, D('T20')); undoDart(u); addDart(u, D('S3')); replaceDart(u, 0, 0, 0, D('S2'));
+  eq(u.legs[0].visits[0].darts.map((d) => d.label), ['S2', 'S3'], 'kein alter Dart taucht wieder auf');
+  // beim Ziehen besser zu sehen: gilt auch für einen weggefallenen Kamera-Pfeil, aber nie gegen den Spieler
+  const c = createMatch({ settings: { startScore: 60 }, players: P2 }), K = (l2, camId, conf) => ({ ...D(l2), source: 'camera', camId, conf });
+  for (const d of [K('S1', 'k:1', 0.9), K('S5', 'k:2', 0.3), K('S7', 'k:3', 0.3)]) addDart(c, d);
+  replaceDart(c, 0, 0, 2, { ...D('S19'), camId: 'k:3' }); replaceDart(c, 0, 0, 0, D('T20'));
+  eq([improveCut(c, 'k:2', K('S12', 'k:2', 0.9)), improveCut(c, 'k:3', K('S7', 'k:3', 0.95)), improveCut(c, 'k:9', K('S7', 'k:9', 1))], [true, false, false]);
+  replaceDart(c, 0, 0, 0, D('S1')); eq(c.legs[0].visits[0].darts.map((d) => d.label), ['S1', 'S12', 'S19']);
+});
+test('X01: 600 zufällige Spiele, bis zu vier Korrekturen und zurück: Stand und alle Darts wie vorher (seit v79)', () => {
+  const rnd = mulberry32(7901); let bust = 0, finish = 0;
+  const FELDER = ['Miss', 'S1', 'S20', 'T20', 'T19', 'D20', 'D10', 'D2', 'Bull', '25', 'S5', 'T5'], nimm = () => FELDER[Math.floor(rnd() * FELDER.length)];
+  const bild = (m) => JSON.stringify([m.status, m.winner, m.legs.map((l) => [l.set, l.leg, l.starter, l.visits.map((v) => [v.p, v.darts.map((d) => d.label)])]), replay(m).current.rem, replay(m).currentPlayer]);
+  for (let k = 0; k < 600; k++) {
+    const n = 1 + (k % 3), m = createMatch({ settings: { startScore: [101, 170, 301][k % 3], legsToWin: 1 + (k % 2), outMode: ['double', 'straight', 'master'][k % 3], inMode: k % 5 ? 'straight' : 'double' }, players: [...P2, { id: 'c', name: 'C' }].slice(0, n) });
+    for (let d = 3 + Math.floor(rnd() * 30); d > 0 && m.status === 'running'; d--) addDart(m, D(nimm()));
+    const soll = bild(m), li = m.legs[m.legs.length - 1].visits.length || m.legs.length === 1 ? m.legs.length - 1 : m.legs.length - 2, stapel = [];
+    for (let c = 1 + Math.floor(rnd() * 4); c > 0; c--) {
+      const vs = m.legs[li].visits, vi = Math.floor(rnd() * vs.length), di = Math.floor(rnd() * vs[vi].darts.length);
+      stapel.push([vi, di, vs[vi].darts[di].label]); replaceDart(m, li, vi, di, D(nimm()));
+      if (m.legs[li].visits.some((v) => v.cut)) bust++; if (m.legs[li].cut) finish++;
+    }
+    while (stapel.length) { const [vi, di, label] = stapel.pop(); replaceDart(m, li, vi, di, D(label)); }
+    eq(bild(m), soll, `Spiel ${k}`);
+  }
+  ok(bust > 50 && finish > 20, `zu selten geprüft: ${bust}-mal hinter einem Bust, ${finish}-mal hinter einem Leggewinn`);
 });
 test('X01: Dart löschen', () => {
   const m = createMatch({ players: P2 });
@@ -2574,13 +2620,15 @@ const stressLog = [];
     eq(r.fehler, [], 'steht über oder ist abgeschnitten');
   });
   if (TEIL) nr += TEIL[1] - 1;
-  test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 35, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
+  test(ABLAUF, () => { if (errS) throw errS; ok(s.geprueft >= 50, `nur ${s.geprueft} Schritte geprüft`); eq(s.fehler, []); });
   // Sicherung, Import und Datenbank (seit v78), nacheinander mit derselben Beispiel-Datenbank
-  const daten = await import('./daten.js'), DATEN = [
+  const daten = await import('./daten.js'), kamera = await import('./kamera.js'), DATEN = [
     ['Sicherung einspielen: beschädigte Datei oder Abbruch lässt den alten Stand vollständig (seit v78)', daten.pruefeImport],
     ['Sicherung einspielen: „Abbrechen“ ändert nichts, „Zusammenführen“ lässt Einstellungen und Kalibrierung (seit v78)', daten.pruefeImportDialog],
     ['Match verwerfen: Es ist danach wirklich gelöscht (seit v78)', daten.pruefeVerwerfen],
     ['Datenbank: Nach einem Abriss der Verbindung wird neu verbunden, nichts geht verloren (seit v78)', daten.pruefeVerbindung],
+    ['Kamera: Ansicht verlassen oder „Nur Tastenfeld“, während sie noch startet – sie geht aus (seit v79)', kamera.pruefeKameraStart],
+    ['Kamera: Ausfall im Spiel steht in der Statuszeile, sie startet von selbst neu, die Erkennung macht weiter (seit v79)', kamera.pruefeKameraAusfall],
   ];
   for (const [name, pruefe] of DATEN) {
     let f = null, e = null;

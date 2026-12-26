@@ -1,8 +1,8 @@
 // Live-Spielansicht X01
-import { h, icon, clear, toast, modal, confirmDialog, avatar, fmt } from '../dom.js';
+import { h, icon, clear, toast, modal, closeModals, confirmDialog, avatar, fmt } from '../dom.js';
 import { inputPad } from '../inputPad.js';
 import { matches as M } from '../../data/repo.js';
-import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, canEdit } from '../../core/x01.js';
+import { replay, addDart, endVisit, undoDart, undoVisit, clearOpenVisit, replaceDart, deleteDart, canEdit, improveCut } from '../../core/x01.js';
 import { matchStats } from '../../core/stats.js';
 import { checkoutInfo } from '../../core/checkout.js';
 import { makeDart, parseLabel } from '../../core/board.js';
@@ -225,9 +225,9 @@ export async function render(root, params) {
   /** Rückgängig, Löschen, Wiederholen: die Aufnahme ist wieder offen, Pfeile dieser Runde zählen wieder */
   function reopenRound() { closedRound = null; detector.cancelWait(); }
 
-  // Pfeile der laufenden Runde, die hinter dem Ende der Aufnahme liegen (nach Bust, Finish oder drei Darts erkannt oder durch
-  // eine Korrektur dahinter geraten). Öffnet eine Korrektur die Aufnahme wieder, zählen sie dort weiter; mit dem Ziehen der
-  // Pfeile sind sie weg (seit v75)
+  // Pfeile der laufenden Runde, die erst nach dem Ende der Aufnahme erkannt wurden (nach Bust, Finish oder drei Darts). Öffnet
+  // eine Korrektur die Aufnahme wieder, zählen sie dort weiter; mit dem Ziehen der Pfeile sind sie weg (seit v75). Schon
+  // gezählte Darts, die durch eine Korrektur dahinter geraten, merkt sich seit v79 das Match selbst (cut in x01.js)
   let beyond = [];
 
   /**
@@ -249,17 +249,15 @@ export async function render(root, params) {
 
   /**
    * Dart ändern oder löschen und den Stand der Aufnahme nachziehen (seit v75, für jede Art von Korrektur).
-   * change: ändert das Match; drop: Index eines gelöschten Darts; pulling: Nachwertung, während die Pfeile gezogen werden.
+   * change: ändert das Match; pulling: Nachwertung, während die Pfeile gezogen werden.
    */
-  function correct(li, vi, change, { drop = -1, pulling = false } = {}) {
+  function correct(li, vi, change, { pulling = false } = {}) {
     const last = lastVisit(replay(match)), newest = !!last && last.li === li && last.vi === vi;
-    const visit = match.legs[li].visits[vi], p = visit.p, before = visit.darts.filter((_, i) => i !== drop);
+    const p = match.legs[li].visits[vi].p;
     clearTimeout(resultTimer);
     change();
     if (newest && !isBot(p)) {
       const now = replay(match), still = lastVisit(now), same = still?.key === `${li}/${vi}` ? still : null;
-      // hinter einem neuen Bust oder Finish liegende Darts merken (bis v74 waren sie nach einer zweiten Korrektur verloren)
-      if (inputMode === 'camera' && visitRound === detector.round) beyond.unshift(...before.slice(visit.darts.length).map((dart) => ({ dart, round: visitRound })));
       if (same?.v.closed) closeRound(true);
       else if (now.currentPlayer === p) {
         held = null; clearTimeout(heldTimer);
@@ -354,7 +352,8 @@ export async function render(root, params) {
   // Bis dahin steht die letzte Aufnahme da und lässt sich korrigieren: Gefragt wird nicht mehr, also könnte auch ein falsch
   // erkannter Pfeil das Match beenden.
   let resultTimer = null, camOff = false;
-  const toResult = () => { clearTimeout(resultTimer); if (!destroyed && match.status === 'finished') location.hash = `#/match/${match.id}`; };
+  let editing = false; // Korrekturfenster offen: Das Ergebnis wartet so lange (seit v79), sonst ginge die Korrektur ins Leere
+  const toResult = () => { clearTimeout(resultTimer); if (editing) { resultTimer = setTimeout(toResult, 400); return; } if (!destroyed && match.status === 'finished') location.hash = `#/match/${match.id}`; };
   async function onFinished() {
     clearTimeout(botTimer); clearTimeout(resultTimer);
     const wait = inputMode === 'camera' && camera.active && detector.awaitingTakeout;
@@ -411,6 +410,7 @@ export async function render(root, params) {
     const camNum = raw.camId && raw.camId.startsWith(`${camSession}:`) ? Number(raw.camId.slice(camSession.length + 1)) : null;
     const recap = inputMode === 'camera' && camNum != null && detector.dartMem.some((m) => m.id === camNum) ? h('button', {
       class: 'btn primary', onclick: () => {
+        if (!possible()) return;
         const ev = lastImg && detector.recapture(lastImg, camNum);
         if (!ev) { toast('Der Pfeil ist nicht mehr zu sehen – bitte das Feld wählen.', 'err'); return; }
         const nd = makeDart(ev.hit.seg, ev.hit.mult);
@@ -425,6 +425,7 @@ export async function render(root, params) {
     // war der Pfeil unsicher: die wahrscheinlichsten anderen Felder als Knöpfe (ein Tipp statt Tastenfeld)
     const alts = raw.unsure && camNum != null ? camInfo.get(camNum)?.alts : null;
     const pickField = (label) => {
+      if (!possible()) return;
       close();
       noteTruth(raw, label);
       correct(li, vi, () => replaceDart(match, li, vi, di, { ...parseLabel(label), camId: raw.camId }));
@@ -433,10 +434,21 @@ export async function render(root, params) {
     const others = alts ? choiceLabels(raw.label, alts).filter((l) => l !== raw.label) : [];
     const quick = others.length ? h('div', { class: 'row', style: { flexWrap: 'wrap' } },
       h('span', { class: 'small muted' }, 'Oft gemeint:'), ...others.map((l) => h('button', { class: 'btn', onclick: () => pickField(l) }, l))) : null;
+    // seit v79: Das Spiel läuft bei offenem Fenster weiter. Ist inzwischen im nächsten Leg geworfen, sagen statt still verlieren
+    const possible = () => {
+      const da = !!match.legs[li]?.visits[vi]?.darts[di];
+      if (da && canEdit(match, li)) return true;
+      close();
+      toast(da ? 'Nicht mehr zu korrigieren: Das nächste Leg läuft schon.' : 'Diesen Dart gibt es nicht mehr.', 'err');
+      return false;
+    };
+    editing = true;
     const close = modal({
+      onClose: () => { editing = false; },
       title: `Dart ${di + 1} korrigieren: ${raw.label}`,
       body: h('div', { class: 'stack' }, quick, info, recap,
         inputPad((d) => {
+          if (!possible()) return;
           close();
           if (raw.source === 'camera') noteTruth(raw, d.label);
           // camId behalten (seit v75): „Kein Pfeil“ danach muss den Pfeil in der Erkennung wiederfinden
@@ -444,12 +456,13 @@ export async function render(root, params) {
           toast(`Korrigiert: ${raw.label} → ${d.label}`, 'ok');
         }),
         h('button', { class: 'btn danger', onclick: () => {
+          if (!possible()) return;
           close();
           if (raw.source === 'camera') noteTruth(raw, 'Kein Pfeil');
           // seit v52: Die Erkennung vergisst den Pfeil ebenfalls. Sonst hält z. B. ein gelöschtes Phantom (verschobene
           // Halterung) die Entnahme auf, weil es nie herausgezogen wird.
           if (inputMode === 'camera' && camNum != null) detector.forgetId(camNum);
-          correct(li, vi, () => deleteDart(match, li, vi, di), { drop: di });
+          correct(li, vi, () => deleteDart(match, li, vi, di));
           toast('Dart gelöscht');
         } }, icon('trash'), 'Dart löschen')),
     });
@@ -486,15 +499,51 @@ export async function render(root, params) {
   }
 
   // ---------- Kamera ----------
-  async function startCamera() {
+  let camRun = 0; // zählt Starts und Stopps: Ein überholter Start (Spiel verlassen, „Nur Tastenfeld“) hört sofort auf (seit v79)
+  // Kameraausfall im Spiel (seit v79): von selbst neu starten, ohne Rückfrage, der Zustand steht in der Statuszeile. Erst sofort,
+  // dann alle 5 s, nach einer halben Minute alle 15 s; im Hintergrund nicht (dort gibt es keine Kamera). Bis v78 blieb das letzte
+  // Bild stehen und wurde weiter ausgewertet: Neue Pfeile fehlten ohne jeden Hinweis.
+  let outage = null; // { at, tries }, bis wieder Bilder ausgewertet werden
+  let retryTimer = null, camSize = '', camAspect = 16 / 9, keepRef = false;
+  function onOutage(reason) {
+    detector.note(`Kamera ausgefallen (${reason})`);
+    if (outage) { retryCamera(); return; } // eben erst neu gestartet und schon wieder weg
+    outage = { at: performance.now(), tries: 0 };
+    startCamera(true);
+  }
+  function retryCamera(ms = outage.tries < 6 ? 5000 : 15000) {
+    detStatus = 'Kamera ausgefallen – startet neu'; drawOverlay();
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (document.hidden) retryCamera(1000); else startCamera(true); }, ms);
+  }
+  const sizeNow = () => `${camera.resolution.w}x${camera.resolution.h}`;
+  /** again: Neustart nach einem Ausfall. Bei derselben Kamera macht die Erkennung mit ihrem Bild der Scheibe weiter */
+  async function startCamera(again = false) {
+    const run = ++camRun, stale = () => destroyed || run !== camRun;
+    clearTimeout(retryTimer); keepRef = false;
+    if (again) {
+      outage.tries++;
+      retryCamera(20000); // falls der Browser gar nicht antwortet
+    } else outage = null;
     focusReady = false; focusLog.length = 0; firstSnap = null;
     const cal = calibration.current;
     if (!cal) { inputMode = 'manual'; draw(); return; }
     try {
-      await camera.start(cal.deviceId || undefined, cal.label, settings.get('cameraHigh') !== false && !highOff);
+      const on = await camera.start(cal.deviceId || undefined, cal.label, settings.get('cameraHigh') !== false && !highOff, again);
+      if (on === false || stale()) return;
       if (camera.fellBack) toast('Die gespeicherte Kamera wurde nicht gefunden – bitte unter „Kamera“ neu kalibrieren.', 'err');
       if (cal.zoom && camera.zoomInfo()) await camera.setZoom(cal.zoom);
+      if (stale()) return;
+      if (camera.track?.readyState !== 'live') throw new Error('Sie liefert kein Bild.');
+      clearTimeout(retryTimer);
       camera.attach(camStage); overlayKey = '';
+      if (again && detector.ref && !camera.fellBack && sizeNow() === camSize) {
+        // dieselbe Kamera: gezählte Pfeile nicht noch einmal suchen, während des Ausfalls geworfene finden
+        keepRef = true; settingsLocked = null;
+        grabStats = { n: 0, ms: 0, t0: performance.now() };
+        camera.startLoop(onFrame, LOOP.fps, onOutage);
+        return;
+      }
       // Anderes Bildformat als beim Kalibrieren (z. B. 4:3 statt 16:9) → Kalibrierung passt nicht mehr
       if (cal.aspect && Math.abs(camera.aspect - cal.aspect) > 0.02) {
         toast('Die Kamera liefert ein anderes Bildformat als beim Kalibrieren – es wird automatisch neu ausgerichtet.', 'err');
@@ -505,10 +554,14 @@ export async function render(root, params) {
       }
       setupCrop(cal);
       grabStats = { n: 0, ms: 0, t0: performance.now() };
-      camera.startLoop(onFrame, LOOP.fps);
+      camera.startLoop(onFrame, LOOP.fps, onOutage);
     } catch (e) {
+      if (stale()) return;
+      if (again && e.name !== 'NotAllowedError') { retryCamera(); return; }
+      clearTimeout(retryTimer);
       toast(`Kamera nicht verfügbar: ${e.message}`, 'err');
       inputMode = 'manual';
+      if (again) { held = null; clearTimeout(heldTimer); scheduleBot(); } // der Bot wartet sonst weiter auf das Ziehen
       draw();
     }
   }
@@ -531,6 +584,7 @@ export async function render(root, params) {
     // Ausschnitt inkl. des Bereichs, in den Pfeile herausragen; Auflösung so, dass die Scheibe
     // so viele Pixel pro Millimeter behält wie im reinen Scheibenausschnitt (max. 960 px breit)
     const res = camera.resolution;
+    camSize = sizeNow();
     const bc = boardCrop(cal.H);
     crop = res.w && res.h ? dartCrop(cal.H, res.w, res.h) : bc;
     detMaxW = Math.min(960, Math.round((640 * crop.w) / bc.w));
@@ -548,6 +602,8 @@ export async function render(root, params) {
   }
 
   function stopCamera() {
+    camRun++;
+    clearTimeout(retryTimer); outage = null;
     camera.stop();
   }
 
@@ -558,6 +614,16 @@ export async function render(root, params) {
   const emptyKey = (img) => `${calibration.current?.createdAt}|${crop.x.toFixed(4)}|${crop.y.toFixed(4)}|${crop.w.toFixed(4)}|${img.width}x${img.height}`;
   const focusLog = [];
   let needReadjust = false;
+  /** Bild der leeren Scheibe beim Start festhalten; img: erstes scharfes Bild */
+  function startRef(img) {
+    detector.rebase(img);
+    // schon vor „bereit“ geworfen? Gegen ein Bild der leeren Scheibe prüfen (erstes Bild, falls gleich scharf, sonst
+    // das aus dem letzten Spiel); die steckenden Pfeile werden dann gleich erkannt
+    const sNow = frameMetrics(img).sharpness, key = emptyKey(img);
+    const cands = [firstSnap && Math.abs(firstSnap.sharp - sNow) < 0.1 * sNow ? firstSnap : null, emptyCache && emptyCache.key === key && Date.now() - emptyCache.at < 30 * 60e3 ? emptyCache.snap : null];
+    if (cands.some((c) => c && detector.adoptEmpty(c))) toast('Es stecken schon Pfeile – sie werden gewertet.');
+    firstSnap = null;
+  }
   function onFrame() {
     if (destroyed || !crop) return;
     const now = performance.now();
@@ -582,13 +648,8 @@ export async function render(root, params) {
       const avg = (l) => l.reduce((p, q) => p + q, 0) / l.length, m1 = avg(focusLog.slice(0, 6)), m2 = avg(focusLog.slice(6).length ? focusLog.slice(6) : [0]);
       if ((focusLog.length < 12 || Math.abs(m2 - m1) > 0.06 * m1) && now - (camera.startedAt || 0) < 7000) { detStatus = 'Kamera stellt scharf …'; drawOverlay(); return; }
       focusReady = true;
-      detector.rebase(img);
-      // schon vor „bereit“ geworfen? Gegen ein Bild der leeren Scheibe prüfen (erstes Bild, falls gleich scharf, sonst
-      // das aus dem letzten Spiel); die steckenden Pfeile werden dann gleich erkannt
-      const sNow = frameMetrics(img).sharpness, key = emptyKey(img);
-      const cands = [firstSnap && Math.abs(firstSnap.sharp - sNow) < 0.1 * sNow ? firstSnap : null, emptyCache && emptyCache.key === key && Date.now() - emptyCache.at < 30 * 60e3 ? emptyCache.snap : null];
-      if (cands.some((c) => c && detector.adoptEmpty(c))) toast('Es stecken schon Pfeile – sie werden gewertet.');
-      firstSnap = null;
+      if (outage) { detector.note(`Kamera läuft wieder nach ${((now - outage.at) / 1000).toFixed(1)} s`); outage = null; }
+      if (keepRef) { keepRef = false; firstSnap = null; } else startRef(img);
     }
     // Pause (seit v47): Bild nur noch für Anzeige und „neu erkennen“ holen, nicht auswerten, langsamer Takt
     if (paused) { camera.setLoopFps(loopFps({ paused: true })); detStatus = 'pausiert'; drawOverlay(); return; }
@@ -865,7 +926,9 @@ export async function render(root, params) {
     const key = camKey(ev.id), li = [match.legs.length - 1, match.legs.length - 2].find((l) => l >= 0 && canEdit(match, l) && match.legs[l].visits.some((v) => v.darts.some((x) => x.camId === key)));
     // hinter dem Ende der Aufnahme gemerkt: dort das bessere Feld übernehmen
     const q = beyond.find((x) => x.dart.camId === key);
-    if (q && ev.conf > (q.dart.conf ?? 0)) q.dart = { ...makeDart(ev.hit.seg, ev.hit.mult), x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true };
+    const besser = { ...makeDart(ev.hit.seg, ev.hit.mult), x: ev.board.x, y: ev.board.y, conf: ev.conf, source: 'camera', camId: key, revealed: true };
+    if (q && ev.conf > (q.dart.conf ?? 0)) q.dart = besser;
+    if (improveCut(match, key, besser)) save();
     if (li == null) return;
     const visits = match.legs[li].visits;
     for (let vi = visits.length - 1; vi >= 0; vi--) {
@@ -896,15 +959,16 @@ export async function render(root, params) {
     const takeout = detStatus === 'warte auf Entfernen', botNext = takeout && match.status === 'running' && st.currentPlayer != null && isBot(st.currentPlayer);
     const text = `Erkennung: ${takeout ? 'Pfeile ziehen' : detStatus || '…'}${botNext ? ' · dann wirft der Bot' : ''}${performance.now() < trackedUntil ? ' · Kalibrierung nachgeführt' : ''}${settingsLocked ? ' · Fokus fixiert' : ''}`;
     if (camStatus.textContent !== text) camStatus.textContent = text;
+    if (!outage || camera.active) camAspect = camera.aspect; // während eines Ausfalls kennt die Kamera ihr Bildformat nicht
     const last = lastVisit(st), v = last?.v;
     // Würfe des Bots stecken nicht in der Scheibe
     const skip = v && isBot(v.p) ? Infinity : last?.key === hidden.key ? hidden.n : 0;
     // Nur neu zeichnen, wenn sich etwas geändert hat (seit v75, Akku; bis v74 mit jedem Kamerabild, 10–15-mal pro Sekunde)
-    const key = JSON.stringify([camStage.clientWidth, camStage.clientHeight, devicePixelRatio, camera.aspect, viewCrop, cal.H, skip, (v?.darts || []).map((d) => [d.label, d.x, d.y]),
+    const key = JSON.stringify([camStage.clientWidth, camStage.clientHeight, devicePixelRatio, camAspect, viewCrop, cal.H, skip, (v?.darts || []).map((d) => [d.label, d.x, d.y]),
       pending.map((pd) => [pd.round === undefined || pd.round === detector.round, pd.ev.tip, pd.dart.label])]);
     if (key === overlayKey && camera.video.parentNode === camStage) return;
     overlayKey = key;
-    const rect = zoomRect(camStage, camera.aspect, viewCrop);
+    const rect = zoomRect(camStage, camAspect, viewCrop);
     placeVideo(camera.video, rect);
     const ctx = sizeCanvas(camCanvas, camStage);
     drawBoard(ctx, cal.H, rect, { color: 'rgba(61,220,132,0.35)', numbers: false });
@@ -1321,6 +1385,7 @@ export async function render(root, params) {
 
   return () => {
     destroyed = true;
+    closeModals(); // kein Fenster dieses Spiels bleibt über der nächsten Ansicht stehen (seit v79)
     clearTimeout(botTimer); clearTimeout(resultTimer);
     stopCamera();
     document.removeEventListener('visibilitychange', onVis);

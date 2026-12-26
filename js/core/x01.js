@@ -193,6 +193,7 @@ export function undoDart(match) {
       if (match.legs.length > 1) { match.legs.pop(); continue; }
       return false;
     }
+    delete leg.cut; delete v.cut; // zurückgenommen wird, was zählt; Weggefallenes dahinter ist damit auch vorbei
     if (v.closed) {
       delete v.closed;
       if (!v.darts.length) leg.visits.pop();
@@ -218,6 +219,7 @@ export function undoVisit(match) {
       if (match.legs.length > 1) { match.legs.pop(); continue; }
       return false;
     }
+    delete leg.cut;
     leg.visits.pop();
     match.updatedAt = Date.now();
     return true;
@@ -248,6 +250,27 @@ function assertEditable(match, li) {
 }
 function openLeg(match, li) { if (li === match.legs.length - 2) match.legs.pop(); }
 
+/**
+ * Seit v79: Überwirft oder beendet eine Korrektur eine Aufnahme, zählen die Darts dahinter nicht mehr (visit.cut), nach einem
+ * gewonnenen Leg auch die Aufnahmen dahinter (leg.cut). Bis v78 wurden sie gelöscht: Vertippt und zurückkorrigiert fehlten sie
+ * für immer (Rest 40 statt 10). Vor jeder Korrektur kommen sie zurück, normalize nimmt heraus, was dann noch dahinter liegt.
+ */
+function restoreCut(leg) {
+  if (leg.cut) { leg.visits.push(...leg.cut); delete leg.cut; }
+  for (const v of leg.visits) if (v.cut) { v.darts.push(...v.cut); delete v.cut; }
+}
+
+/** Weggefallener Kamera-Pfeil, beim Ziehen besser zu sehen: Feld übernehmen, außer der Spieler hat es festgelegt */
+export function improveCut(match, camId, dart) {
+  for (const leg of match.legs) for (const v of leg.visits) {
+    const k = v.cut ? v.cut.findIndex((d) => d.camId === camId) : -1, old = k >= 0 ? v.cut[k] : null;
+    if (!old || old.corrected || old.confirmed || (dart.conf ?? 0) <= (old.conf ?? 0)) continue;
+    v.cut[k] = cleanDart({ ...dart, t: old.t });
+    return true;
+  }
+  return false;
+}
+
 function normalize(match) {
   reopen(match);
   const li = match.legs.length - 1;
@@ -255,9 +278,10 @@ function normalize(match) {
   const st = replay(match);
   const cl = st.legs[li];
   cl.visits.forEach((ev, i) => {
-    leg.visits[i].darts.length = ev.darts.filter((d) => !d.ignored).length;
+    const v = leg.visits[i], n = ev.darts.filter((d) => !d.ignored).length;
+    if (n < v.darts.length) v.cut = v.darts.splice(n);
   });
-  if (cl.visits.length < leg.visits.length) leg.visits.length = cl.visits.length;
+  if (cl.visits.length < leg.visits.length) leg.cut = leg.visits.splice(cl.visits.length);
   return afterChange(match);
 }
 
@@ -268,6 +292,7 @@ export function replaceDart(match, li, vi, di, newDart) {
   const old = v.darts[di];
   if (!old) throw new Error('Dart nicht gefunden');
   openLeg(match, li);
+  restoreCut(match.legs[li]);
   const original = old.original || { label: old.label, source: old.source, x: old.x, y: old.y, conf: old.conf };
   v.darts[di] = cleanDart({ ...newDart, source: old.source, original, corrected: true, t: old.t });
   match.corrections.push({ at: Date.now(), action: 'replace', leg: li, visit: vi, dart: di, from: old.label, to: newDart.label });
@@ -292,6 +317,7 @@ export function deleteDart(match, li, vi, di) {
   const old = v.darts[di];
   if (!old) throw new Error('Dart nicht gefunden');
   openLeg(match, li);
+  restoreCut(leg);
   v.darts.splice(di, 1);
   if (vi === leg.visits.length - 1) {
     if (!v.darts.length) leg.visits.pop();
