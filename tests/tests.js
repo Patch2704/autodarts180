@@ -2592,33 +2592,46 @@ const stressLog = [];
   // Ende des Barrels statt der Spitze (seit v76): Echte Fälle gts1b/3 (Export v68), 0nv9m/3 und ed64d/2 (v75): Die Erkennung
   // hatte mit 85–100 % recht, das Modell meldete das Ende des Barrels. Ersatzmodell: antwortet immer d mm hinter der erkannten
   // Spitze. Pfeil im feinen Bild: Barrel (Breite b) bis dorthin, davor ein Stift (Breite s; 0 = nicht zu sehen).
-  test('Spitzenmodell: meldet es das Ende des Barrels, zählt die Erkennung (seit v76)', () => {
+  const modellDahinter = ({ b, s, d = 12, y = 115, newDart = false }, opts = {}) => {
     const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5;
-    const once = ({ b, s, d = 12, y = 115 }, opts = {}) => {
-      let calls = 0;
-      const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - d / C.cellMm)] = Math.log(0.99); return out; } };
-      const det = new DartDetector({ tipNet: stub, ...opts });
-      det.setCalibration(cam.H, w, h);
-      const fine = (mit) => {
-        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
-        x.fillStyle = 'rgb(200,200,195)'; x.fillRect(0, 0, w * k, h * k);
-        const rect = (y0, y1, br) => { x.fillStyle = 'rgb(60,60,64)'; x.beginPath(); for (const [px, py] of [[-br / 2, y0], [br / 2, y0], [br / 2, y1], [-br / 2, y1]]) { const p = applyH(det.Hpx, px, py); x.lineTo(p.x * k, p.y * k); } x.fill(); };
-        if (mit) { rect(y - d - 50, y - d, b); if (s) rect(y - d, y, s); }
-        return { canvas: c, w: w * k, h: h * k };
-      };
-      det.curFine = fine(true); det.refFine = fine(false); det.pair = null;
-      const a = applyH(det.Hpx, 0, y), z = applyH(det.Hpx, 0, y - 60), tipPx = { x: a.x - 0.5, y: a.y - 0.5 };
-      const ev = { tipPx, far: { x: z.x - 0.5, y: z.y - 0.5 }, board: det.boardAt(tipPx), hit: scoreAt(0, y), conf: 0.95, reasons: [], axis: { fineConfirm: true } };
-      det.tipNetCheck(ev);
-      return `${ev.hit.label} ${Math.round(ev.conf * 100)}${ev.model.barrel ? ' barrel' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`;
+    let calls = 0;
+    const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - d / C.cellMm)] = Math.log(0.99); return out; } };
+    const det = new DartDetector({ tipNet: stub, ...opts });
+    det.setCalibration(cam.H, w, h);
+    const fine = (mit) => {
+      const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
+      x.fillStyle = 'rgb(200,200,195)'; x.fillRect(0, 0, w * k, h * k);
+      const rect = (y0, y1, br) => { x.fillStyle = 'rgb(60,60,64)'; x.beginPath(); for (const [px, py] of [[-br / 2, y0], [br / 2, y0], [br / 2, y1], [-br / 2, y1]]) { const p = applyH(det.Hpx, px, py); x.lineTo(p.x * k, p.y * k); } x.fill(); };
+      if (mit) { rect(y - d - 50, y - d, b); if (s) rect(y - d, y, s); }
+      return { canvas: c, w: w * k, h: h * k };
     };
+    det.curFine = fine(true); det.refFine = fine(false); det.pair = null;
+    const a = applyH(det.Hpx, 0, y), z = applyH(det.Hpx, 0, y - 60), tipPx = { x: a.x - 0.5, y: a.y - 0.5 };
+    const ev = { tipPx, far: { x: z.x - 0.5, y: z.y - 0.5 }, board: det.boardAt(tipPx), hit: scoreAt(0, y), conf: 0.95, reasons: [], axis: { fineConfirm: true } };
+    det.tipNetCheck(ev, { newDart });
+    return `${ev.hit.label} ${Math.round(ev.conf * 100)}${ev.model.barrel ? ' barrel' : ''}${ev.model.back ? ' weit' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`;
+  };
+  test('Spitzenmodell: meldet es das Ende des Barrels, zählt die Erkennung (seit v76)', () => {
     const F = { 'Barrel und Stift': { b: 7, s: 2.2 }, 'Barrel, Stift nicht zu sehen': { b: 7, s: 0 }, 'schmales Ende, davor der Stift': { b: 4, s: 2 }, 'Spitze liegt wirklich dort': { b: 2.4, s: 0 }, 'Stift geht dort nur weiter': { b: 2.2, s: 2.2 }, 'nur 4 mm dahinter': { b: 7, s: 0, d: 4, y: 110 } };
-    const neu = Object.values(F).map((f) => once(f)), alt = Object.values(F).map((f) => once(f, { barrelTipMm: 0 }));
+    const neu = Object.values(F).map((f) => modellDahinter(f)), alt = Object.values(F).map((f) => modellDahinter(f, { barrelTipMm: 0 }));
     stressLog.push('— Spitzenmodell am Ende des Barrels —', Object.keys(F).map((n, i) => `${n}: bis v75 ${alt[i]}, neu ${neu[i]}`).join('; '));
     eq([scoreAt(0, 115).label, scoreAt(0, 103).label, scoreAt(0, 110).label, scoreAt(0, 106).label], ['S20', 'T20', 'S20', 'T20'], 'Aufbau');
     ok(alt.every((r) => r.startsWith('T20 ')), `Probe: bis v75 zählte immer das Modell (${alt.join(' | ')})`);
     eq(neu.slice(0, 3), Array(3).fill('S20 95 barrel Knopf T20'), 'Ende des Barrels: die Erkennung zählt, das Feld des Modells ist ein Knopf');
     eq(neu.slice(3), alt.slice(3), 'Spitze liegt wirklich dort bzw. nah an der erkannten: das Modell zählt wie bisher');
+  });
+  // Punkt weit hinter der erkannten Spitze (seit v84): Echter Fall 383r9/3 (Export v83), D18 statt S1. Der Pfeil lag unter den
+  // Flights steckender Pfeile, zu sehen war beim Punkt des Modells nur ein schmaler Rest (hier 2,6 mm), 37 mm hinter der Spitze.
+  // Ist zwischen beiden Punkten nichts Neues, hat das Modell recht (Reihe 6001: S9, die Erkennung lag am Ende des Schattens).
+  test('Spitzenmodell: liegt sein Punkt weit hinter der erkannten Spitze, zählt die Erkennung, wenn der Pfeil davor weitergeht (seit v84)', () => {
+    const F = { '37 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 37, y: 103 }, '24 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 24, y: 103 }, '37 mm dahinter, dazwischen nichts': { b: 2.6, s: 0, d: 37, y: 103 }, '16 mm dahinter': { b: 2.6, s: 2.2, d: 16, y: 103 } }, nachher = { b: 2.6, s: 2.2, d: 37, y: 103 };
+    const neu = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true })), alt = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, { tipBackMm: 0 }));
+    stressLog.push('— Spitzenmodell weit hinter der Spitze —', Object.keys(F).map((n, i) => `${n}: bis v83 ${alt[i]}, neu ${neu[i]}`).join('; '));
+    eq([103, 66, 79, 87].map((y) => scoreAt(0, y).label), ['T20', 'S20', 'S20', 'S20'], 'Aufbau');
+    ok(alt.every((r) => r.startsWith('S20 ')), `Probe: bis v83 zählte immer das Modell (${alt.join(' | ')})`);
+    eq(neu.slice(0, 2), Array(2).fill('T20 95 weit Knopf S20'), 'ab 20 mm: die Erkennung zählt, das Feld des Modells ist ein Knopf');
+    eq(neu.slice(2), alt.slice(2), 'dazwischen nichts Neues bzw. 16 mm dahinter: das Modell zählt wie bisher');
+    eq(modellDahinter(nachher), alt[0], 'Nachwerten nach dem Ziehen: das Modell zählt wie bisher');
   });
   // Spitze jenseits eines steckenden Pfeils (seit v83): Echte Fälle wx1di/3 (S20 als S1) und 876az/3 (T20 als S1, Export v82),
   // s2lh4/2, sguyf/2: Der neue Pfeil liegt fast in einer Linie mit einem steckenden, die Erkennung hört an ihm auf, die Spitze

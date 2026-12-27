@@ -234,6 +234,17 @@ export const DETECTOR = {
   barrelBackMm: 5,
   barrelThinMm: 3.5,
   barrelFront: 0.6,
+  // Punkt des Spitzenmodells weit hinter der erkannten Spitze (seit v84; Export v83, 383r9/3: Erkennung S1 richtig, Modell D18,
+  // 37 mm dahinter). Dort verschwand der Pfeil unter den durchsichtigen Flights steckender Pfeile; zu sehen war nur ein schmaler
+  // Rest, die Regel fürs Barrelende greift dann nicht. Zweiter Fall ozy08/2 (v41): Das Modell sprang vom S4 zum Nachbarpfeil
+  // 44 mm daneben, gezählt wurde zweimal Miss. Ab tipBackMm dahinter zählt beim Wurf die Erkennung, wenn auf mindestens
+  // tipBackFront der Strecke dazwischen etwas Neues steckt, der Pfeil dort also weitergeht (beide Fälle 0,30 und 0,44, in
+  // Bildvarianten ab 0,20). Ist dort nichts, hängt die erkannte Spitze in der Luft, z. B. am Ende eines Schattens, und das Modell
+  // hat recht (Simulation 6001 S9 statt 25, 5801 T7 statt T19 und S15 statt S2: 0–0,03). Beim Nachwerten nach dem Ziehen trennt
+  // der Anteil nicht (6101: Modell richtig bei 0,82), dort gilt die Regel nicht. Übernahmen im Gerät bis v83: 66, die nächsten
+  // bei 17 mm (2dhu9/2, vom Nutzer stehen gelassen) und 15 mm (gts1b/3).
+  tipBackMm: 20, // 0 = wie bis v83 (Vergleichsmessung `dahinter=0`)
+  tipBackFront: 0.1,
   secondBarrelElong: 5, // nur das Barrel sichtbar, Flight hängt am ersten Pfeil: so länglich muss es sein (0 = nie, wie bis v62)
   // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
   // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …

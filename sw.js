@@ -3,7 +3,7 @@
 // Spitzenmodell: eigener Cache je Modell (Name enthält den Anfang der SHA-256-Prüfsumme). Die Gewichte werden nur
 // übernommen, wenn die Prüfsumme stimmt; ein App-Update lädt sie nicht neu. Alte Modell-Caches werden erst gelöscht,
 // wenn das aktuelle Modell vollständig im Gerät ist.
-const CACHE = 'autodarts180-v83'; // gleiche Nummer in js/version.js (build.ps1 prüft beides)
+const CACHE = 'autodarts180-v84'; // gleiche Nummer in js/version.js (build.ps1 prüft beides)
 const NR = Number(CACHE.split('-v')[1]);
 const LOKAL = location.hostname === 'localhost';
 const MODELL = 'models/spitze-echt-2026-12-03-bf9cb7255603'; // wie TIP_MODEL.url in js/vision/config.js (build.ps1 prüft beides)

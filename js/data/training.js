@@ -43,6 +43,7 @@ export const detRecord = (ev, tipModel = null) => ({
     // seit v76: Breite des Pfeils 1–4 mm hinter dem Punkt des Modells, wie weit er hinter der erkannten Spitze liegt (mm), Anteil
     // der Strecke dazwischen mit etwas Neuem; barrel = nicht übernommen, weil dort das Barrel endet und nicht die Spitze
     width: ev.model.width ? ev.model.width.map(r2) : null, behind: r2(ev.model.behind), front: r2(ev.model.front), barrel: !!ev.model.barrel,
+    back: !!ev.model.back, // seit v84: nicht übernommen, weil der Punkt des Modells weit hinter der erkannten Spitze liegt und der Pfeil davor weitergeht
   } : null,
   detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
   // Feld nach der gelernten Pfeillänge statt am sichtbaren Ende (seit v57): wie weit geschätzt, Anteil des Felds dort

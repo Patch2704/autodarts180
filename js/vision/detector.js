@@ -1946,9 +1946,12 @@ export class DartDetector {
     // Bei einem neuen Pfeil auf der Spitze eines schon steckenden: dann hat das Modell vermutlich den alten erwischt
     // (Reihe 2501, enge Gruppe: T6 als S6 neben einem steckenden S6)
     if (newDart && (this.segs || []).some((g) => { const q = this.boardAt(g.tip); return Math.hypot(q.x - b.x, q.y - b.y) < D.tipOldMm; })) { det.model.nearOld = true; return; }
-    // Ende des Barrels statt der Spitze (seit v76): Die Erkennung zählt, das Feld des Modells bleibt zum Korrigieren
+    // Ende des Barrels statt der Spitze (seit v76) oder beim Wurf weit hinter der erkannten Spitze, obwohl der Pfeil davor
+    // weitergeht (seit v84): Die Erkennung zählt, das Feld des Modells bleibt zum Korrigieren
     const o = this.opts, wide = r.width.slice().sort((x, y) => x - y)[1];
-    if (o.barrelTipMm > 0 && r.behind >= o.barrelBackMm && (wide >= o.barrelTipMm || (wide >= o.barrelThinMm && r.front >= o.barrelFront))) { det.model.barrel = true; det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
+    det.model.barrel = o.barrelTipMm > 0 && r.behind >= o.barrelBackMm && (wide >= o.barrelTipMm || (wide >= o.barrelThinMm && r.front >= o.barrelFront));
+    det.model.back = newDart && o.tipBackMm > 0 && r.behind >= o.tipBackMm && r.front >= o.tipBackFront;
+    if (det.model.barrel || det.model.back) { det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
     det.extraAlt = [det.hit.label];
     det.detector = { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
     det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };
