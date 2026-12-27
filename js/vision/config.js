@@ -198,6 +198,22 @@ export const DETECTOR = {
   // … und nur, wenn die Schätzung so weit (mm) über das sichtbare Ende hinausgeht: Die Länge streut je Pfeil um ±20 %,
   // ein paar mm sind Rauschen (Test: frei sichtbares T4 sonst als S4 bei 5 mm; echte Fälle 40–66 mm)
   hiddenLenMinMm: 15,
+  // Spitze jenseits eines steckenden Pfeils (seit v83): Liegt ein neuer Pfeil fast in einer Linie mit einem steckenden, hört die
+  // Erkennung an ihm auf, obwohl die Spitze dahinter wieder zu sehen ist (echte Exporte: s2lh4/2 S18 als S4, sguyf/2 S1 als
+  // Miss, wx1di/3 S20 als S1, 876az/3 T20 als S1, alle unter 20 %). Dann rechnet das Spitzenmodell auch weiter vorn entlang der
+  // Achse, dort zuerst, wo die Spitze nach der gelernten Pfeillänge läge. Es zählt nur ein Punkt, auf den sich
+  // mindestens alongAgree Durchläufe einigen und bei dem der Pfeil im Bild auch endet.
+  alongMaxConf: 0.25, // nur bis zu dieser Sicherheit (0 = aus, wie bis v82, Vergleichsmessung `entlang=0`)
+  alongStepMm: 8, // Abstand der Stellen; alle 16 mm fand die Suche je nach Startpunkt nur einen oder drei der vier (das Modell schwankt mit ihm)
+  alongAgree: 3, // so viele Durchläufe müssen denselben Punkt zeigen (2: dazu ein falscher, cm219/3) …
+  alongNearMm: 3, // … höchstens so weit auseinander
+  alongMinMm: 8, // erst ab so weit vor der gemeldeten Spitze, darunter ist es Sache des normalen Abgleichs
+  alongLen: [0.85, 1.3], // Pfeillänge bis zu diesem Punkt gegenüber der gelernten (die echten Fälle 0,90–1,20)
+  alongMass: 0.35, // so sicher muss jeder dieser Durchläufe mindestens sein, der beste tipMass
+  alongBehind: 0.75, // auf mindestens diesem Anteil der 6 mm dahinter muss etwas Neues stecken (der Stift) …
+  alongFront: 0.5, // … und davor höchstens auf diesem (sonst geht der Pfeil weiter)
+  alongEmpty: 5, // zeigen die ersten Durchläufe nichts, aufhören (jeder kostet am iPhone rund 90 ms) …
+  alongMax: 8, // … und nie mehr als so viele
   // Zweiter neuer Pfeil in derselben Auswertung als eigener Fleck (seit v63): so länglich muss er sein, wenn er mindestens
   // secondMinConf sicher ist (bis v62 immer 3; echte Pfeile mit ihrem Flight liegen bei 2,4–3,0)
   secondMinElong: 2.2, // 3 = wie bis v62 (Vergleichsmessung `zweiter=0`)

@@ -2620,6 +2620,61 @@ const stressLog = [];
     eq(neu.slice(0, 3), Array(3).fill('S20 95 barrel Knopf T20'), 'Ende des Barrels: die Erkennung zählt, das Feld des Modells ist ein Knopf');
     eq(neu.slice(3), alt.slice(3), 'Spitze liegt wirklich dort bzw. nah an der erkannten: das Modell zählt wie bisher');
   });
+  // Spitze jenseits eines steckenden Pfeils (seit v83): Echte Fälle wx1di/3 (S20 als S1) und 876az/3 (T20 als S1, Export v82),
+  // s2lh4/2, sguyf/2: Der neue Pfeil liegt fast in einer Linie mit einem steckenden, die Erkennung hört an ihm auf, die Spitze
+  // schaut dahinter hervor. Ersatzmodell: antwortet an einer hellen Marke im Streifen, sonst „nicht hier“. Im feinen Bild
+  // steckt vor der Marke ein Stift; sichtbares Ende der Erkennung im S1, echte Spitze 49 mm weiter im S20.
+  test('Spitzenmodell: findet die Spitze jenseits eines steckenden Pfeils, nur wenn sich drei Durchläufe einig sind (seit v83)', () => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, n = L * C.across;
+    const I = { x: 43, y: 133 }, T = { x: 0, y: 110 }, len = Math.hypot(I.x - T.x, I.y - T.y), u = { x: (T.x - I.x) / len, y: (T.y - I.y) / len };
+    const am = (s) => ({ x: T.x + u.x * s, y: T.y + u.y * s }); // s mm vor der echten Spitze
+    const once = ({ conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], von = -14, bis = 0, alt = null, zweiter = null, gelernt = 1, nur = 99, marke = true } = {}, opts = {}) => {
+      let calls = 0;
+      const stub = { run(strip) {
+        const out = new Float32Array(n + 1).fill(-60);
+        let best = 0; for (let q = 1; q < n; q++) if (strip[q] > strip[best]) best = q;
+        out[++calls <= nur && strip[best] > 190 ? best : n] = Math.log(0.99);
+        return out;
+      } };
+      const det = new DartDetector({ tipNet: stub, ...opts });
+      det.setCalibration(cam.H, w, h);
+      const px = (b) => { const p = applyH(det.Hpx, b.x, b.y); return { x: p.x - 0.5, y: p.y - 0.5 }; };
+      const fine = (mit) => {
+        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d');
+        x.fillStyle = 'rgb(150,150,146)'; x.fillRect(0, 0, w * k, h * k);
+        if (mit && bis > von) {
+          x.fillStyle = 'rgb(50,50,54)'; x.beginPath();
+          for (const [s, q] of [[von, -1.1], [von, 1.1], [bis, 1.1], [bis, -1.1]]) { const b = am(s), p = applyH(det.Hpx, b.x - u.y * q, b.y + u.x * q); x.lineTo(p.x * k, p.y * k); }
+          x.fill();
+        }
+        if (mit && marke) { const p = applyH(det.Hpx, T.x, T.y); x.fillStyle = '#fff'; x.beginPath(); x.arc(p.x * k, p.y * k, 2, 0, 7); x.fill(); }
+        return { canvas: c, w: w * k, h: h * k };
+      };
+      det.curFine = fine(true); det.refFine = fine(false); det.pair = null;
+      const far = px(am(-len - 60)), tp = px(T), e = det.expectedDir(tp.x, tp.y), v = (100 * Math.hypot(tp.x - far.x, tp.y - far.y)) / e.len / gelernt;
+      det.lenPrior = { v, list: [v, v, v] };
+      det.segs = [{ tip: px(alt || { x: -60, y: 60 }), far }];
+      const tipPx = px(I), ev = { tipPx, far, board: det.boardAt(tipPx), hit: scoreAt(I.x, I.y), conf, reasons: [...reasons], axis: { dir: { x: 0, y: 1 } } };
+      det.tipAlong(ev, zweiter ? [ev, { tipPx: px(zweiter) }] : [ev]);
+      const err = Math.hypot(ev.board.x - T.x, ev.board.y - T.y);
+      return { r: `${ev.hit.label} ${Math.round(ev.conf * 100)}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, calls, err, along: ev.along };
+    };
+    const neu = once(), nichts = once({ marke: false });
+    const bleibt = {
+      'wie bis v82': once({}, { alongMaxConf: 0 }), 'mit 40 %': once({ conf: 0.4 }), 'kein anderer Pfeil im Weg': once({ reasons: ['nahe am Draht'] }),
+      'nur zwei Durchläufe einig': once({ nur: 2 }), 'Spitze des steckenden Pfeils': once({ alt: am(2) }), 'Spitze eines zweiten neuen Pfeils': once({ zweiter: am(2) }),
+      'Pfeil geht dort weiter': once({ bis: 9 }), 'dahinter nichts Neues': once({ von: -1 }), 'Pfeil wäre 1,5-mal so lang wie gelernt': once({ gelernt: 1.5 }),
+    };
+    stressLog.push('— Spitze jenseits eines steckenden Pfeils —', `neu: ${neu.r}, ${neu.err.toFixed(1)} mm neben der Spitze, ${neu.calls} Durchläufe; ohne Spitze im Bild: ${nichts.calls} Durchläufe`, Object.entries(bleibt).map(([a, b]) => `${a}: ${b.r} (${b.calls})`).join('; '));
+    eq([scoreAt(I.x, I.y).label, scoreAt(T.x, T.y).label], ['S1', 'S20'], 'Aufbau');
+    eq(neu.r, 'S20 5 Knopf S1', 'gefunden: Feld an der Spitze, Sicherheit bleibt niedrig, bisheriges Feld als Knopf');
+    ok(neu.err < 1.5, `Spitze ${neu.err.toFixed(1)} mm daneben`);
+    eq([neu.calls, neu.along.found, neu.along.runs], [3, true, 3], 'hört auf, sobald drei Durchläufe einig sind');
+    for (const [name, b] of Object.entries(bleibt)) eq(b.r, `S1 ${name === 'mit 40 %' ? 40 : 5}`, `${name}: bleibt wie bisher`);
+    eq([nichts.r, nichts.calls], ['S1 5', 5], 'nichts zu sehen: hört nach fünf Durchläufen auf');
+    ok(Object.values(bleibt).every((b) => b.calls <= 8), 'nie mehr als acht Durchläufe');
+    eq([bleibt['wie bis v82'].calls, bleibt['mit 40 %'].calls, bleibt['kein anderer Pfeil im Weg'].calls], [0, 0, 0], 'rechnet gar nicht erst');
+  });
 }
 
 // ---------- Handyformat (seit v74) ----------

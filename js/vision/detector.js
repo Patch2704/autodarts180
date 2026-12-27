@@ -14,6 +14,8 @@ import { tipFromLogits } from './tipnet.js';
 const DEFAULTS = DETECTOR;
 const { wireNear: WIRE_NEAR, wireDirect: WIRE_DIRECT, fieldWeight: FIELD_W } = DECISION;
 
+// Grund: Das sichtbare Ende eines neuen Pfeils liegt an einem steckenden (hiddenLenCount, tipAlong)
+const AT_OTHER = /an einem anderen Pfeil|von anderem Pfeil verdeckt|grenzt an anderen Pfeil|hinter einem anderen Pfeil/;
 const MAX_SHIFT = 3; // maximal ausgeglichene Bildverschiebung (px) durch Wackeln des Stativs
 
 /**
@@ -1629,8 +1631,9 @@ export class DartDetector {
    */
   hiddenLenCount(det) {
     const o = this.opts;
+    if (det.along && det.along.found) return; // Spitze ist zu sehen (tipAlong, seit v83)
     if (!(o.hiddenLenMaxConf > 0) || det.conf > o.hiddenLenMaxConf || det.hit.bounce || (det.model && det.model.used) || !det.axis || !det.axis.dir) return;
-    if (!/an einem anderen Pfeil|von anderem Pfeil verdeckt|grenzt an anderen Pfeil|hinter einem anderen Pfeil/.test((det.reasons || []).join('|'))) return;
+    if (!AT_OTHER.test((det.reasons || []).join('|'))) return;
     const est = this.hiddenTipEstimate(det);
     if (!est || est.mm < (o.hiddenLenMinMm ?? 0)) return;
     const s = this.pxPerMm, fx = det.axis.dir.x, fy = det.axis.dir.y, sig = o.lenButtonSigmaMm, m = new Map();
@@ -1792,7 +1795,7 @@ export class DartDetector {
     }
     this.movingCount = 0;
     this.takeFine();
-    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det, true); this.hiddenLenCount(det); }
+    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det, true); this.tipAlong(det, dets); this.hiddenLenCount(det); }
     this.lastRefBefore = this.ref; this.lastRawBefore = this.refRaw; this.lastFineBefore = this.refFine;
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';
@@ -1812,7 +1815,7 @@ export class DartDetector {
       det.id = this.dartId = (this.dartId || 0) + 1;
       // model: Feld kam vom Spitzenmodell → beim Ziehen rechnet das Modell wieder mit (sonst dreht die freie Sicht ohne
       // Modell die Korrektur womöglich zurück)
-      this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id: det.id, model: !!(det.model && det.model.used) }));
+      this.dartMem.push(Object.assign(this.remember(det.pixelList, det.conf, E.T), { id: det.id, model: !!((det.model && det.model.used) || (det.along && det.along.found)) }));
       this.markOcc(det.pixelList);
       this.learnDirection(det);
       delete det.pixelList;
@@ -1898,14 +1901,9 @@ export class DartDetector {
     let r = key ? this.tipNetMemo.get(key) : null;
     const cached = !!r;
     if (!r) {
-      // Bild davor: über die Ausrichtung der Erkennung (jetzt → davor, grobe Pixel)
-      const T = this.pair && this.pair.T, toRef = T ? (p) => { const q = applyT(T, p.x - 0.5, p.y - 0.5); return { x: q.x + 0.5, y: q.y + 0.5 }; } : null;
-      // ein Durchlauf mit dem Streifen ab O (Bildpunkt + 0,5) in Pfeilrichtung; P: gefundene Spitze (Bildpunkt + 0,5)
       const once = (O) => {
-        const g = cropFrame(this.Hpx, O, dir), strip = new Uint8Array(6 * C.along * C.across);
-        if (!sampleFromImage(cur, g, k, strip, 0) || !sampleFromImage(ref, g, k, strip, 3, toRef)) return null;
-        const q = tipFromLogits(net.run(strip), C.across, C.along);
-        return { pOut: q.pOut, mass: q.mass, P: fromCell(g, q.i, q.j), runs: 1, moved: null, width: [1, 2, 3, 4].map((b) => widthBehind(strip, q.i, q.j, b)), strip, g };
+        const q = this.tipNetAt(O, dir);
+        return q && { pOut: q.pOut, mass: q.mass, P: q.P, runs: 1, moved: null, width: [1, 2, 3, 4].map((b) => widthBehind(q.strip, q.i, q.j, b)), strip: q.strip, g: q.g };
       };
       r = once({ x: det.tipPx.x + 0.5, y: det.tipPx.y + 0.5 });
       if (!r) return;
@@ -1959,6 +1957,73 @@ export class DartDetector {
     det.reasons.push(dMm < 3 ? `Spitzenmodell: Spitze am Draht, ${dMm.toFixed(1)} mm neben der erkannten, anderes Feld` : `Spitzenmodell: Spitze ${dMm.toFixed(0)} mm woanders als erkannt`);
     det.model.used = true;
     if (r.mass < D.tipMass) det.model.loose = true; // nur dank tipMassLoose übernommen (steht so im Export)
+  }
+
+  /**
+   * Ein Durchlauf des Spitzenmodells: Streifen aus dem feinen Bild jetzt und davor ab O (Bildpunkt + 0,5) in Richtung dir.
+   * P: gefundene Spitze (Bildpunkt + 0,5), i, j: ihre Zelle im Streifen. null: Streifen kaum im Bild.
+   */
+  tipNetAt(O, dir) {
+    const C = TIP_CROP, cur = this.curFine, k = cur.w / this.w, g = cropFrame(this.Hpx, O, dir), strip = new Uint8Array(6 * C.along * C.across);
+    // Bild davor: über die Ausrichtung der Erkennung (jetzt → davor, grobe Pixel)
+    const T = this.pair && this.pair.T, toRef = T ? (p) => { const q = applyT(T, p.x - 0.5, p.y - 0.5); return { x: q.x + 0.5, y: q.y + 0.5 }; } : null;
+    if (!sampleFromImage(cur, g, k, strip, 0) || !sampleFromImage(this.refFine, g, k, strip, 3, toRef)) return null;
+    const q = tipFromLogits(this.opts.tipNet.run(strip), C.across, C.along);
+    return { pOut: q.pOut, mass: q.mass, i: q.i, j: q.j, P: fromCell(g, q.i, q.j), strip, g };
+  }
+
+  /**
+   * Spitze jenseits eines steckenden Pfeils (seit v83): Endet ein sehr unsicherer neuer Pfeil (bis alongMaxConf) an einem
+   * anderen, schaut seine Spitze oft dahinter wieder hervor. Das Spitzenmodell rechnet dann an Stellen im Abstand
+   * alongStepMm entlang der Achse, zuerst wo die Spitze nach der gelernten Pfeillänge läge. Gezählt wird nur ein Punkt,
+   * den mindestens alongAgree Durchläufe zeigen, mit etwas Neuem dahinter (Stift) und kaum etwas davor, nicht auf der
+   * Spitze eines anderen Pfeils (steckend oder im selben Bild gefunden, dets) und mit passender Pfeillänge. Die
+   * Sicherheit bleibt niedrig, das Feld am sichtbaren Ende kommt als Knopf.
+   */
+  tipAlong(det, dets = []) {
+    const o = this.opts, D = DECISION, cur = this.curFine, ref = this.refFine, L = this.lenPrior;
+    if (!(o.alongMaxConf > 0) || det.conf > o.alongMaxConf || !o.tipNet || !cur || !ref || cur === ref || ref.w !== cur.w || ref.h !== cur.h || !(cur.w / this.w > 1.15)) return;
+    if (!det.far || det.hit.bounce || (det.model && det.model.used) || !L || L.list.length < o.lenMinDarts || !AT_OTHER.test((det.reasons || []).join('|'))) return;
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : 0), t0 = now(), mm = this.pxPerMm, C = TIP_CROP;
+    const dx = det.tipPx.x - det.far.x, dy = det.tipPx.y - det.far.y, l = Math.hypot(dx, dy);
+    if (!(l > 1)) return;
+    const u = { x: dx / l, y: dy / l };
+    // Pfeillänge bis P gegenüber der gelernten
+    const share = (P) => { const e = this.expectedDir(P.x, P.y); return e ? Math.hypot(P.x - det.far.x, P.y - det.far.y) / e.len / (L.v / 100) : NaN; };
+    // so weit (mm) vor der gemeldeten Spitze hat der Pfeil den Anteil f der gelernten Länge
+    const at = (f) => { let s = 0; while (s < 100 && share({ x: det.tipPx.x + u.x * s * mm, y: det.tipPx.y + u.y * s * mm }) < f) s++; return s; };
+    const lo = at(o.alongLen[0]), hi = at(o.alongLen[1]) + 40, mid = Math.max(at(1), o.alongMinMm) + 12, places = [];
+    for (let a = 0; a <= Math.min(hi, 88); a += o.alongStepMm) if (a >= lo) places.push(a);
+    places.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid));
+    const old = [...(this.segs || []).map((g) => g.tip), ...dets.filter((d) => d !== det).map((d) => d.tipPx)].map((p) => this.boardAt(p)), good = [];
+    let runs = 0, best = null;
+    for (const a of places) {
+      if (runs >= o.alongMax || (runs >= o.alongEmpty && !good.length)) break;
+      const q = this.tipNetAt({ x: det.tipPx.x + 0.5 + u.x * a * mm, y: det.tipPx.y + 0.5 + u.y * a * mm }, u);
+      if (!q) continue;
+      runs++;
+      const px = { x: q.P.x - 0.5, y: q.P.y - 0.5 }, b = this.boardAt(px), s = share(px);
+      if (!Number.isFinite(b.x) || q.pOut >= 0.5 || q.mass < o.alongMass || !(s >= o.alongLen[0] && s <= o.alongLen[1])) continue;
+      const fwd = ((px.x - det.tipPx.x) * u.x + (px.y - det.tipPx.y) * u.y) / mm;
+      if (fwd < o.alongMinMm || old.some((p) => Math.hypot(p.x - b.x, p.y - b.y) < D.tipOldMm)) continue;
+      let behind = 0, front = 0;
+      for (let t = 1; t <= 9; t++) if (widthBehind(q.strip, q.i, q.j, t * C.cellMm) > 0) behind++;
+      for (let t = 2; t <= 7; t++) if (widthBehind(q.strip, q.i, q.j, -t * C.cellMm) > 0) front++;
+      if (behind / 9 < o.alongBehind || front / 6 > o.alongFront) continue;
+      good.push({ px, P: q.P, b, mass: q.mass, fwd, share: s });
+      const near = good.filter((g) => Math.hypot(g.b.x - b.x, g.b.y - b.y) <= o.alongNearMm).sort((x, y) => y.mass - x.mass);
+      if (near.length >= o.alongAgree && near[0].mass >= D.tipMass) { best = near[0]; break; }
+    }
+    det.along = { found: !!best, runs, ms: now() - t0, label: null, mm: null, mass: null, share: null };
+    if (!best) return;
+    const hit = scoreAt(best.b.x, best.b.y);
+    Object.assign(det.along, { label: hit.label, mm: best.fwd, mass: best.mass, share: best.share });
+    if (hit.label === det.hit.label) return;
+    det.extraAlt = [det.hit.label];
+    det.detector = det.detector || { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
+    det.tipPx = best.px; det.tip = { x: best.P.x / this.w, y: best.P.y / this.h }; det.board = { x: best.b.x, y: best.b.y };
+    det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
+    det.reasons.push(`Spitzenmodell: Spitze ${Math.round(best.fwd)} mm weiter vorn, jenseits des anderen Pfeils`);
   }
 
   /** Spitze im feinen Bild nachmessen */

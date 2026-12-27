@@ -47,6 +47,9 @@ export const detRecord = (ev, tipModel = null) => ({
   detector: ev.detector ? { label: ev.detector.label, conf: ev.detector.conf, board: xy(ev.detector.board), tipPx: xy(ev.detector.tipPx) } : null,
   // Feld nach der gelernten Pfeillänge statt am sichtbaren Ende (seit v57): wie weit geschätzt, Anteil des Felds dort
   hiddenLen: ev.hiddenLen ? { mm: r2(ev.hiddenLen.mm), share: r2(ev.hiddenLen.share) } : null,
+  // Suche des Spitzenmodells jenseits eines steckenden Pfeils (seit v83): gefunden, Feld, wie weit vor der gemeldeten Spitze,
+  // Pfeillänge gegenüber der gelernten, Durchläufe und Rechenzeit (null: nicht gesucht)
+  along: ev.along ? { found: ev.along.found, label: ev.along.label, mm: r2(ev.along.mm), mass: r2(ev.along.mass), share: r2(ev.along.share), runs: ev.along.runs, ms: r2(ev.along.ms) } : null,
   // Rauschpegel der Auswertung (seit v65): Median der Differenz zum Bild davor in Helligkeitsstufen, auf Hundertstel
   noise: r2(ev.noise),
 });

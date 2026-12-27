@@ -67,6 +67,8 @@
   if (q.get('rand') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.oldTouchOff = 0.08; }
   // verdeckt=0: verdeckte Spitze wie bis v56 am sichtbaren Ende zählen, nicht nach der gelernten Pfeillänge (Vergleich, seit v57)
   if (q.get('verdeckt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.hiddenLenMaxConf = 0; }
+  // entlang=0: Spitzenmodell wie bis v82 nur an der gefundenen Spitze rechnen, nicht jenseits eines steckenden Pfeils (Vergleich, seit v83)
+  if (q.get('entlang') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.alongMaxConf = 0; }
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf, kein zweiter an der gefundenen Spitze (Vergleich, seit v58)
   if (q.get('zweimal') === '0') { const { DECISION } = await import('../js/vision/config.js'); DECISION.tipRepeatMm = 0; }
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)
