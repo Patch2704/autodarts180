@@ -2688,6 +2688,57 @@ const stressLog = [];
     ok(Object.values(bleibt).every((b) => b.calls <= 8), 'nie mehr als acht Durchläufe');
     eq([bleibt['wie bis v82'].calls, bleibt['mit 40 %'].calls, bleibt['kein anderer Pfeil im Weg'].calls], [0, 0, 0], 'rechnet gar nicht erst');
   });
+  // Faserhof (seit v85): Rund um den Einschlag sind die Fasern der Scheibe verschoben, auch wenn die Spitze hinter einem steckenden
+  // Pfeil liegt. Echte Fälle rviqv/3 (Export v70), 41hrl/3 und 4o70w/3 (v84): S20 hinter einem steckenden Pfeil, gezählt am
+  // sichtbaren Ende als S1 bzw. D20. Hier: Scheibe mit zufälligen Fasern, sichtbares Ende I, echte Spitze T, dazwischen und
+  // darüber ein 9 mm breiter steckender Pfeil. Der Hof (8 mm) schaut links und rechts von ihm hervor.
+  test('Faserhof: verdeckte Spitze nach den verschobenen Fasern der Scheibe, nie auf Miss, nur hinter einem Pfeil (seit v85)', () => {
+    const w = 540, h = 960, k = 3, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 });
+    const once = ({ I = { x: 30, y: 146 }, T = { x: 0, y: 126 }, hof = 0.12, conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], vorn = 'steckt', gelernt = 1, fasern = 24 } = {}, opts = {}) => {
+      const det = new DartDetector({ tipNet: null, ...opts }); det.setCalibration(cam.H, w, h);
+      const px = (b) => { const p = applyH(det.Hpx, b.x, b.y); return { x: p.x - 0.5, y: p.y - 0.5 }; }, i = px(I), t = px(T), mm = det.pxPerMm, D = Math.hypot(t.x - i.x, t.y - i.y), u = { x: (t.x - i.x) / D, y: (t.y - i.y) / D };
+      const am = (x, y) => [((x - i.x) * u.x + (y - i.y) * u.y) / mm, ((y - i.y) * u.x - (x - i.x) * u.y) / mm]; // mm längs und quer ab dem sichtbaren Ende
+      const front = (a, q) => a > 1 && a < D / mm + 14 && Math.abs(q) < 4.5, neu = (a, q) => a <= 0 && a > -60 && Math.abs(q) < 3;
+      // Fasern: feste Zufallszahlen je Bildpunkt; rund um die Spitze ist nachher ein Teil davon anders. Dazu Bildrauschen
+      const n = 460, X0 = Math.round((i.x + t.x) * 0.5 * k - n / 2), Y0 = Math.round((i.y + t.y) * 0.5 * k - n / 2);
+      const fine = (nachher) => {
+        const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d', { willReadFrequently: true }), img = x.createImageData(n, n), fest = mulberry32(5), anders = mulberry32(6), rausch = mulberry32(nachher ? 7 : 8);
+        x.fillStyle = 'rgb(200,196,186)'; x.fillRect(0, 0, w * k, h * k);
+        for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) {
+          const X = (xx + X0 + 0.5) / k - 0.5, Y = (yy + Y0 + 0.5) / k - 0.5, [a, q] = am(X, Y), r = Math.hypot(X - t.x, Y - t.y) / mm, f0 = fest(), f1 = anders(), wann = anders(), o = (yy * n + xx) * 4;
+          let v = 196 + fasern * ((nachher && wann < hof * Math.exp(-((r / 5) ** 2)) ? f1 : f0) - 0.5) + 2 * (rausch() - 0.5);
+          if (front(a, q) && !(vorn === 'fehlt' || (vorn === 'weg' && nachher))) v = 70; else if (nachher && neu(a, q)) v = 50;
+          img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255;
+        }
+        x.putImageData(img, X0, Y0); return { canvas: c, w: w * k, h: h * k };
+      };
+      det.curFine = fine(true); det.refFine = fine(false);
+      const grob = (mitVorn, mitNeu) => { const d = new Uint8ClampedArray(w * h * 4).fill(196); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [a, q] = am(x, y), v = mitVorn && front(a, q) ? 70 : mitNeu && neu(a, q) ? 50 : 196; d.fill(v, (y * w + x) * 4, (y * w + x) * 4 + 3); } return d; };
+      det.occ = new Uint8Array(w * h); const pixelList = [];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [a, q] = am(x, y); if (vorn !== 'fehlt' && front(a, q)) det.occ[y * w + x] = 1; else if (neu(a, q)) pixelList.push(y * w + x); }
+      det.dartsOnBoard = 1; det.visitStart = grob(false, false); det.refRaw = grob(vorn !== 'fehlt', false); det.pair = { cur: grob(vorn === 'steckt', true), T: { cx: w / 2, cy: h / 2, a: 0, b: 0, tx: 0, ty: 0 } };
+      const far = { x: i.x - u.x * 60 * mm, y: i.y - u.y * 60 * mm }, e = det.expectedDir(t.x, t.y), v = (100 * Math.hypot(t.x - far.x, t.y - far.y)) / e.len / gelernt;
+      det.lenPrior = { v, list: Array(6).fill(v) }; det.segs = [{ tip: { x: i.x + 90 * mm, y: i.y + 60 * mm }, far }];
+      const ev = { tipPx: i, far, board: det.boardAt(i), hit: scoreAt(I.x, I.y), conf, reasons: [...reasons], axis: { dir: u }, pixelList };
+      det.fibreCount(ev, [ev]);
+      const f = ev.fibre; return { r: `${ev.hit.label} ${Math.round(ev.conf * 100)}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, err: Math.hypot(ev.tipPx.x - t.x, ev.tipPx.y - t.y) / mm, f: f ? `${f.label} ${Math.round(f.p * 100)} %, ${f.mm} mm, Stärke ${f.gain.toFixed(1)}, Fasern ${f.tex.toFixed(1)} zu Rauschen ${f.noise.toFixed(1)}, ${Math.round(f.ms)} ms` : 'nicht gerechnet', D: D / mm };
+    };
+    const neu = once(), rand = { I: { x: 30, y: 150 }, T: { x: 0, y: 184 } };
+    const bleibt = {
+      'wie bis v84': once({}, { fibreMaxConf: 0 }), 'mit 50 %': once({ conf: 0.5 }), 'kein anderer Pfeil im Weg': once({ reasons: ['nahe am Draht'] }),
+      'Fasern unverändert': once({ hof: 0, gelernt: 1.6 }), 'Weg zur Stelle frei zu sehen': once({ vorn: 'fehlt' }), 'steckender Pfeil ist im selben Bild weg': once({ vorn: 'weg' }), 'keine Fasern zu sehen': once({ fasern: 0 }),
+    }, miss = once(rand);
+    stressLog.push('— Faserhof —', `neu: ${neu.r}, ${neu.err.toFixed(1)} mm neben der Spitze (${neu.D.toFixed(0)} mm hinter dem sichtbaren Ende); ${neu.f}`, Object.entries(bleibt).map(([a, b]) => `${a}: ${b.r} (${b.f})`).join('; '), `neben der Scheibe: ${miss.r} (${miss.f})`);
+    eq([scoreAt(30, 146).label, scoreAt(0, 126).label, scoreAt(rand.I.x, rand.I.y).label, scoreAt(rand.T.x, rand.T.y).label], ['S1', 'S20', 'S1', 'Miss'], 'Aufbau');
+    eq(neu.r, 'S20 5 Knopf S1', 'Feld an der verdeckten Spitze, Sicherheit bleibt niedrig, bisheriges Feld als Knopf');
+    ok(neu.err < 4, `Spitze ${neu.err.toFixed(1)} mm daneben`);
+    for (const [name, b] of Object.entries(bleibt)) eq(b.r, `S1 ${name === 'mit 50 %' ? 50 : 5}`, `${name}: bleibt wie bisher`);
+    ok(['wie bis v84', 'mit 50 %', 'kein anderer Pfeil im Weg'].every((n) => bleibt[n].f === 'nicht gerechnet'), 'rechnet gar nicht erst');
+    ok(once({ vorn: 'fehlt' }, { fibreOpenMm: 99 }).r.startsWith('S20 '), 'Probe: ein starker Hof am offen sichtbaren Weg würde ohne die Grenze zählen');
+    const glatt = once({ fasern: 0 }, { fibreTex: 0 }); stressLog.push(`ohne Fasern und ohne die Grenze dafür: ${glatt.r} (${glatt.f})`);
+    ok(glatt.r.startsWith('S20 '), `Probe: ohne sichtbare Fasern entschiede allein die Pfeillänge (${glatt.r})`);
+    ok(miss.f.startsWith('Miss '), `Probe: ohne die Regel wäre es ein Miss (${miss.f})`); eq(miss.r, 'S1 5', 'nie auf Miss');
+  });
 }
 
 // ---------- Handyformat (seit v74) ----------

@@ -214,6 +214,14 @@ export const DETECTOR = {
   alongFront: 0.5, // … und davor höchstens auf diesem (sonst geht der Pfeil weiter)
   alongEmpty: 5, // zeigen die ersten Durchläufe nichts, aufhören (jeder kostet am iPhone rund 90 ms) …
   alongMax: 8, // … und nie mehr als so viele
+  // Faserhof (seit v85, fibre.js): Spitze hinter einem steckenden Pfeil, Feld nach den verschobenen Fasern der Scheibe rund um den
+  // Einschlag und der gelernten Pfeillänge.
+  fibreMaxConf: 0.4, // nur bis zu dieser Sicherheit (0 = aus, wie bis v84, Vergleichsmessung `faser=0`)
+  fibreMinP: 0.7, // ab dieser Wahrscheinlichkeit zählt das Feld (0,6 und 0,8 waren an den Exporten v34–v84 fast gleich gut)
+  fibreBackMm: -3, // die wahrscheinlichste Stelle liegt höchstens so weit hinter dem sichtbaren Ende (dort wäre die Spitze zu sehen)
+  fibreOpenMm: 4, // so viel des Wegs dorthin darf frei zu sehen sein (echte Fälle höchstens 2,3 mm); sonst ist es der Hof eines Abprallers
+  fibreTex: 1.5, // so viel stärker als das Bildrauschen muss das feine Muster der Fasern sein (echte Bilder meist um 4, simulierte ohne Fasern höchstens 1,2)
+  fibreLenDarts: 6, // so viele sichere Pfeile müssen die Länge schon gezeigt haben, sonst zählen nur die Fasern
   // Zweiter neuer Pfeil in derselben Auswertung als eigener Fleck (seit v63): so länglich muss er sein, wenn er mindestens
   // secondMinConf sicher ist (bis v62 immer 3; echte Pfeile mit ihrem Flight liegen bei 2,4–3,0)
   secondMinElong: 2.2, // 3 = wie bis v62 (Vergleichsmessung `zweiter=0`)

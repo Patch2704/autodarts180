@@ -130,6 +130,7 @@
   if (q.get('entlang') === '0') (await imp('js/vision/config.js')).DETECTOR.alongMaxConf = 0;
   // dahinter=0: Spitzenmodell darf die Spitze wie bis v83 auch weit hinter die erkannte legen (Vergleich, seit v84)
   if (q.get('dahinter') === '0') (await imp('js/vision/config.js')).DETECTOR.tipBackMm = 0;
+  if (q.get('faser') === '0') (await imp('js/vision/config.js')).DETECTOR.fibreMaxConf = 0;
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf (Vergleich, seit v58)
   if (q.get('zweimal') === '0') (await imp('js/vision/config.js')).DECISION.tipRepeatMm = 0;
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)

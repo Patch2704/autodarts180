@@ -9,12 +9,13 @@ import { scoreAt, R } from '../core/board.js';
 import { DETECTOR, DECISION } from './config.js';
 import { TIP_CROP, cropFrame, fromCell, toCell, sampleFromImage, widthBehind } from './tipcrop.js';
 import { tipFromLogits } from './tipnet.js';
+import { fibreMap, fibreField } from './fibre.js';
 
 // Schwellwerte: js/vision/config.js
 const DEFAULTS = DETECTOR;
 const { wireNear: WIRE_NEAR, wireDirect: WIRE_DIRECT, fieldWeight: FIELD_W } = DECISION;
 
-// Grund: Das sichtbare Ende eines neuen Pfeils liegt an einem steckenden (hiddenLenCount, tipAlong)
+// Grund: Das sichtbare Ende eines neuen Pfeils liegt an einem steckenden (hiddenLenCount, tipAlong, fibreCount)
 const AT_OTHER = /an einem anderen Pfeil|von anderem Pfeil verdeckt|grenzt an anderen Pfeil|hinter einem anderen Pfeil/;
 const MAX_SHIFT = 3; // maximal ausgeglichene Bildverschiebung (px) durch Wackeln des Stativs
 
@@ -1659,6 +1660,43 @@ export class DartDetector {
     det.reasons.push(`Spitze verdeckt: Feld nach der gelernten Pfeillänge (${Math.round(est.mm)} mm weiter)`);
   }
 
+  /**
+   * Faserhof (seit v85, fibre.js): Endet ein unsicherer neuer Pfeil (bis fibreMaxConf) an einem anderen, ist seine Spitze
+   * meist verdeckt. Rund um den Einschlag sind aber die Fasern der Scheibe verschoben, und das ist links und rechts des
+   * vorderen Pfeils zu sehen. Zusammen mit der gelernten Pfeillänge ergibt das je Feld eine Wahrscheinlichkeit; ab
+   * fibreMinP zählt das Feld. Nie auf Miss: Neben der Scheibe gibt es keine Fasern, ein fehlender Hof sagt dort nichts.
+   * Die Sicherheit bleibt niedrig, das bisherige Feld kommt als Knopf. dets: alle neuen Pfeile dieses Bilds.
+   * Liefert true, wenn das Feld damit geändert ist.
+   */
+  fibreCount(det, dets = []) {
+    const o = this.opts, cur = this.curFine, ref = this.refFine;
+    if (!(o.fibreMaxConf > 0) || det.conf > o.fibreMaxConf || !cur || !ref || cur === ref || ref.w !== cur.w || ref.h !== cur.h || !(cur.w / this.w > 1.15)) return false;
+    if ((det.along && det.along.found) || !det.far || !det.axis || !det.axis.dir || !this.pair || !this.pair.T || !AT_OTHER.test((det.reasons || []).join('|'))) return false;
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : 0), t0 = now(), mm = this.pxPerMm, u = det.axis.dir, tip = det.tipPx, raw = (i) => (i ? rawOf.get(i) || i : null);
+    const others = dets.filter((d) => d !== det), Z = fibreMap({ cur, ref, w: this.w, h: this.h, T: this.pair.T, tip, u, mm, occ: this.occ, start: this.dartsOnBoard > 0 ? raw(this.visitStart) : null, prev: this.refRaw, now: raw(this.pair.cur), own: dets.map((d) => d.pixelList) });
+    if (!Z) return false;
+    const at = (a, q) => ({ x: tip.x + (u.x * a - u.y * q) * mm, y: tip.y + (u.y * a + u.x * q) * mm });
+    const oldTips = [...(this.segs || []).map((g) => g.tip), ...others.map((d) => d.tipPx)].map((p) => [((p.x - tip.x) * u.x + (p.y - tip.y) * u.y) / mm, ((p.y - tip.y) * u.x - (p.x - tip.x) * u.y) / mm]);
+    // Pfeillänge bis zur Stelle a gegenüber der gelernten
+    const L = this.lenPrior, share = L && L.list.length >= o.fibreLenDarts ? (a) => { const p = at(a, 0), e = this.expectedDir(p.x, p.y); return e ? Math.hypot(p.x - det.far.x, p.y - det.far.y) / e.len / (L.v / 100) : null; } : null;
+    const field = (a, q) => { const b = this.boardAt(at(a, q)); return Number.isFinite(b.x) ? scoreAt(b.x, b.y).label : '-'; };
+    const r = fibreField(Z, { oldTips, label: field, share });
+    if (!r) return false;
+    det.fibre = { label: r.label, p: r.p, mm: r.a, gain: r.gain, seen: r.seen, open: r.open, tex: Z.tex, noise: Z.noise, ms: now() - t0, used: false };
+    // Ohne sichtbare Fasern (unscharf, verrauscht, glatter Grund) entschiede allein die Pfeillänge, und die rät zu oft falsch
+    if (!(Z.tex >= o.fibreTex * Z.noise)) return false;
+    // Bleibt es beim Feld am sichtbaren Ende, entscheidet wie bis v84 die gelernte Pfeillänge (hiddenLenCount)
+    if (r.p < o.fibreMinP || r.label === 'Miss' || r.label === '-' || r.at < o.fibreBackMm || r.open > o.fibreOpenMm || r.label === det.hit.label) return false;
+    const px = at(r.a, r.q), b = this.boardAt(px), hit = scoreAt(b.x, b.y);
+    det.extraAlt = [det.hit.label];
+    det.detector = det.detector || { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
+    det.tipPx = px; det.tip = { x: (px.x + 0.5) / this.w, y: (px.y + 0.5) / this.h }; det.board = { x: b.x, y: b.y };
+    det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
+    det.fibre.used = true;
+    det.reasons.push(`Spitze verdeckt: Feld nach den verschobenen Fasern der Scheibe (${Math.round(r.a)} mm weiter)`);
+    return true;
+  }
+
   /** Bild der leeren Scheibe (Original) zum Merken über einen Neustart der Kamera hinweg */
   emptySnapshot() {
     if (!this.emptyRef || this.dartsOnBoard > 0) return null;
@@ -1795,7 +1833,7 @@ export class DartDetector {
     }
     this.movingCount = 0;
     this.takeFine();
-    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det, true); this.tipAlong(det, dets); this.hiddenLenCount(det); }
+    for (const det of dets) { this.refineFine(det); this.tipNetCheck(det, { newDart: true }); this.wireFree(det, true); this.tipAlong(det, dets); if (!this.fibreCount(det, dets)) this.hiddenLenCount(det); }
     this.lastRefBefore = this.ref; this.lastRawBefore = this.refRaw; this.lastFineBefore = this.refFine;
     this.ref = data; this.refRaw = raw; this.refFine = this.curFine;
     this.status = 'bereit';

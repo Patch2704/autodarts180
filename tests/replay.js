@@ -79,7 +79,8 @@ function virtualFine(bmp, f, W, H, coarse = null) {
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
   if (coarse) { const c = mk(coarse.width, coarse.height); c.getContext('2d').putImageData(coarse, 0, 0); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, W, H); }
   g.drawImage(bmp, f.x, f.y, f.s, f.s);
-  return { canvas, w: W, h: H };
+  // area (seit v85): nur dieser Ausschnitt ist wirklich feines Bild; der Faserhof (fibre.js) braucht echte Fasern
+  return { canvas, w: W, h: H, area: { x: f.x, y: f.y, w: f.s, h: f.s } };
 }
 
 async function decodeJpeg(bytes, w, h) {
