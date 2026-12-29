@@ -219,6 +219,7 @@ export const DETECTOR = {
   fibreMaxConf: 0.4, // nur bis zu dieser Sicherheit (0 = aus, wie bis v84, Vergleichsmessung `faser=0`)
   fibreMinP: 0.7, // ab dieser Wahrscheinlichkeit zählt das Feld (0,6 und 0,8 waren an den Exporten v34–v84 fast gleich gut)
   fibreBackMm: -3, // die wahrscheinlichste Stelle liegt höchstens so weit hinter dem sichtbaren Ende (dort wäre die Spitze zu sehen)
+  fibreFromEnd: true, // … gezählt ab dem erkannten Ende, auch wenn das Spitzenmodell die Spitze darüber hinaus gesetzt hat (seit v86; false = ab dem Modellpunkt wie in v85, `faserende=0`)
   fibreOpenMm: 4, // so viel des Wegs dorthin darf frei zu sehen sein (echte Fälle höchstens 2,3 mm); sonst ist es der Hof eines Abprallers
   fibreTex: 1.5, // so viel stärker als das Bildrauschen muss das feine Muster der Fasern sein (echte Bilder meist um 4, simulierte ohne Fasern höchstens 1,2)
   fibreLenDarts: 6, // so viele sichere Pfeile müssen die Länge schon gezeigt haben, sonst zählen nur die Fasern

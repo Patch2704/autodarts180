@@ -52,7 +52,7 @@ export const detRecord = (ev, tipModel = null) => ({
   // Pfeillänge gegenüber der gelernten, Durchläufe und Rechenzeit (null: nicht gesucht)
   along: ev.along ? { found: ev.along.found, label: ev.along.label, mm: r2(ev.along.mm), mass: r2(ev.along.mass), share: r2(ev.along.share), runs: ev.along.runs, ms: r2(ev.along.ms) } : null,
   // seit v85: Feld nach den verschobenen Fasern rund um die verdeckte Spitze (used: hat das Feld bestimmt)
-  fibre: ev.fibre ? { label: ev.fibre.label, p: r2(ev.fibre.p), mm: r2(ev.fibre.mm), gain: r2(ev.fibre.gain), seen: r2(ev.fibre.seen), open: r2(ev.fibre.open), tex: r2(ev.fibre.tex), noise: r2(ev.fibre.noise), used: ev.fibre.used, ms: r2(ev.fibre.ms) } : null,
+  fibre: ev.fibre ? { label: ev.fibre.label, p: r2(ev.fibre.p), mm: r2(ev.fibre.mm), at: r2(ev.fibre.at), end: r2(ev.fibre.end), gain: r2(ev.fibre.gain), seen: r2(ev.fibre.seen), open: r2(ev.fibre.open), tex: r2(ev.fibre.tex), noise: r2(ev.fibre.noise), used: ev.fibre.used, ms: r2(ev.fibre.ms) } : null,
   // Rauschpegel der Auswertung (seit v65): Median der Differenz zum Bild davor in Helligkeitsstufen, auf Hundertstel
   noise: r2(ev.noise),
 });

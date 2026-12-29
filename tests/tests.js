@@ -2694,11 +2694,11 @@ const stressLog = [];
   // darüber ein 9 mm breiter steckender Pfeil. Der Hof (8 mm) schaut links und rechts von ihm hervor.
   test('Faserhof: verdeckte Spitze nach den verschobenen Fasern der Scheibe, nie auf Miss, nur hinter einem Pfeil (seit v85)', () => {
     const w = 540, h = 960, k = 3, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 });
-    const once = ({ I = { x: 30, y: 146 }, T = { x: 0, y: 126 }, hof = 0.12, conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], vorn = 'steckt', gelernt = 1, fasern = 24 } = {}, opts = {}) => {
+    const once = ({ I = { x: 30, y: 146 }, T = { x: 0, y: 126 }, hof = 0.12, conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], vorn = 'steckt', gelernt = 1, fasern = 24, breit = 4.5, modell = null } = {}, opts = {}) => {
       const det = new DartDetector({ tipNet: null, ...opts }); det.setCalibration(cam.H, w, h);
       const px = (b) => { const p = applyH(det.Hpx, b.x, b.y); return { x: p.x - 0.5, y: p.y - 0.5 }; }, i = px(I), t = px(T), mm = det.pxPerMm, D = Math.hypot(t.x - i.x, t.y - i.y), u = { x: (t.x - i.x) / D, y: (t.y - i.y) / D };
       const am = (x, y) => [((x - i.x) * u.x + (y - i.y) * u.y) / mm, ((y - i.y) * u.x - (x - i.x) * u.y) / mm]; // mm längs und quer ab dem sichtbaren Ende
-      const front = (a, q) => a > 1 && a < D / mm + 14 && Math.abs(q) < 4.5, neu = (a, q) => a <= 0 && a > -60 && Math.abs(q) < 3;
+      const front = (a, q) => a > 1 && a < D / mm + 14 && Math.abs(q) < breit, neu = (a, q) => a <= 0 && a > -60 && Math.abs(q) < 3;
       // Fasern: feste Zufallszahlen je Bildpunkt; rund um die Spitze ist nachher ein Teil davon anders. Dazu Bildrauschen
       const n = 460, X0 = Math.round((i.x + t.x) * 0.5 * k - n / 2), Y0 = Math.round((i.y + t.y) * 0.5 * k - n / 2);
       const fine = (nachher) => {
@@ -2720,6 +2720,10 @@ const stressLog = [];
       const far = { x: i.x - u.x * 60 * mm, y: i.y - u.y * 60 * mm }, e = det.expectedDir(t.x, t.y), v = (100 * Math.hypot(t.x - far.x, t.y - far.y)) / e.len / gelernt;
       det.lenPrior = { v, list: Array(6).fill(v) }; det.segs = [{ tip: { x: i.x + 90 * mm, y: i.y + 60 * mm }, far }];
       const ev = { tipPx: i, far, board: det.boardAt(i), hit: scoreAt(I.x, I.y), conf, reasons: [...reasons], axis: { dir: u }, pixelList };
+      // Spitzenmodell: Punkt „weiter“ mm über die echte Spitze hinaus, erkanntes Ende „ende“ mm vor diesem Punkt (null: nicht vom Modell)
+      if (modell) { const m = { x: t.x + u.x * modell.weiter * mm, y: t.y + u.y * modell.weiter * mm }, b = det.boardAt(m);
+        if (modell.ende != null) ev.detector = { tipPx: { x: m.x - u.x * modell.ende * mm, y: m.y - u.y * modell.ende * mm }, label: ev.hit.label, conf };
+        Object.assign(ev, { tipPx: m, board: b, hit: scoreAt(b.x, b.y) }); }
       det.fibreCount(ev, [ev]);
       const f = ev.fibre; return { r: `${ev.hit.label} ${Math.round(ev.conf * 100)}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, err: Math.hypot(ev.tipPx.x - t.x, ev.tipPx.y - t.y) / mm, f: f ? `${f.label} ${Math.round(f.p * 100)} %, ${f.mm} mm, Stärke ${f.gain.toFixed(1)}, Fasern ${f.tex.toFixed(1)} zu Rauschen ${f.noise.toFixed(1)}, ${Math.round(f.ms)} ms` : 'nicht gerechnet', D: D / mm };
     };
@@ -2738,6 +2742,12 @@ const stressLog = [];
     const glatt = once({ fasern: 0 }, { fibreTex: 0 }); stressLog.push(`ohne Fasern und ohne die Grenze dafür: ${glatt.r} (${glatt.f})`);
     ok(glatt.r.startsWith('S20 '), `Probe: ohne sichtbare Fasern entschiede allein die Pfeillänge (${glatt.r})`);
     ok(miss.f.startsWith('Miss '), `Probe: ohne die Regel wäre es ein Miss (${miss.f})`); eq(miss.r, 'S1 5', 'nie auf Miss');
+    // seit v86: Das Spitzenmodell hat die Spitze zu weit gesetzt, über den Draht ins S20 (echter Export v85, spfij/2). Die
+    // Fasern zeigen zwischen dem erkannten Ende und dem Punkt des Modells S1. Mehr als 3 mm hinter dem erkannten Ende gilt die Stelle nicht.
+    const T1 = { x: 26.8, y: 143.9 }, weit = { T: T1, conf: 0.39, hof: 1.6, breit: 3.3, modell: { weiter: 7, ende: 10.8 } }, m = once(weit), m85 = once(weit, { fibreFromEnd: false }), nah = once({ ...weit, modell: { weiter: 7, ende: 0.5 } }), ohne = once({ ...weit, modell: { weiter: 7 } });
+    stressLog.push(`Modell 7 mm zu weit: neu ${m.r}, ${m.err.toFixed(1)} mm neben der Spitze (${m.f}); wie v85 ${m85.r}; erkanntes Ende nur 0,5 mm davor ${nah.r}; Punkt nicht vom Modell ${ohne.r}`);
+    eq([scoreAt(T1.x, T1.y).label, m.r, m85.r, nah.r, ohne.r], ['S1', 'S1 39 Knopf S20', 'S20 39', 'S20 39', 'S20 39'], 'Modell zu weit: Grenze ab dem erkannten Ende');
+    ok(m.err < 4, `Spitze ${m.err.toFixed(1)} mm daneben`);
   });
 }
 

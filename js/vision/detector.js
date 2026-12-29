@@ -1666,6 +1666,8 @@ export class DartDetector {
    * vorderen Pfeils zu sehen. Zusammen mit der gelernten Pfeillänge ergibt das je Feld eine Wahrscheinlichkeit; ab
    * fibreMinP zählt das Feld. Nie auf Miss: Neben der Scheibe gibt es keine Fasern, ein fehlender Hof sagt dort nichts.
    * Die Sicherheit bleibt niedrig, das bisherige Feld kommt als Knopf. dets: alle neuen Pfeile dieses Bilds.
+   * Seit v86 zählt fibreBackMm ab dem erkannten Ende, wenn das Spitzenmodell die Spitze darüber hinaus gesetzt hat: Dazwischen
+   * ist sie verdeckt und kann dort stecken (echter Export v85, spfij/2: Erkennung S1, Modell 9 mm weiter S20, Fasern S1).
    * Liefert true, wenn das Feld damit geändert ist.
    */
   fibreCount(det, dets = []) {
@@ -1682,18 +1684,20 @@ export class DartDetector {
     const field = (a, q) => { const b = this.boardAt(at(a, q)); return Number.isFinite(b.x) ? scoreAt(b.x, b.y).label : '-'; };
     const r = fibreField(Z, { oldTips, label: field, share });
     if (!r) return false;
-    det.fibre = { label: r.label, p: r.p, mm: r.a, gain: r.gain, seen: r.seen, open: r.open, tex: Z.tex, noise: Z.noise, ms: now() - t0, used: false };
+    // Erkanntes Ende, von der gezählten Spitze aus (mm, negativ: dahinter; 0, wenn das Modell sie nicht darüber hinaus gesetzt hat)
+    const seen = o.fibreFromEnd && det.detector ? det.detector.tipPx : tip, end = Math.min(0, ((seen.x - tip.x) * u.x + (seen.y - tip.y) * u.y) / mm);
+    det.fibre = { label: r.label, p: r.p, mm: r.a, at: r.at, end, gain: r.gain, seen: r.seen, open: r.open, tex: Z.tex, noise: Z.noise, ms: now() - t0, used: false };
     // Ohne sichtbare Fasern (unscharf, verrauscht, glatter Grund) entschiede allein die Pfeillänge, und die rät zu oft falsch
     if (!(Z.tex >= o.fibreTex * Z.noise)) return false;
     // Bleibt es beim Feld am sichtbaren Ende, entscheidet wie bis v84 die gelernte Pfeillänge (hiddenLenCount)
-    if (r.p < o.fibreMinP || r.label === 'Miss' || r.label === '-' || r.at < o.fibreBackMm || r.open > o.fibreOpenMm || r.label === det.hit.label) return false;
+    if (r.p < o.fibreMinP || r.label === 'Miss' || r.label === '-' || r.at < end + o.fibreBackMm || r.open > o.fibreOpenMm || r.label === det.hit.label) return false;
     const px = at(r.a, r.q), b = this.boardAt(px), hit = scoreAt(b.x, b.y);
     det.extraAlt = [det.hit.label];
     det.detector = det.detector || { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
     det.tipPx = px; det.tip = { x: (px.x + 0.5) / this.w, y: (px.y + 0.5) / this.h }; det.board = { x: b.x, y: b.y };
     det.hit = { seg: hit.seg, mult: hit.mult, score: hit.score, label: hit.label, wireDist: hit.wireDist, r: hit.r };
     det.fibre.used = true;
-    det.reasons.push(`Spitze verdeckt: Feld nach den verschobenen Fasern der Scheibe (${Math.round(r.a)} mm weiter)`);
+    det.reasons.push(`Spitze verdeckt: Feld nach den verschobenen Fasern der Scheibe (${Math.abs(Math.round(r.a))} mm ${r.a < 0 ? 'dahinter' : 'weiter'})`);
     return true;
   }
 
