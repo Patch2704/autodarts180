@@ -1924,6 +1924,40 @@ export class DartDetector {
   }
 
   /**
+   * Hat sich jeder Draht zwischen zwei Punkten verändert (seit v87)? Geht vom Punkt des Spitzenmodells (a) zur erkannten Spitze (b),
+   * misst an jeder Feldgrenze dazwischen den Draht (wireChange) und liefert den am wenigsten veränderten: share = Änderung als
+   * Anteil vom Weiß der Scheibe, mm = Abstand von a, rest = Strecke hinter dem letzten Draht bis b. Gemessen wird auf dem Draht und gleich dahinter (tipWireFar), es zählt der
+   * kleinere Wert: Der Pfeil muss über den Draht hinausreichen und darf ihn nicht nur berühren. Grenzen unter steckenden
+   * Pfeilen zählen nicht; null: nichts zu messen.
+   */
+  wireBetween(a, b) {
+    const cur = this.curFine, ref = this.refFine, L = Math.hypot(b.x - a.x, b.y - a.y), step = 0.1 * this.pxPerMm;
+    if (!cur || !ref || cur === ref || !this.refImg || !(L > step)) return null;
+    const T = (this.pair && this.pair.T) || null, k = cur.w / this.w, n = Math.min(1000, Math.ceil(L / step)), field = (q) => { const s = scoreAt(q.x, q.y); return { seg: s.seg, mult: s.mult, label: s.label }; };
+    const b0 = this.boardAt(a); if (!Number.isFinite(b0.x)) return null;
+    let last = field(b0), out = null, rest = 0;
+    for (let i = 1; i <= n; i++) {
+      const X = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }, B = this.boardAt(X); if (!Number.isFinite(B.x)) return null;
+      const f = field(B), before = last; last = f;
+      if (f.label !== before.label) rest = L - (L * i) / n;
+      if (f.label === before.label || this.isOcc(X)) continue;
+      const px = this.boardAt({ x: X.x + 1, y: X.y }), py = this.boardAt({ x: X.x, y: X.y + 1 }), m = [px.x - B.x, py.x - B.x, px.y - B.y, py.y - B.y], d = m[0] * m[3] - m[1] * m[2];
+      if (!(Math.abs(d) > 1e-6)) continue;
+      const rad = Math.hypot(B.x, B.y), ring = f.mult !== before.mult || f.seg === 0 || before.seg === 0 || f.seg === 25 || before.seg === 25;
+      // Punkt auf der Scheibe → Bild (örtlich linear); längs heißt am Ring entlang bzw. auf dem Draht zwischen zwei Feldern nach außen
+      const at = (x, y) => ({ x: X.x + (m[3] * (x - B.x) - m[1] * (y - B.y)) / d, y: X.y + (m[0] * (y - B.y) - m[2] * (x - B.x)) / d });
+      const ang = Math.atan2(B.x, B.y), wire = ring ? [R.DBULL, R.SBULL, R.TRIPLE_IN, R.TRIPLE_OUT, R.DOUBLE_IN, R.DOUBLE_OUT].reduce((p, q) => (Math.abs(q - rad) < Math.abs(p - rad) ? q : p)) : ((Math.round(((ang * 180) / Math.PI - 9) / 18) * 18 + 9) * Math.PI) / 180;
+      const P = ring ? (along, cross) => at((wire + cross) * Math.sin(ang + along / wire), (wire + cross) * Math.cos(ang + along / wire)) : (along, cross) => at((rad + along) * Math.sin(wire) + cross * Math.cos(wire), (rad + along) * Math.cos(wire) - cross * Math.sin(wire));
+      const cr = (q) => (ring ? Math.hypot(q.x, q.y) : q.x * Math.cos(wire) - q.y * Math.sin(wire)), to = cr(this.boardAt({ x: X.x + (b.x - a.x) / L, y: X.y + (b.y - a.y) / L })) < cr(B) ? -1 : 1;
+      const c = wireChange({ cur, ref, k, T, P }), far = wireChange({ cur, ref, k, T, P: (along, cross) => P(along, cross + to * this.opts.tipWireFar) });
+      if (c === null || far === null) continue;
+      const share = Math.min(c, far) / this.whiteLevel(this.refImg);
+      if (!out || share < out.share) out = { share, mm: (L * i) / n / this.pxPerMm };
+    }
+    return out && { ...out, rest: rest / this.pxPerMm };
+  }
+
+  /**
    * Eigenes Spitzenmodell (js/vision/tipnet.js, seit v39): Streifen aus dem feinen Bild jetzt und davor um die gefundene
    * Spitze (js/vision/tipcrop.js), Abgleich mit der Erkennung. Nur mit feinem Bild und geladenem Modell (opts.tipNet);
    * sonst bleibt alles wie bisher. Gleiches Feld oder Modell unsicher: keine Änderung. Modell sicher, anderes Feld,
@@ -1993,7 +2027,10 @@ export class DartDetector {
     const o = this.opts, wide = r.width.slice().sort((x, y) => x - y)[1];
     det.model.barrel = o.barrelTipMm > 0 && r.behind >= o.barrelBackMm && (wide >= o.barrelTipMm || (wide >= o.barrelThinMm && r.front >= o.barrelFront));
     det.model.back = newDart && o.tipBackMm > 0 && r.behind >= o.tipBackMm && r.front >= o.tipBackFront;
-    if (det.model.barrel || det.model.back) { det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
+    // Verdeckt der Pfeil den Draht zwischen beiden Punkten (seit v87), reicht er darüber hinaus: auch dann zählt die Erkennung
+    const wire = newDart && o.tipWireShare > 0 && !det.model.barrel && !det.model.back && r.behind > 0 && dMm >= o.tipWireMm ? this.wireBetween(px, det.tipPx) : null;
+    if (wire) det.model.wire = { ...wire, hides: wire.share >= o.tipWireShare && wire.rest >= o.tipWireRest };
+    if (det.model.barrel || det.model.back || (wire && det.model.wire.hides)) { det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
     det.extraAlt = [det.hit.label];
     det.detector = { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
     det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };

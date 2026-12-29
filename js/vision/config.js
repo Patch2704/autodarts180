@@ -254,6 +254,15 @@ export const DETECTOR = {
   // bei 17 mm (2dhu9/2, vom Nutzer stehen gelassen) und 15 mm (gts1b/3).
   tipBackMm: 20, // 0 = wie bis v83 (Vergleichsmessung `dahinter=0`)
   tipBackFront: 0.1,
+  // Draht zwischen dem Punkt des Spitzenmodells und der erkannten Spitze (seit v87; Export v86, em7bl/3: Erkennung 25 mit 100 %,
+  // Modell Bull, 6 mm dahinter, ebenso pu8w7/3 aus v77: D4 als Miss): Verdeckt der neue Pfeil den Draht dazwischen, reicht er
+  // darüber hinaus, und beim Wurf zählt die Erkennung. Steckt er wirklich davor, ist der Draht noch zu sehen. Erst ab tipWireMm
+  // Abstand der beiden Punkte: Darunter liegt der Draht direkt an der Spitze und ist auch sonst halb verdeckt (i0zrp/2, 2,0 mm).
+  // Gemessen an den Exporten v34–v86: Modell zu Recht höchstens 0,12 (23 Pfeile), Erkennung zu Recht mindestens 0,31.
+  tipWireShare: 0.2, // so stark muss sich der Draht verändert haben (Anteil vom Weiß der Scheibe; 0 = aus, wie bis v86, `drahtdeckt=0`)
+  tipWireMm: 2.5,
+  tipWireRest: 1.5, // so weit muss die erkannte Spitze hinter dem Draht liegen (mm); direkt dahinter steckt der Pfeil oft noch davor (rod3r/3, Export v52, T5)
+  tipWireFar: 0.8, // auch so weit hinter der Drahtmitte (mm): Endet der Stift genau am Draht, verdeckt er nur dessen Rand (37zfk/2, Export v84, S19)
   secondBarrelElong: 5, // nur das Barrel sichtbar, Flight hängt am ersten Pfeil: so länglich muss es sein (0 = nie, wie bis v62)
   // Zwei neue Pfeile dicht nebeneinander (seit v42, nur wenn die Suche wie bis v41 nichts findet): Querprofil entlang des
   // vorderen Barrels, wenn es höchstens so viel Grad von der Linie Spitze → Flight-Ende abweicht (mehr = eher kein Barrel) …

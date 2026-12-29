@@ -2625,13 +2625,64 @@ const stressLog = [];
   // Ist zwischen beiden Punkten nichts Neues, hat das Modell recht (Reihe 6001: S9, die Erkennung lag am Ende des Schattens).
   test('Spitzenmodell: liegt sein Punkt weit hinter der erkannten Spitze, zählt die Erkennung, wenn der Pfeil davor weitergeht (seit v84)', () => {
     const F = { '37 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 37, y: 103 }, '24 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 24, y: 103 }, '37 mm dahinter, dazwischen nichts': { b: 2.6, s: 0, d: 37, y: 103 }, '16 mm dahinter': { b: 2.6, s: 2.2, d: 16, y: 103 } }, nachher = { b: 2.6, s: 2.2, d: 37, y: 103 };
-    const neu = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true })), alt = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, { tipBackMm: 0 }));
+    const ohneDraht = { tipWireShare: 0 }, neu = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, ohneDraht)), alt = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, { ...ohneDraht, tipBackMm: 0 }));
     stressLog.push('— Spitzenmodell weit hinter der Spitze —', Object.keys(F).map((n, i) => `${n}: bis v83 ${alt[i]}, neu ${neu[i]}`).join('; '));
     eq([103, 66, 79, 87].map((y) => scoreAt(0, y).label), ['T20', 'S20', 'S20', 'S20'], 'Aufbau');
     ok(alt.every((r) => r.startsWith('S20 ')), `Probe: bis v83 zählte immer das Modell (${alt.join(' | ')})`);
     eq(neu.slice(0, 2), Array(2).fill('T20 95 weit Knopf S20'), 'ab 20 mm: die Erkennung zählt, das Feld des Modells ist ein Knopf');
     eq(neu.slice(2), alt.slice(2), 'dazwischen nichts Neues bzw. 16 mm dahinter: das Modell zählt wie bisher');
     eq(modellDahinter(nachher), alt[0], 'Nachwerten nach dem Ziehen: das Modell zählt wie bisher');
+  });
+  // Draht zwischen beiden Punkten verdeckt (seit v87): Echte Fälle em7bl/3 (Export v86: 25 mit 100 %, das Modell machte Bull daraus)
+  // und pu8w7/3 (v77: D4 als Miss). Ersatzmodell: antwortet vorn an der Stelle a. Der Pfeil endet entweder an der erkannten Spitze b
+  // (er verdeckt den Draht dazwischen) oder schon bei a (der Draht ist frei, das Modell hat recht). Pfeil 3,3 mm breit, also schmaler
+  // als die Regel fürs Barrelende verlangt.
+  const modellVorDraht = ({ a, b, bis, newDart = true, steckt = false }, opts = {}) => {
+    const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5;
+    const n = Math.hypot(b.x - a.x, b.y - a.y), u = { x: (b.x - a.x) / n, y: (b.y - a.y) / n }; let calls = 0;
+    const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - n / C.cellMm)] = Math.log(0.99); return out; } };
+    const det = new DartDetector({ tipNet: stub, ...opts });
+    det.setCalibration(cam.H, w, h);
+    const fine = (mit) => {
+      const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d'), P = (r, g) => { const p = applyH(det.Hpx, r * Math.sin(g), r * Math.cos(g)); return [p.x * k, p.y * k]; };
+      x.fillStyle = 'rgb(60,60,60)'; x.fillRect(0, 0, w * k, h * k); x.strokeStyle = 'rgb(200,200,200)'; x.lineWidth = 2.6;
+      for (const r of [6.35, 15.9, 99, 107, 162, 170]) { x.beginPath(); for (let q = 0; q <= 240; q++) x.lineTo(...P(r, (q * Math.PI) / 120)); x.stroke(); }
+      for (let q = 0; q < 20; q++) { x.beginPath(); x.moveTo(...P(15.9, ((q * 18 + 9) * Math.PI) / 180)); x.lineTo(...P(170, ((q * 18 + 9) * Math.PI) / 180)); x.stroke(); }
+      if (mit) { x.fillStyle = 'rgb(140,142,146)'; x.beginPath(); for (const [m, q] of [[-60, -1.65], [-60, 1.65], [bis, 1.65], [bis, -1.65]]) { const p = applyH(det.Hpx, a.x + u.x * m - u.y * q, a.y + u.y * m + u.x * q); x.lineTo(p.x * k, p.y * k); } x.fill(); }
+      return { canvas: c, w: w * k, h: h * k };
+    };
+    const px = (q) => { const p = applyH(det.Hpx, q.x, q.y); return { x: p.x - 0.5, y: p.y - 0.5 }; }, tipPx = px(b);
+    det.curFine = fine(true); det.refFine = fine(false); det.pair = null; det.refImg = new Uint8ClampedArray(w * h * 4).fill(200);
+    if (steckt) { det.occ = new Uint8Array(w * h).fill(1); }
+    const ev = { tipPx, far: px({ x: a.x - u.x * 60, y: a.y - u.y * 60 }), board: det.boardAt(tipPx), hit: scoreAt(b.x, b.y), conf: 1, reasons: [], axis: { fineConfirm: true } };
+    det.tipNetCheck(ev, { newDart });
+    const m = ev.model;
+    return { txt: `${ev.hit.label} ${Math.round(ev.conf * 100)}${m.wire && m.wire.hides ? ' Draht' : ''}${m.barrel || m.back ? ' andere Regel' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, share: m.wire ? m.wire.share : null };
+  };
+  test('Spitzenmodell: verdeckt der Pfeil den Draht vor seinem Punkt, zählt die Erkennung (seit v87)', () => {
+    const wie = (x0, y0, x1, y1) => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, bis: Math.hypot(x1 - x0, y1 - y0) }), frei = (f) => ({ ...f, bis: 0 });
+    // Wie 37zfk/2 (Export v84, S19 stimmt): Der Stift endet mitten auf dem Draht, verdeckt also nur dessen Rand
+    const rand = (f) => { const n = f.bis, at = (m) => scoreAt(f.a.x + ((f.b.x - f.a.x) * m) / n, f.a.y + ((f.b.y - f.a.y) * m) / n).label; let m = 0; while (at(m) === at(0)) m += 0.05; return { ...f, bis: m + 0.3 }; };
+    const F = { 'Bull/25 (em7bl)': wie(-4.4, -1.5, -10.8, -4.2), 'Miss/D20 (wie pu8w7)': wie(2, 172.5, 0.5, 167.5), 'S1/S20 am Draht der Felder': wie(24, 136, 18, 134) };
+    const Z = Object.entries(F).map(([n, f]) => [n, modellVorDraht(f), modellVorDraht(frei(f)), modellVorDraht(f, { tipWireShare: 0 })]);
+    stressLog.push('— Draht vor dem Punkt des Spitzenmodells —', Z.map(([n, m, f, v]) => `${n}: verdeckt ${m.txt} (${(100 * m.share).toFixed(0)} %), frei ${f.txt} (${(100 * f.share).toFixed(0)} %), bis v86 ${v.txt}`).join('; '));
+    eq(Object.values(F).map((f) => `${scoreAt(f.a.x, f.a.y).label} ${scoreAt(f.b.x, f.b.y).label}`), ['Bull 25', 'Miss D20', 'S1 S20'], 'Aufbau: Feld des Modells, Feld der Erkennung');
+    eq(Z.map((z) => z[3].txt), ['Bull 50 Knopf 25', 'Miss 50 Knopf D20', 'S1 50 Knopf S20'], 'Probe: bis v86 zählte immer das Modell');
+    eq(Z.map((z) => z[1].txt), ['25 100 Draht Knopf Bull', 'D20 100 Draht Knopf Miss', 'S20 100 Draht Knopf S1'], 'Draht verdeckt: die Erkennung zählt, das Feld des Modells ist ein Knopf');
+    eq(Z.map((z) => z[2].txt), ['Bull 50 Knopf 25', 'Miss 50 Knopf D20', 'S1 50 Knopf S20'], 'Draht frei: der Pfeil steckt davor, das Modell zählt wie bisher');
+    const nurRand = Object.values(F).map((f) => modellVorDraht(rand(f)));
+    stressLog.push(`Stift endet auf dem Draht: ${nurRand.map((r) => `${r.txt} (${(100 * r.share).toFixed(0)} %)`).join('; ')}`);
+    eq(nurRand.map((r) => r.txt), ['Bull 50 Knopf 25', 'Miss 50 Knopf D20', 'S1 50 Knopf S20'], 'Stift berührt den Draht nur: das Modell zählt wie bisher');
+    eq(Object.values(F).map((f) => modellVorDraht(rand(f), { tipWireFar: 0 }).txt.includes('Draht')), [true, true, true], 'Probe: ohne die Messung hinter dem Draht zählte die Erkennung');
+    const f = F['Bull/25 (em7bl)'];
+    eq(modellVorDraht({ ...f, newDart: false }).txt, 'Bull 50 Knopf 25', 'beim Nachwerten nach dem Ziehen gilt die Regel nicht');
+    eq(modellVorDraht({ ...f, steckt: true }).txt, 'Bull 50 Knopf 25', 'Draht unter einem steckenden Pfeil sagt nichts');
+    // Wie rod3r/3 (Export v52, T5 stimmt): Die erkannte Spitze liegt nur knapp hinter dem Draht
+    const knapp = wie(24.4, 136.2, 20.4, 134.8), kn = modellVorDraht(knapp), k0 = modellVorDraht(knapp, { tipWireRest: 0 });
+    stressLog.push(`knapp hinter dem Draht: ${kn.txt}, ohne die Grenze ${k0.txt}`);
+    eq([scoreAt(knapp.a.x, knapp.a.y).label, scoreAt(knapp.b.x, knapp.b.y).label, kn.txt, k0.txt], ['S1', 'S20', 'S1 50 Knopf S20', 'S20 100 Draht Knopf S1'], 'erkannte Spitze weniger als 1,5 mm hinter dem Draht: das Modell zählt wie bisher');
+    const nah = wie(-5.6, -1.9, -6.9, -2.4); // 1,4 mm auseinander, der Draht liegt direkt an der Spitze
+    eq([scoreAt(nah.a.x, nah.a.y).label, scoreAt(nah.b.x, nah.b.y).label, modellVorDraht(nah).share], ['Bull', '25', null], 'unter 2,5 mm Abstand wird nicht gemessen');
   });
   // Spitze jenseits eines steckenden Pfeils (seit v83): Echte Fälle wx1di/3 (S20 als S1) und 876az/3 (T20 als S1, Export v82),
   // s2lh4/2, sguyf/2: Der neue Pfeil liegt fast in einer Linie mit einem steckenden, die Erkennung hört an ihm auf, die Spitze

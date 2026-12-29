@@ -73,6 +73,8 @@
   if (q.get('dahinter') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.tipBackMm = 0; }
   if (q.get('faser') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.fibreMaxConf = 0; }
   if (q.get('faserende') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.fibreFromEnd = false; }
+  // drahtdeckt=0: Spitzenmodell zählt wie bis v86 auch dann, wenn der Pfeil den Draht vor seinem Punkt verdeckt (Vergleich, seit v87)
+  if (q.get('drahtdeckt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.tipWireShare = 0; }
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf, kein zweiter an der gefundenen Spitze (Vergleich, seit v58)
   if (q.get('zweimal') === '0') { const { DECISION } = await import('../js/vision/config.js'); DECISION.tipRepeatMm = 0; }
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)
