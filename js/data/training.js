@@ -43,6 +43,7 @@ export const detRecord = (ev, tipModel = null) => ({
     // seit v76: Breite des Pfeils 1–4 mm hinter dem Punkt des Modells, wie weit er hinter der erkannten Spitze liegt (mm), Anteil
     // der Strecke dazwischen mit etwas Neuem; barrel = nicht übernommen, weil dort das Barrel endet und nicht die Spitze
     width: ev.model.width ? ev.model.width.map(r2) : null, behind: r2(ev.model.behind), front: r2(ev.model.front), barrel: !!ev.model.barrel,
+    pin: !!ev.model.pin, // seit v88: nicht übernommen, weil der Pfeil dort noch stiftbreit ist und davor deutlich weitergeht
     back: !!ev.model.back, // seit v84: nicht übernommen, weil der Punkt des Modells weit hinter der erkannten Spitze liegt und der Pfeil davor weitergeht
     // seit v87: Draht zwischen dem Punkt des Modells und der erkannten Spitze: Änderung (Anteil vom Weiß), Abstand vom Punkt (mm), rest = Strecke dahinter bis zur erkannten Spitze (mm), hides = verdeckt, nicht übernommen
     wire: ev.model.wire ? { share: r2(ev.model.wire.share), mm: r2(ev.model.wire.mm), rest: r2(ev.model.wire.rest), hides: ev.model.wire.hides } : null,
@@ -53,8 +54,9 @@ export const detRecord = (ev, tipModel = null) => ({
   // Suche des Spitzenmodells jenseits eines steckenden Pfeils (seit v83): gefunden, Feld, wie weit vor der gemeldeten Spitze,
   // Pfeillänge gegenüber der gelernten, Durchläufe und Rechenzeit (null: nicht gesucht)
   along: ev.along ? { found: ev.along.found, label: ev.along.label, mm: r2(ev.along.mm), mass: r2(ev.along.mass), share: r2(ev.along.share), runs: ev.along.runs, ms: r2(ev.along.ms) } : null,
-  // seit v85: Feld nach den verschobenen Fasern rund um die verdeckte Spitze (used: hat das Feld bestimmt)
-  fibre: ev.fibre ? { label: ev.fibre.label, p: r2(ev.fibre.p), mm: r2(ev.fibre.mm), at: r2(ev.fibre.at), end: r2(ev.fibre.end), gain: r2(ev.fibre.gain), seen: r2(ev.fibre.seen), open: r2(ev.fibre.open), tex: r2(ev.fibre.tex), noise: r2(ev.fibre.noise), used: ev.fibre.used, ms: r2(ev.fibre.ms) } : null,
+  // seit v85: Feld nach den verschobenen Fasern rund um die verdeckte Spitze (used: hat das Feld bestimmt; kept, seit v88: hat das
+  // Feld am sichtbaren Ende bestätigt, die gelernte Pfeillänge ändert es dann nicht mehr)
+  fibre: ev.fibre ? { label: ev.fibre.label, p: r2(ev.fibre.p), mm: r2(ev.fibre.mm), at: r2(ev.fibre.at), end: r2(ev.fibre.end), gain: r2(ev.fibre.gain), seen: r2(ev.fibre.seen), open: r2(ev.fibre.open), tex: r2(ev.fibre.tex), noise: r2(ev.fibre.noise), used: ev.fibre.used, kept: !!ev.fibre.kept, ms: r2(ev.fibre.ms) } : null,
   // Rauschpegel der Auswertung (seit v65): Median der Differenz zum Bild davor in Helligkeitsstufen, auf Hundertstel
   noise: r2(ev.noise),
 });

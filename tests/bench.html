@@ -75,6 +75,10 @@
   if (q.get('faserende') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.fibreFromEnd = false; }
   // drahtdeckt=0: Spitzenmodell zählt wie bis v86 auch dann, wenn der Pfeil den Draht vor seinem Punkt verdeckt (Vergleich, seit v87)
   if (q.get('drahtdeckt') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.tipWireShare = 0; }
+  // stift=0: Spitzenmodell zählt wie bis v87 auch dann, wenn der Pfeil an seinem Punkt noch stiftbreit ist und davor weitergeht (seit v88)
+  if (q.get('stift') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.barrelPinMm = 0; }
+  // faserfeld=0: gelernte Pfeillänge ändert das Feld wie bis v87 auch dann, wenn die Fasern das sichtbare Ende deutlich bestätigen (seit v88)
+  if (q.get('faserfeld') === '0') { const { DETECTOR } = await import('../js/vision/config.js'); DETECTOR.fibreKeepGain = 0; }
   // zweimal=0: Spitzenmodell wie bis v57 nur ein Durchlauf, kein zweiter an der gefundenen Spitze (Vergleich, seit v58)
   if (q.get('zweimal') === '0') { const { DECISION } = await import('../js/vision/config.js'); DECISION.tipRepeatMm = 0; }
   // neben=0: kleine Veränderung nur neben der Scheibe wie bis v58 nicht übernehmen (Vergleich, seit v59)

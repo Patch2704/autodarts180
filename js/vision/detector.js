@@ -1668,7 +1668,7 @@ export class DartDetector {
    * Die Sicherheit bleibt niedrig, das bisherige Feld kommt als Knopf. dets: alle neuen Pfeile dieses Bilds.
    * Seit v86 zählt fibreBackMm ab dem erkannten Ende, wenn das Spitzenmodell die Spitze darüber hinaus gesetzt hat: Dazwischen
    * ist sie verdeckt und kann dort stecken (echter Export v85, spfij/2: Erkennung S1, Modell 9 mm weiter S20, Fasern S1).
-   * Liefert true, wenn das Feld damit geändert ist.
+   * Liefert true, wenn das Feld damit feststeht: geändert oder (seit v88, fibreKeepGain) am sichtbaren Ende bestätigt.
    */
   fibreCount(det, dets = []) {
     const o = this.opts, cur = this.curFine, ref = this.refFine;
@@ -1689,8 +1689,10 @@ export class DartDetector {
     det.fibre = { label: r.label, p: r.p, mm: r.a, at: r.at, end, gain: r.gain, seen: r.seen, open: r.open, tex: Z.tex, noise: Z.noise, ms: now() - t0, used: false };
     // Ohne sichtbare Fasern (unscharf, verrauscht, glatter Grund) entschiede allein die Pfeillänge, und die rät zu oft falsch
     if (!(Z.tex >= o.fibreTex * Z.noise)) return false;
-    // Bleibt es beim Feld am sichtbaren Ende, entscheidet wie bis v84 die gelernte Pfeillänge (hiddenLenCount)
-    if (r.p < o.fibreMinP || r.label === 'Miss' || r.label === '-' || r.at < end + o.fibreBackMm || r.open > o.fibreOpenMm || r.label === det.hit.label) return false;
+    if (r.p < o.fibreMinP || r.label === 'Miss' || r.label === '-' || r.at < end + o.fibreBackMm || r.open > o.fibreOpenMm) return false;
+    // Bleibt es beim Feld am sichtbaren Ende, entscheidet wie bis v84 die gelernte Pfeillänge (hiddenLenCount), außer der Hof ist
+    // deutlich und liegt davor: Dann hat ihn dieser Pfeil gemacht, und das Feld steht fest (seit v88)
+    if (r.label === det.hit.label) return (det.fibre.kept = o.fibreKeepGain > 0 && r.at >= 0 && r.gain >= o.fibreKeepGain);
     const px = at(r.a, r.q), b = this.boardAt(px), hit = scoreAt(b.x, b.y);
     det.extraAlt = [det.hit.label];
     det.detector = det.detector || { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
@@ -2026,11 +2028,13 @@ export class DartDetector {
     // weitergeht (seit v84): Die Erkennung zählt, das Feld des Modells bleibt zum Korrigieren
     const o = this.opts, wide = r.width.slice().sort((x, y) => x - y)[1];
     det.model.barrel = o.barrelTipMm > 0 && r.behind >= o.barrelBackMm && (wide >= o.barrelTipMm || (wide >= o.barrelThinMm && r.front >= o.barrelFront));
+    // … oder beim Wurf, wenn der Pfeil dort noch stiftbreit ist und davor deutlich weitergeht (seit v88)
+    det.model.pin = newDart && !det.model.barrel && o.barrelPinMm > 0 && r.behind >= o.barrelBackMm && wide >= o.barrelPinMm && r.front >= o.barrelPinFront && det.conf >= o.barrelPinConf;
     det.model.back = newDart && o.tipBackMm > 0 && r.behind >= o.tipBackMm && r.front >= o.tipBackFront;
     // Verdeckt der Pfeil den Draht zwischen beiden Punkten (seit v87), reicht er darüber hinaus: auch dann zählt die Erkennung
     const wire = newDart && o.tipWireShare > 0 && !det.model.barrel && !det.model.back && r.behind > 0 && dMm >= o.tipWireMm ? this.wireBetween(px, det.tipPx) : null;
     if (wire) det.model.wire = { ...wire, hides: wire.share >= o.tipWireShare && wire.rest >= o.tipWireRest };
-    if (det.model.barrel || det.model.back || (wire && det.model.wire.hides)) { det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
+    if (det.model.barrel || det.model.pin || det.model.back || (wire && det.model.wire.hides)) { det.extraAlt = [hit.label, ...(det.extraAlt || []).filter((l) => l !== hit.label)]; return; }
     det.extraAlt = [det.hit.label];
     det.detector = { tipPx: det.tipPx, board: det.board, label: det.hit.label, conf: det.conf };
     det.tipPx = px; det.tip = { x: P.x / this.w, y: P.y / this.h }; det.board = { x: b.x, y: b.y };

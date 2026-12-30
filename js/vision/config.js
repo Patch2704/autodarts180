@@ -222,6 +222,10 @@ export const DETECTOR = {
   fibreFromEnd: true, // … gezählt ab dem erkannten Ende, auch wenn das Spitzenmodell die Spitze darüber hinaus gesetzt hat (seit v86; false = ab dem Modellpunkt wie in v85, `faserende=0`)
   fibreOpenMm: 4, // so viel des Wegs dorthin darf frei zu sehen sein (echte Fälle höchstens 2,3 mm); sonst ist es der Hof eines Abprallers
   fibreTex: 1.5, // so viel stärker als das Bildrauschen muss das feine Muster der Fasern sein (echte Bilder meist um 4, simulierte ohne Fasern höchstens 1,2)
+  // Zeigen die Fasern dasselbe Feld wie das sichtbare Ende, entscheidet sonst die gelernte Pfeillänge (hiddenLen…, so richtig bei
+  // z6e2c/3: Hof 6 mm hinter dem Ende, Stärke −0,4). Liegt der Hof aber vor dem Ende und ist er mindestens so stark, bleibt das Feld
+  // (seit v88; Export v87, sk25k/2: Ende und Fasern D7, 11 mm weiter, Stärke 2,6, die Pfeillänge machte Miss daraus).
+  fibreKeepGain: 1, // 0 = aus, wie bis v87 (Vergleichsmessung `faserfeld=0`)
   fibreLenDarts: 6, // so viele sichere Pfeile müssen die Länge schon gezeigt haben, sonst zählen nur die Fasern
   // Zweiter neuer Pfeil in derselben Auswertung als eigener Fleck (seit v63): so länglich muss er sein, wenn er mindestens
   // secondMinConf sicher ist (bis v62 immer 3; echte Pfeile mit ihrem Flight liegen bei 2,4–3,0)
@@ -243,6 +247,14 @@ export const DETECTOR = {
   barrelBackMm: 5,
   barrelThinMm: 3.5,
   barrelFront: 0.6,
+  // … und beim Wurf auch, wenn der Pfeil dort nur mindestens barrelPinMm breit ist, davor aber auf mindestens barrelPinFront der
+  // Strecke weitergeht und die Erkennung mindestens barrelPinConf sicher war (seit v88; Export v87: af136/1 T5 als T20, der grüne
+  // Stift lag auf grünem Grund und der Draht sah deshalb frei aus; wk5j0/3 S19 als S3, der Draht lag unter einem
+  // steckenden Pfeil). In den Exporten v34–v87 ging der Pfeil vor einem richtigen Punkt des Modells auf höchstens 0,6 der Strecke
+  // weiter, oder er war dort nur 0,7–1,3 mm breit (o34qn/3, xe309/1). Ohne die Grenze der Sicherheit kippt 383r9/3 in einer Bildvariante.
+  barrelPinMm: 2.3, // 0 = aus, wie bis v87 (Vergleichsmessung `stift=0`)
+  barrelPinFront: 0.7,
+  barrelPinConf: 0.3,
   // Punkt des Spitzenmodells weit hinter der erkannten Spitze (seit v84; Export v83, 383r9/3: Erkennung S1 richtig, Modell D18,
   // 37 mm dahinter). Dort verschwand der Pfeil unter den durchsichtigen Flights steckender Pfeile; zu sehen war nur ein schmaler
   // Rest, die Regel fürs Barrelende greift dann nicht. Zweiter Fall ozy08/2 (v41): Das Modell sprang vom S4 zum Nachbarpfeil

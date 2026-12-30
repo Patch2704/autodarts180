@@ -2592,7 +2592,7 @@ const stressLog = [];
   // Ende des Barrels statt der Spitze (seit v76): Echte Fälle gts1b/3 (Export v68), 0nv9m/3 und ed64d/2 (v75): Die Erkennung
   // hatte mit 85–100 % recht, das Modell meldete das Ende des Barrels. Ersatzmodell: antwortet immer d mm hinter der erkannten
   // Spitze. Pfeil im feinen Bild: Barrel (Breite b) bis dorthin, davor ein Stift (Breite s; 0 = nicht zu sehen).
-  const modellDahinter = ({ b, s, d = 12, y = 115, newDart = false }, opts = {}) => {
+  const modellDahinter = ({ b, s, d = 12, y = 115, newDart = false, conf = 0.95 }, opts = {}) => {
     const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5;
     let calls = 0;
     const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - d / C.cellMm)] = Math.log(0.99); return out; } };
@@ -2607,9 +2607,9 @@ const stressLog = [];
     };
     det.curFine = fine(true); det.refFine = fine(false); det.pair = null;
     const a = applyH(det.Hpx, 0, y), z = applyH(det.Hpx, 0, y - 60), tipPx = { x: a.x - 0.5, y: a.y - 0.5 };
-    const ev = { tipPx, far: { x: z.x - 0.5, y: z.y - 0.5 }, board: det.boardAt(tipPx), hit: scoreAt(0, y), conf: 0.95, reasons: [], axis: { fineConfirm: true } };
+    const ev = { tipPx, far: { x: z.x - 0.5, y: z.y - 0.5 }, board: det.boardAt(tipPx), hit: scoreAt(0, y), conf, reasons: [], axis: { fineConfirm: true } };
     det.tipNetCheck(ev, { newDart });
-    return `${ev.hit.label} ${Math.round(ev.conf * 100)}${ev.model.barrel ? ' barrel' : ''}${ev.model.back ? ' weit' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`;
+    return `${ev.hit.label} ${Math.round(ev.conf * 100)}${ev.model.barrel ? ' barrel' : ''}${ev.model.pin ? ' stift' : ''}${ev.model.back ? ' weit' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`;
   };
   test('Spitzenmodell: meldet es das Ende des Barrels, zählt die Erkennung (seit v76)', () => {
     const F = { 'Barrel und Stift': { b: 7, s: 2.2 }, 'Barrel, Stift nicht zu sehen': { b: 7, s: 0 }, 'schmales Ende, davor der Stift': { b: 4, s: 2 }, 'Spitze liegt wirklich dort': { b: 2.4, s: 0 }, 'Stift geht dort nur weiter': { b: 2.2, s: 2.2 }, 'nur 4 mm dahinter': { b: 7, s: 0, d: 4, y: 110 } };
@@ -2625,7 +2625,7 @@ const stressLog = [];
   // Ist zwischen beiden Punkten nichts Neues, hat das Modell recht (Reihe 6001: S9, die Erkennung lag am Ende des Schattens).
   test('Spitzenmodell: liegt sein Punkt weit hinter der erkannten Spitze, zählt die Erkennung, wenn der Pfeil davor weitergeht (seit v84)', () => {
     const F = { '37 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 37, y: 103 }, '24 mm dahinter, Pfeil geht weiter': { b: 2.6, s: 2.2, d: 24, y: 103 }, '37 mm dahinter, dazwischen nichts': { b: 2.6, s: 0, d: 37, y: 103 }, '16 mm dahinter': { b: 2.6, s: 2.2, d: 16, y: 103 } }, nachher = { b: 2.6, s: 2.2, d: 37, y: 103 };
-    const ohneDraht = { tipWireShare: 0 }, neu = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, ohneDraht)), alt = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, { ...ohneDraht, tipBackMm: 0 }));
+    const ohneDraht = { tipWireShare: 0, barrelPinMm: 0 }, neu = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, ohneDraht)), alt = Object.values(F).map((f) => modellDahinter({ ...f, newDart: true }, { ...ohneDraht, tipBackMm: 0 }));
     stressLog.push('— Spitzenmodell weit hinter der Spitze —', Object.keys(F).map((n, i) => `${n}: bis v83 ${alt[i]}, neu ${neu[i]}`).join('; '));
     eq([103, 66, 79, 87].map((y) => scoreAt(0, y).label), ['T20', 'S20', 'S20', 'S20'], 'Aufbau');
     ok(alt.every((r) => r.startsWith('S20 ')), `Probe: bis v83 zählte immer das Modell (${alt.join(' | ')})`);
@@ -2641,7 +2641,7 @@ const stressLog = [];
     const w = 540, h = 960, k = 2, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 }), C = TIP_CROP, L = C.along, i0 = C.behindMm / C.cellMm - 0.5, j0 = C.across / 2 - 0.5;
     const n = Math.hypot(b.x - a.x, b.y - a.y), u = { x: (b.x - a.x) / n, y: (b.y - a.y) / n }; let calls = 0;
     const stub = { run() { const out = new Float32Array(L * C.across + 1).fill(-60); out[Math.round(j0) * L + Math.round(calls++ ? i0 : i0 - n / C.cellMm)] = Math.log(0.99); return out; } };
-    const det = new DartDetector({ tipNet: stub, ...opts });
+    const det = new DartDetector({ tipNet: stub, barrelPinMm: 0, ...opts }); // die Regel aus v88 bleibt hier aus
     det.setCalibration(cam.H, w, h);
     const fine = (mit) => {
       const c = new OffscreenCanvas(w * k, h * k), x = c.getContext('2d'), P = (r, g) => { const p = applyH(det.Hpx, r * Math.sin(g), r * Math.cos(g)); return [p.x * k, p.y * k]; };
@@ -2657,7 +2657,7 @@ const stressLog = [];
     const ev = { tipPx, far: px({ x: a.x - u.x * 60, y: a.y - u.y * 60 }), board: det.boardAt(tipPx), hit: scoreAt(b.x, b.y), conf: 1, reasons: [], axis: { fineConfirm: true } };
     det.tipNetCheck(ev, { newDart });
     const m = ev.model;
-    return { txt: `${ev.hit.label} ${Math.round(ev.conf * 100)}${m.wire && m.wire.hides ? ' Draht' : ''}${m.barrel || m.back ? ' andere Regel' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, share: m.wire ? m.wire.share : null };
+    return { txt: `${ev.hit.label} ${Math.round(ev.conf * 100)}${m.wire && m.wire.hides ? ' Draht' : ''}${m.pin ? ' stift' : ''}${m.barrel || m.back ? ' andere Regel' : ''}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, share: m.wire ? m.wire.share : null };
   };
   test('Spitzenmodell: verdeckt der Pfeil den Draht vor seinem Punkt, zählt die Erkennung (seit v87)', () => {
     const wie = (x0, y0, x1, y1) => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, bis: Math.hypot(x1 - x0, y1 - y0) }), frei = (f) => ({ ...f, bis: 0 });
@@ -2683,6 +2683,22 @@ const stressLog = [];
     eq([scoreAt(knapp.a.x, knapp.a.y).label, scoreAt(knapp.b.x, knapp.b.y).label, kn.txt, k0.txt], ['S1', 'S20', 'S1 50 Knopf S20', 'S20 100 Draht Knopf S1'], 'erkannte Spitze weniger als 1,5 mm hinter dem Draht: das Modell zählt wie bisher');
     const nah = wie(-5.6, -1.9, -6.9, -2.4); // 1,4 mm auseinander, der Draht liegt direkt an der Spitze
     eq([scoreAt(nah.a.x, nah.a.y).label, scoreAt(nah.b.x, nah.b.y).label, modellVorDraht(nah).share], ['Bull', '25', null], 'unter 2,5 mm Abstand wird nicht gemessen');
+  });
+  // Stift geht davor weiter (seit v88): Echte Fälle af136/1 (Export v87: T5 mit 100 %, das Modell machte T20 daraus) und wk5j0/3
+  // (S19 mit 36 % als S3): Der Punkt des Modells lag 8 bzw. 5 mm dahinter, der Pfeil war dort 2,6 mm breit, zu schmal für die Regel
+  // fürs Barrelende. Der Draht dazwischen half nicht: grüner Stift auf grünem Grund bzw. Draht unter einem steckenden Pfeil.
+  test('Spitzenmodell: geht der Pfeil vor seinem Punkt deutlich weiter, zählt die Erkennung auch bei einem schmalen Pfeil (seit v88)', () => {
+    const F = { '8 mm dahinter, Stift geht weiter': { b: 3.2, s: 2.6, d: 8, y: 113 }, '12 mm dahinter, mit 36 %': { b: 3.2, s: 2.6, conf: 0.36 }, 'davor nichts Neues': { b: 3.2, s: 0 }, 'nur ein dünner Rest': { b: 1.5, s: 1.5 }, 'nur 4 mm dahinter': { b: 3.2, s: 2.6, d: 4, y: 110 }, 'Erkennung nur 20 % sicher': { b: 3.2, s: 2.6, conf: 0.2 } };
+    const ohne = { tipWireShare: 0 }, lauf = (f, o = {}) => modellDahinter({ ...f, newDart: true }, { ...ohne, ...o }), neu = Object.values(F).map((f) => lauf(f)), alt = Object.values(F).map((f) => lauf(f, { barrelPinMm: 0 }));
+    stressLog.push('— Stift geht vor dem Punkt des Spitzenmodells weiter —', Object.keys(F).map((n, i) => `${n}: bis v87 ${alt[i]}, neu ${neu[i]}`).join('; '));
+    eq([113, 105, 115, 103, 110, 106].map((y) => scoreAt(0, y).label), ['S20', 'T20', 'S20', 'T20', 'S20', 'T20'], 'Aufbau');
+    ok(alt.every((r) => r.startsWith('T20 ')), `Probe: bis v87 zählte immer das Modell (${alt.join(' | ')})`);
+    eq(neu.slice(0, 2), ['S20 95 stift Knopf T20', 'S20 36 stift Knopf T20'], 'Stift geht weiter: die Erkennung zählt, das Feld des Modells ist ein Knopf');
+    eq(neu.slice(2), alt.slice(2), 'davor nichts, zu dünn, zu nah oder Erkennung zu unsicher: das Modell zählt wie bisher');
+    eq(modellDahinter(F['12 mm dahinter, mit 36 %'], ohne), alt[1], 'Nachwerten nach dem Ziehen: das Modell zählt wie bisher');
+    // Wie wk5j0/3: Der Draht liegt unter einem steckenden Pfeil und ist nicht zu messen
+    const f = { a: { x: -4.4, y: -1.5 }, b: { x: -10.8, y: -4.2 }, bis: 7, steckt: true };
+    eq([modellVorDraht(f).txt, modellVorDraht(f, { barrelPinMm: 2.3 }).txt], ['Bull 50 Knopf 25', '25 100 stift Knopf Bull'], 'Draht unter einem steckenden Pfeil: bis v87 das Modell, neu die Erkennung');
   });
   // Spitze jenseits eines steckenden Pfeils (seit v83): Echte Fälle wx1di/3 (S20 als S1) und 876az/3 (T20 als S1, Export v82),
   // s2lh4/2, sguyf/2: Der neue Pfeil liegt fast in einer Linie mit einem steckenden, die Erkennung hört an ihm auf, die Spitze
@@ -2745,7 +2761,7 @@ const stressLog = [];
   // darüber ein 9 mm breiter steckender Pfeil. Der Hof (8 mm) schaut links und rechts von ihm hervor.
   test('Faserhof: verdeckte Spitze nach den verschobenen Fasern der Scheibe, nie auf Miss, nur hinter einem Pfeil (seit v85)', () => {
     const w = 540, h = 960, k = 3, cam = d3.sideCamera(-23, w, h, { fill: 0.8, tilt: -8 });
-    const once = ({ I = { x: 30, y: 146 }, T = { x: 0, y: 126 }, hof = 0.12, conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], vorn = 'steckt', gelernt = 1, fasern = 24, breit = 4.5, modell = null } = {}, opts = {}) => {
+    const once = ({ I = { x: 30, y: 146 }, T = { x: 0, y: 126 }, hof = 0.12, conf = 0.05, reasons = ['Spitze liegt an einem anderen Pfeil'], vorn = 'steckt', gelernt = 1, fasern = 24, breit = 4.5, modell = null, laenge = false } = {}, opts = {}) => {
       const det = new DartDetector({ tipNet: null, ...opts }); det.setCalibration(cam.H, w, h);
       const px = (b) => { const p = applyH(det.Hpx, b.x, b.y); return { x: p.x - 0.5, y: p.y - 0.5 }; }, i = px(I), t = px(T), mm = det.pxPerMm, D = Math.hypot(t.x - i.x, t.y - i.y), u = { x: (t.x - i.x) / D, y: (t.y - i.y) / D };
       const am = (x, y) => [((x - i.x) * u.x + (y - i.y) * u.y) / mm, ((y - i.y) * u.x - (x - i.x) * u.y) / mm]; // mm längs und quer ab dem sichtbaren Ende
@@ -2775,8 +2791,8 @@ const stressLog = [];
       if (modell) { const m = { x: t.x + u.x * modell.weiter * mm, y: t.y + u.y * modell.weiter * mm }, b = det.boardAt(m);
         if (modell.ende != null) ev.detector = { tipPx: { x: m.x - u.x * modell.ende * mm, y: m.y - u.y * modell.ende * mm }, label: ev.hit.label, conf };
         Object.assign(ev, { tipPx: m, board: b, hit: scoreAt(b.x, b.y) }); }
-      det.fibreCount(ev, [ev]);
-      const f = ev.fibre; return { r: `${ev.hit.label} ${Math.round(ev.conf * 100)}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, err: Math.hypot(ev.tipPx.x - t.x, ev.tipPx.y - t.y) / mm, f: f ? `${f.label} ${Math.round(f.p * 100)} %, ${f.mm} mm, Stärke ${f.gain.toFixed(1)}, Fasern ${f.tex.toFixed(1)} zu Rauschen ${f.noise.toFixed(1)}, ${Math.round(f.ms)} ms` : 'nicht gerechnet', D: D / mm };
+      if (!det.fibreCount(ev, [ev]) && laenge) det.hiddenLenCount(ev); // wie in evaluate
+      const f = ev.fibre; return { kept: !!(f && f.kept), len: ev.hiddenLen ? `${Math.round(ev.hiddenLen.mm)} mm` : '-', r: `${ev.hit.label} ${Math.round(ev.conf * 100)}${(ev.extraAlt || []).length ? ' Knopf ' + ev.extraAlt[0] : ''}`, err: Math.hypot(ev.tipPx.x - t.x, ev.tipPx.y - t.y) / mm, f: f ? `${f.label} ${Math.round(f.p * 100)} %, ${f.mm} mm, Stärke ${f.gain.toFixed(1)}, Fasern ${f.tex.toFixed(1)} zu Rauschen ${f.noise.toFixed(1)}, ${Math.round(f.ms)} ms` : 'nicht gerechnet', D: D / mm };
     };
     const neu = once(), rand = { I: { x: 30, y: 150 }, T: { x: 0, y: 184 } };
     const bleibt = {
@@ -2799,6 +2815,12 @@ const stressLog = [];
     stressLog.push(`Modell 7 mm zu weit: neu ${m.r}, ${m.err.toFixed(1)} mm neben der Spitze (${m.f}); wie v85 ${m85.r}; erkanntes Ende nur 0,5 mm davor ${nah.r}; Punkt nicht vom Modell ${ohne.r}`);
     eq([scoreAt(T1.x, T1.y).label, m.r, m85.r, nah.r, ohne.r], ['S1', 'S1 39 Knopf S20', 'S20 39', 'S20 39', 'S20 39'], 'Modell zu weit: Grenze ab dem erkannten Ende');
     ok(m.err < 4, `Spitze ${m.err.toFixed(1)} mm daneben`);
+    // seit v88: Fasern und sichtbares Ende zeigen dasselbe Feld, die gelernte Pfeillänge ein anderes (echter Export v87, sk25k/2:
+    // D7, gezählt Miss). Der Hof liegt vor dem Ende und ist deutlich, also bleibt das Feld.
+    const gleich = { I: { x: 45, y: 150 }, T: { x: 37, y: 143 }, gelernt: 0.7, laenge: true, hof: 0.5 }, g = once(gleich), g87 = once(gleich, { fibreKeepGain: 0 }), schwach = once({ ...gleich, T: { x: 34, y: 141 } }), glattG = once({ ...gleich, fasern: 0 });
+    stressLog.push(`Fasern bestätigen das sichtbare Ende: neu ${g.r} (${g.f}), bis v87 ${g87.r} (Länge ${g87.len}); schwacher Hof ${schwach.r} (${schwach.f}); keine Fasern ${glattG.r}`);
+    eq([scoreAt(45, 150).label, scoreAt(37, 143).label, scoreAt(34, 141).label, g.r, g.kept, g.len], ['S1', 'S1', 'S1', 'S1 5', true, '-'], 'deutlicher Hof vor dem sichtbaren Ende: das Feld bleibt');
+    eq([g87, schwach, glattG].map((x) => [x.r, x.kept]), Array(3).fill(['S20 5 Knopf S1', false]), `bis v87, bei schwachem Hof (${schwach.f}) und ohne Fasern entscheidet die Pfeillänge`);
   });
 }
 
